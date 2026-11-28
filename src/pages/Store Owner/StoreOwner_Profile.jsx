@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl, clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwner_Profile.jsx
 // The signed-in store owner's personal details (opened from the avatar menu → Profile)
 // Name and surname are read-only. Mobile number and email can be changed.
@@ -12,7 +13,7 @@ import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMen
 import StoreOwner_ChangePassword_popup from "../../components/Store Owner/StoreOwner_ChangePassword_popup";
 import VerifyEmailModal from "../../components/common/VerifyEmailModal";
 
-const API_URL = "http://localhost:5000/api/owner";
+const API_URL = apiUrl("/api/owner");
 const LOGIN_ROUTE = "/login/store-owner-staff";
 const TOAST_MS = 3000;
 
@@ -55,11 +56,18 @@ const StoreOwner_Profile = () => {
   const [toast, setToast] = useState("");
 
   // Token expired / invalid: clear the saved login and send the person back to login
-  const forceLogin = useCallback(() => {
+  const forceLogin = useCallback(async () => {
+    try {
+      await clearOfflineCache();
+    } catch (clearError) {
+      console.error("Could not clear offline data after the session expired:", clearError);
+      window.alert("Offline data could not be cleared. Please close this browser on shared devices.");
+    }
     localStorage.removeItem("token");
     localStorage.removeItem("role");
     localStorage.removeItem("userName");
     localStorage.removeItem("userSurname");
+    notifyOfflineAuthChanged();
     navigate(LOGIN_ROUTE);
   }, [navigate]);
 
@@ -74,7 +82,7 @@ const StoreOwner_Profile = () => {
       }
 
       try {
-        const response = await fetch(`${API_URL}/profile`, {
+        const response = await apiFetch(`${API_URL}/profile`, {
           method: "GET",
           headers: {
             Authorization: `Bearer ${token}`,
@@ -160,7 +168,7 @@ const StoreOwner_Profile = () => {
     const token = localStorage.getItem("token");
 
     try {
-      const response = await fetch(`${API_URL}/profile`, {
+      const response = await apiFetch(`${API_URL}/profile`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -226,7 +234,7 @@ const StoreOwner_Profile = () => {
   const requestNewCode = useCallback(async () => {
     const token = localStorage.getItem("token");
 
-    const response = await fetch(`${API_URL}/resend-email-otp`, {
+    const response = await apiFetch(`${API_URL}/resend-email-otp`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -288,7 +296,7 @@ const StoreOwner_Profile = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       {/* =========================================
           MAIN CONTENT

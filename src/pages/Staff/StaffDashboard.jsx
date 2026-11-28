@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Staff/StaffDashboard.jsx
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
@@ -6,6 +7,11 @@ import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_RecordSale_popup from "../../components/Store Owner/StoreOwner_RecordSale_popup";
+import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import {
+  createFallbackSaleReceipt,
+  createSaleReceiptPdf,
+} from "../../utils/downloadSaleReceipt";
 import {
   StockAdjustmentPopup,
   StockInPopup,
@@ -25,10 +31,19 @@ const StaffDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [openPopup, setOpenPopup] = useState(null);
+  const [completedSale, setCompletedSale] = useState(null);
+  const [receiptError, setReceiptError] = useState("");
+  const [receiptPdfUrl, setReceiptPdfUrl] = useState("");
+  const [isPreparingReceipt, setIsPreparingReceipt] = useState(false);
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Staff Member";
+
+  useEffect(() => {
+    if (!receiptPdfUrl) return undefined;
+    return () => URL.revokeObjectURL(receiptPdfUrl);
+  }, [receiptPdfUrl]);
 
   // --- 1. FETCH DATA ON LOAD ---
   const fetchData = useCallback(async () => {
@@ -38,7 +53,7 @@ const StaffDashboard = () => {
       const headers = { "Authorization": `Bearer ${token}` };
 
       // Fetch Products
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const prodRes = await apiFetch(apiUrl(`/api/products?storeId=${storeId}`), { headers });
       const prodData = await prodRes.json();
       
       if (!prodRes.ok) {
@@ -60,7 +75,7 @@ const StaffDashboard = () => {
       setProducts(formattedProds);
 
       // Fetch Sales History
-      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
+      const salesRes = await apiFetch(apiUrl(`/api/sales/history?storeId=${storeId}`), { headers });
       const salesData = await salesRes.json();
       
       if (!salesRes.ok) {
@@ -113,11 +128,29 @@ const StaffDashboard = () => {
   }, [token, navigate, fetchData]);
 
   // --- 2. HANDLE RECORD SALE ---
+  const prepareReceipt = async (receipt) => {
+    setReceiptError("");
+    setReceiptPdfUrl("");
+    setIsPreparingReceipt(true);
+    try {
+      const result = await createSaleReceiptPdf(receipt);
+      setReceiptPdfUrl(URL.createObjectURL(result.blob));
+      if (result.warning) {
+        setReceiptError(`PDF is ready, but ${result.warning.toLowerCase()}`);
+      }
+    } catch (receiptDownloadError) {
+      setReceiptError(receiptDownloadError.message || "The receipt PDF could not be generated.");
+    } finally {
+      setIsPreparingReceipt(false);
+    }
+  };
+
   const handleRecordSale = async (sale) => {
     try {
       const payload = {
         storeId: storeId,
         paymentMethod: sale.payment,
+        amountPaid: sale.amountPaid,
         items: sale.items.map(item => ({
           productId: item.productId,
           price: item.price,
@@ -125,7 +158,7 @@ const StaffDashboard = () => {
         }))
       };
 
-      const response = await fetch("http://localhost:5000/api/sales", {
+      const response = await apiFetch(apiUrl("/api/sales"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -138,6 +171,34 @@ const StaffDashboard = () => {
       if (!response.ok) throw new Error(data.message || "Failed to save sale");
 
       setOpenPopup(null);
+      const receipt = data.receipt || createFallbackSaleReceipt({
+        response: data,
+        storeId,
+        storeName: localStorage.getItem("activeStoreName") || `Store ${storeId}`,
+        recorderName: userName,
+        paymentMethod: sale.payment,
+        amountPaid: sale.amountPaid,
+        items: sale.items.map((item) => ({
+          productId: item.productId,
+          barcode: item.barcode || null,
+          name: item.name || `Product ${item.productId}`,
+          quantity: item.qty,
+          unitPrice: Number(item.price),
+        })),
+      });
+
+      setCompletedSale({
+        saleId: data.saleId,
+        receipt,
+        total: Number(receipt.total),
+        payment: receipt.paymentMethod,
+        received: Number(receipt.amountPaid),
+        change: Number(receipt.change),
+        recordedAt: new Date(receipt.recordedAt),
+        pendingSync: Boolean(data.queuedOffline),
+      });
+      setReceiptError("");
+      void prepareReceipt(receipt);
       fetchData(); // Refresh data from DB
     } catch (err) {
       alert(err.message);
@@ -147,9 +208,18 @@ const StaffDashboard = () => {
   // --- 3. HANDLE STOCK MOVEMENTS ---
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
     try {
-      const payload = { storeId, productId, type, quantityChange, details };
+      const payload = type === "Adjustment"
+        ? {
+            storeId,
+            productId,
+            type,
+            newQuantity: quantityChange,
+            baseQuantity: products.find((product) => product.id === productId)?.onHand,
+            details,
+          }
+        : { storeId, productId, type, quantityChange, details };
 
-      const response = await fetch("http://localhost:5000/api/inventory/movement", {
+      const response = await apiFetch(apiUrl("/api/inventory/movement"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -172,7 +242,7 @@ const StaffDashboard = () => {
 
   return (
     <div className="app-layout">
-      <Staff_Sidebar alertCount={stats.lowStock} />
+      <Staff_Sidebar />
 
       <main className="main-content">
         
@@ -316,6 +386,26 @@ const StaffDashboard = () => {
           onClose={() => setOpenPopup(null)}
         />
       )}
+      {completedSale && (
+        <StaffSaleRecordedPopup
+          sale={completedSale}
+          receiptError={receiptError}
+          receiptPdfUrl={receiptPdfUrl}
+          isPreparingReceipt={isPreparingReceipt}
+          onPrepareReceipt={() => prepareReceipt(completedSale.receipt)}
+          onClose={() => {
+            setCompletedSale(null);
+            setReceiptError("");
+            setReceiptPdfUrl("");
+          }}
+          onNewSale={() => {
+            setCompletedSale(null);
+            setReceiptError("");
+            setReceiptPdfUrl("");
+            setOpenPopup("sale");
+          }}
+        />
+      )}
       {openPopup === "in" && (
         <StockInPopup
           products={products}
@@ -333,10 +423,9 @@ const StaffDashboard = () => {
       {openPopup === "adjust" && (
         <StockAdjustmentPopup
           products={products}
-          onSave={({ productId, quantityBefore, quantityAfter, reason }) => {
-            const diff = quantityAfter - quantityBefore;
-            handleSaveMovement(productId, diff, "Adjustment", `${reason} (was ${quantityBefore})`);
-          }}
+          onSave={({ productId, quantityBefore, quantityAfter, reason }) =>
+            handleSaveMovement(productId, quantityAfter, "Adjustment", `${reason} (was ${quantityBefore})`)
+          }
           onClose={() => setOpenPopup(null)}
         />
       )}

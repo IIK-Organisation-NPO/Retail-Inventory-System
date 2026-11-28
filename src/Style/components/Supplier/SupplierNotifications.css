@@ -138,6 +138,19 @@
   white-space: nowrap;
 }
 
+.supplier-notification-read-action {
+  flex: 0 0 auto;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.supplier-notification:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
 .supplier-notifications-empty {
   margin: 0;
   padding: 24px 14px;
@@ -164,7 +177,8 @@
     flex-wrap: wrap;
   }
 
-  .supplier-notification-time {
+  .supplier-notification-time,
+  .supplier-notification-read-action {
     width: 100%;
     padding-left: 19px;
   }

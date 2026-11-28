@@ -5,11 +5,17 @@ const isPosInt = (v) => Number.isInteger(v) && v > 0;
 
 exports.validateMovement = (body) => {
   const errors = {};
-  const { storeId, productId, type, quantityChange, newQuantity, details } = body;
+  const { storeId, productId, type, quantityChange, newQuantity, baseQuantity, clientRequestId, details } = body;
 
   if (!isPosInt(Number(storeId))) errors.storeId = "Valid store is required";
   if (!isPosInt(Number(productId))) errors.productId = "Please select a product";
   if (!TYPES.includes(type)) errors.type = "Invalid movement type";
+  if (
+    clientRequestId !== undefined &&
+    (typeof clientRequestId !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(clientRequestId))
+  ) {
+    errors.clientRequestId = "Invalid offline request identifier";
+  }
 
   const reason = typeof details === "string" ? details.trim() : "";
   if (reason.length > 255) errors.details = "Reason must be 255 characters or less";
@@ -19,6 +25,12 @@ exports.validateMovement = (body) => {
     const n = Number(newQuantity);
     if (newQuantity === undefined || newQuantity === "" || !Number.isInteger(n) || n < 0 || n > MAX_QTY)
       errors.newQuantity = "Counted quantity must be a whole number of 0 or more";
+    if (
+      baseQuantity !== undefined &&
+      (!Number.isInteger(Number(baseQuantity)) || Number(baseQuantity) < 0 || Number(baseQuantity) > MAX_QTY)
+    ) {
+      errors.baseQuantity = "The original quantity must be a whole number of 0 or more";
+    }
     if (!reason) errors.details = "A reason is required for adjustments";
   } else if (TYPES.includes(type)) {
     const q = Number(quantityChange);

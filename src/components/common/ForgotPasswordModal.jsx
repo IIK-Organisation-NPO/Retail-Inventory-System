@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/components/common/ForgotPasswordModal.jsx
 // Forgot password popup flow: email address -> OTP code -> new password
 import { useEffect, useRef, useState } from "react";
@@ -62,7 +63,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:5000/api/auth/forgot-password/request-otp", {
+      const response = await apiFetch(apiUrl("/api/auth/forgot-password/request-otp"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
@@ -164,7 +165,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
 
     setLoading(true);
     try {
-      const response = await fetch("http://localhost:5000/api/auth/forgot-password/reset", {
+      const response = await apiFetch(apiUrl("/api/auth/forgot-password/reset"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 

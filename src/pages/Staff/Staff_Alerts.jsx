@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Staff/Staff_Alerts.jsx
 import { useState, useEffect } from "react";
 import "../../Style/Staff/Staff_Layout.css";
@@ -29,6 +30,7 @@ const getInitials = (name) => {
 const Staff_Alerts = () => {
   // Data State
   const [alerts, setAlerts] = useState([]);
+  const [updatingIds, setUpdatingIds] = useState([]);
   const [storeName, setStoreName] = useState("My Store");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -38,79 +40,87 @@ const Staff_Alerts = () => {
   const userName = localStorage.getItem("userName") || "Staff Member";
 
   // --- 1. FETCH ALERTS FROM BACKEND ---
-  const fetchAlerts = async () => {
-    try {
-      const headers = { "Authorization": `Bearer ${token}` };
-
-      // Fetch Notifications
-      const response = await fetch(`http://localhost:5000/api/notifications?storeId=${storeId}`, { headers });
-      const data = await response.json();
-      
-      if (!response.ok) throw new Error(data.message || "Failed to load alerts");
-
-      // Map DB columns to the UI structure
-      const formatted = data.map((n) => ({
-        id: n.NotificationID,
-        type: n.Type, // 'stock' or 'system'
-        title: n.Title,
-        message: n.Message,
-        timestamp: formatTimestamp(n.CreatedAt),
-        read: Boolean(n.IsRead)
-      }));
-      
-      setAlerts(formatted);
-
-      // Fetch Store Name
-      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
-      const storeData = await storeRes.json();
-      if (storeRes.ok && storeData.length > 0) {
-        const currentStore = storeData.find(s => s.StoreID === Number(storeId));
-        if (currentStore) setStoreName(currentStore.StoreName);
-      }
-
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (token) fetchAlerts();
+    if (!token) return;
+
+    const fetchAlerts = async () => {
+      try {
+        const headers = { "Authorization": `Bearer ${token}` };
+
+        const response = await apiFetch(apiUrl(`/api/notifications?storeId=${storeId}`), { headers });
+        const data = await response.json();
+
+        if (!response.ok) throw new Error(data.message || "Failed to load alerts");
+
+        const formatted = data.map((n) => ({
+          id: n.NotificationID,
+          type: n.Type,
+          title: n.Title,
+          message: n.Message,
+          timestamp: formatTimestamp(n.CreatedAt),
+          read: Number(n.IsRead) === 1
+        }));
+
+        setAlerts(formatted);
+
+        const storeRes = await apiFetch(apiUrl(`/api/stores/my-stores`), { headers });
+        const storeData = await storeRes.json();
+        if (storeRes.ok && storeData.length > 0) {
+          const currentStore = storeData.find(s => s.StoreID === Number(storeId));
+          if (currentStore) setStoreName(currentStore.StoreName);
+        }
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchAlerts();
   }, [storeId, token]);
 
   // --- 2. MARK AS READ HANDLERS ---
   const markAllAsRead = async () => {
+    setError("");
     try {
-      const response = await fetch(`http://localhost:5000/api/notifications/mark-read?storeId=${storeId}`, {
+      const response = await apiFetch(apiUrl(`/api/notifications/mark-read?storeId=${storeId}`), {
         method: "PUT",
         headers: { "Authorization": `Bearer ${token}` }
       });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to mark alerts as read.");
 
-      if (response.ok) {
-        // Update local state instantly so UI reflects the change
-        setAlerts((current) => current.map((alert) => ({ ...alert, read: true })));
-      }
+      setAlerts((current) => current.map((alert) => ({ ...alert, read: true })));
+      window.dispatchEvent(new Event("notifications:updated"));
     } catch (err) {
-      console.error("Failed to mark all as read", err);
+      setError(err.message || "Failed to mark alerts as read.");
     }
   };
 
-  const markAsRead = async (id) => {
+  const toggleReadState = async (alert) => {
+    const isRead = !alert.read;
+    setError("");
+    setUpdatingIds((ids) => [...ids, alert.id]);
     try {
-      const response = await fetch(`http://localhost:5000/api/notifications/${id}/read`, {
+      const response = await apiFetch(apiUrl(`/api/notifications/${alert.id}/read?storeId=${storeId}`), {
         method: "PUT",
-        headers: { "Authorization": `Bearer ${token}` }
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+        },
+        body: JSON.stringify({ isRead }),
       });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to update alert.");
 
-      if (response.ok) {
-        // Update local state instantly
-        setAlerts((current) =>
-          current.map((alert) => (alert.id === id ? { ...alert, read: true } : alert))
-        );
-      }
+      setAlerts((current) =>
+        current.map((item) => (item.id === alert.id ? { ...item, read: isRead } : item))
+      );
+      window.dispatchEvent(new Event("notifications:updated"));
     } catch (err) {
-      console.error("Failed to mark as read", err);
+      setError(err.message || "Failed to update alert.");
+    } finally {
+      setUpdatingIds((ids) => ids.filter((id) => id !== alert.id));
     }
   };
 
@@ -120,7 +130,7 @@ const Staff_Alerts = () => {
 
   return (
     <div className="st-layout">
-      <Staff_Sidebar alertCount={unreadCount} />
+      <Staff_Sidebar />
 
       <main className="st-main">
         <header className="st-header">
@@ -174,7 +184,9 @@ const Staff_Alerts = () => {
                   <button
                     type="button"
                     className={`st-alert${alert.read ? " read" : ""}`}
-                    onClick={() => markAsRead(alert.id)}
+                    onClick={() => toggleReadState(alert)}
+                    disabled={updatingIds.includes(alert.id)}
+                    aria-label={`${alert.read ? "Mark unread" : "Mark read"}: ${alert.title}`}
                   >
                     <span
                       className={`st-alert-dot st-alert-dot-${alert.type}`}
@@ -188,6 +200,11 @@ const Staff_Alerts = () => {
                       <span className="st-alert-message">{alert.message}</span>
                     </span>
                     <span className="st-alert-time">{alert.timestamp}</span>
+                    <span className="st-alert-read-action">
+                      {updatingIds.includes(alert.id)
+                        ? "Updating..."
+                        : alert.read ? "Mark unread" : "Mark read"}
+                    </span>
                   </button>
                 </li>
               ))}

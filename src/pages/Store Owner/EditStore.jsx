@@ -1,3 +1,4 @@
+import { apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -64,7 +65,7 @@ const EditStore = () => {
     const activeStoreId = localStorage.getItem("activeStoreId");
     if (activeStoreId) {
       // We add a timestamp so the browser doesn't cache an old image if they just updated it
-      setLogoPreview(`http://localhost:5000/api/stores/${activeStoreId}/logo?t=${Date.now()}`);
+      setLogoPreview(apiUrl(`/api/stores/${activeStoreId}/logo?t=${Date.now()}`));
     }
   }, []);
 
@@ -230,7 +231,7 @@ const EditStore = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         

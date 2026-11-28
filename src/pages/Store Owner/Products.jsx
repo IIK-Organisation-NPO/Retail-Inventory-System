@@ -1,3 +1,4 @@
+import { API_ORIGIN, apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/Products.jsx
 import { useCallback, useEffect, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -5,7 +6,7 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import "../../Style/Store Owner/Products.css";
 
-const API = "http://localhost:5000/api/products";
+const API = apiUrl("/api/products");
 const MAX_QTY = 100000;
 
 // Validation messages: red, directly under the field they belong to
@@ -54,13 +55,13 @@ const checkCategoryMatch = (productName, selectedCategory) => {
 // ---------- helpers (outside the component, they never set state) ----------
 
 const fetchJson = async (url, token) => {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const response = await apiFetch(url, { headers: { Authorization: `Bearer ${token}` } });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
       data?.message ||
         data?.error ||
-        `Request failed (${response.status}) for ${url.replace("http://localhost:5000", "")}`
+        `Request failed (${response.status}) for ${url.replace(API_ORIGIN, "")}`
     );
   }
   return data;
@@ -305,7 +306,7 @@ const Products = () => {
 
     setSubmitting(true);
     try {
-      const response = await fetch(editingProduct ? `${API}/${editingProduct.id}` : API, {
+      const response = await apiFetch(editingProduct ? `${API}/${editingProduct.id}` : API, {
         method: editingProduct ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
@@ -369,7 +370,7 @@ const Products = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={products.filter((p) => p.status !== "OK").length} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         <header className="page-header">

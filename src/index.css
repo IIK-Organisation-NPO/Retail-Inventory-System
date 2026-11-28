@@ -64,6 +64,35 @@ body {
   box-sizing: border-box;
 }
 
+.offline-status {
+  position: fixed;
+  z-index: 10000;
+  right: 16px;
+  bottom: 16px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid #d6a53b;
+  border-radius: 8px;
+  background: #fff8df;
+  color: #382800;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.offline-status-dismiss {
+  display: block;
+  margin-top: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #382800;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 h1,
 h2 {
   font-family: var(--heading);

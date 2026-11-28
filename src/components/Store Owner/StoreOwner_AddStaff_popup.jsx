@@ -4,7 +4,7 @@ import { PopupShell } from "./StoreOwner_StockIn_popup";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_AddStaff_popup.css";
 
-const STAFF_ROLES = ["Cashier", "Stock clerk", "Manager"];
+const STAFF_ROLES = ["Cashier", "Stock clerk", "Stock owner", "Manager"];
 const GENDERS = [
   { value: "male", label: "Male" },
   { value: "female", label: "Female" },
@@ -33,7 +33,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     gender: staffMember?.gender ?? "",
     hasDisability: staffMember?.hasDisability ?? false,
     disabilityType: staffMember?.disabilityType ?? "",
-    role: staffMember?.role ?? STAFF_ROLES[0],
+    role: staffMember?.role || STAFF_ROLES[0],
     // REMOVED stores[0]?.id so it forces the user to select a store
     storeId: staffMember?.storeId ?? defaultStoreId ?? "", 
     code: "",
@@ -269,7 +269,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
         {/* Role & Store */}
         <div className="sp-row">
           <div className="sp-field">
-            <label htmlFor="staff-role">Role</label>
+            <label htmlFor="staff-role">Staff sub-role</label>
             <select id="staff-role" className="sp-input sp-select" value={form.role} onChange={update("role")}>
               {STAFF_ROLES.map((r) => (
                 <option key={r} value={r}>{r}</option>

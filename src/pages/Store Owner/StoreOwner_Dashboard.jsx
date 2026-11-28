@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell, LabelList } from "recharts";
@@ -9,11 +10,11 @@ import { readSavedStoreId } from "../../data/stores";
 import Logo from "../../assets/images/IIK logo.png";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
-const API = "http://localhost:5000/api";
+const API = apiUrl("/api");
 
 // Sends a GET request to the backend with the login token
 const apiGet = async (path, token) => {
-  const response = await fetch(`${API}${path}`, {
+  const response = await apiFetch(`${API}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await response.json();
@@ -164,7 +165,7 @@ const Dashboard = () => {
 
   // Sends the sale to the backend
   const handleCompleteSale = async (sale) => {
-    const response = await fetch(`${API}/sales`, {
+    const response = await apiFetch(`${API}/sales`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -194,7 +195,7 @@ const Dashboard = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={alerts.lowStockCount} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
 

@@ -17,7 +17,9 @@ const getAuthorizedStore = async (conn, storeId, user) => {
 
   if (role === "OWNER") {
     const [rows] = await conn.query(
-      "SELECT StoreID, Status FROM Stores WHERE StoreID = ? AND OwnerID = ?",
+      `SELECT StoreID, StoreName, Status, RegistrationNumber, ContactNumber, Email,
+              Address, Municipality, Province, LogoFileName
+         FROM Stores WHERE StoreID = ? AND OwnerID = ?`,
       [storeId, user.id]
     );
     return rows[0] || null;
@@ -25,7 +27,9 @@ const getAuthorizedStore = async (conn, storeId, user) => {
 
   if (role === "STAFF") {
     const [rows] = await conn.query(
-      `SELECT s.StoreID, s.Status
+      `SELECT s.StoreID, s.StoreName, s.Status, s.RegistrationNumber,
+              s.ContactNumber, s.Email, s.Address, s.Municipality, s.Province,
+              s.LogoFileName
        FROM StoreUsers su
        JOIN Stores s ON s.StoreID = su.StoreID
        WHERE su.StoreID = ?
@@ -40,11 +44,45 @@ const getAuthorizedStore = async (conn, storeId, user) => {
   return null;
 };
 
+const getSaleRecorder = async (conn, user) => {
+  const role = String(user.role || "").trim().toUpperCase();
+  if (role === "STAFF") {
+    const [rows] = await conn.query(
+      "SELECT StaffID, Name, Surname, Role FROM Staff WHERE StaffID = ?",
+      [user.id]
+    );
+    if (!rows[0]) return null;
+    return {
+      id: rows[0].StaffID,
+      name: `${rows[0].Name} ${rows[0].Surname}`.trim(),
+      role: "Staff",
+      subRole: rows[0].Role || null,
+    };
+  }
+
+  if (role === "OWNER") {
+    const [rows] = await conn.query(
+      "SELECT OwnerID, Name, Surname FROM Owner WHERE OwnerID = ?",
+      [user.id]
+    );
+    if (!rows[0]) return null;
+    return {
+      id: rows[0].OwnerID,
+      name: `${rows[0].Name} ${rows[0].Surname}`.trim(),
+      role: "Store owner",
+      subRole: null,
+    };
+  }
+
+  return null;
+};
+
 // --- RECORD A NEW SALE ---
 exports.recordSale = async (req, res) => {
   const storeId = Number(req.body.storeId);
   const { paymentMethod } = req.body;
   const { items, amountPaidCents } = req.sale;
+  const clientRequestId = req.body.clientRequestId || null;
   const role = String(req.user.role || "").trim().toUpperCase();
   const ownerId = role === "OWNER" ? req.user.id : null;
   const staffId = role === "STAFF" ? req.user.id : null;
@@ -54,8 +92,27 @@ exports.recordSale = async (req, res) => {
     const store = await getAuthorizedStore(conn, storeId, req.user);
     if (!store) throw new SaleError(403, "You do not have access to this store");
     if (store.Status !== "Approved") throw new SaleError(403, "This store is not approved yet");
+    const recorder = await getSaleRecorder(conn, req.user);
+    if (!recorder) throw new SaleError(404, "Sale recorder could not be identified");
 
     await conn.beginTransaction();
+
+    if (clientRequestId) {
+      const [existingSales] = await conn.query(
+        `SELECT SaleID, TotalAmount FROM Sales
+         WHERE StoreID = ? AND ClientRequestID = ?`,
+        [storeId, clientRequestId]
+      );
+      if (existingSales[0]) {
+        await conn.rollback();
+        return res.status(200).json({
+          message: "Sale was already recorded",
+          alreadyRecorded: true,
+          saleId: existingSales[0].SaleID,
+          total: Number(existingSales[0].TotalAmount),
+        });
+      }
+    }
 
     const productIds = items.map((i) => i.productId).sort((a, b) => a - b);
 
@@ -68,7 +125,7 @@ exports.recordSale = async (req, res) => {
 
     // Get product prices
     const [productRows] = await conn.query(
-      "SELECT ProductID, ProductName AS Name, SellingPrice FROM Products WHERE ProductID IN (?)",
+      "SELECT ProductID, ProductName AS Name, SellingPrice, Barcode FROM Products WHERE ProductID IN (?)",
       [productIds]
     );
 
@@ -92,7 +149,11 @@ exports.recordSale = async (req, res) => {
         );
 
       totalCents += toCents(product.SellingPrice) * item.quantity;
-      lines.push({ ...item, inventoryId: stock.InventoryID });
+      lines.push({
+        ...item,
+        inventoryId: stock.InventoryID,
+        unitPriceCents: toCents(product.SellingPrice),
+      });
     }
 
     if (totalCents <= 0) throw new SaleError(400, "The sale total must be more than R0.00");
@@ -108,16 +169,61 @@ exports.recordSale = async (req, res) => {
 
     // Insert into Sales (recording either OwnerID or StaffID)
     const [saleResult] = await conn.query(
-      `INSERT INTO Sales (StoreID, OwnerID, StaffID, TotalAmount, PaymentMethod, AmountPaid)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [storeId, ownerId, staffId, totalCents / 100, paymentMethod, amountPaidCents / 100]
+      `INSERT INTO Sales
+         (StoreID, ClientRequestID, OwnerID, StaffID, TotalAmount, PaymentMethod, AmountPaid)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [storeId, clientRequestId, ownerId, staffId, totalCents / 100, paymentMethod, amountPaidCents / 100]
     );
     const saleId = saleResult.insertId;
 
-    // Insert into SalesItem
-    await conn.query("INSERT INTO SalesItem (SaleID, ProductID, Quantity) VALUES ?", [
-      lines.map((l) => [saleId, l.productId, l.quantity]),
-    ]);
+    // Keep unit prices with each sale line so receipts remain auditable.
+    await conn.query(
+      "INSERT INTO SalesItem (SaleID, ProductID, Quantity, UnitPrice) VALUES ?",
+      [
+        lines.map((line) => [
+          saleId,
+          line.productId,
+          line.quantity,
+          line.unitPriceCents / 100,
+        ]),
+      ]
+    );
+
+    const receiptItems = lines.map((line) => {
+      const product = productOf.get(line.productId);
+      return {
+        productId: line.productId,
+        barcode: product.Barcode || null,
+        name: product.Name,
+        quantity: line.quantity,
+        unitPrice: line.unitPriceCents / 100,
+        lineTotal: (line.unitPriceCents * line.quantity) / 100,
+      };
+    });
+
+    const [saleRows] = await conn.query(
+      "SELECT SaleDate FROM Sales WHERE SaleID = ?",
+      [saleId]
+    );
+    const receipt = {
+      saleId,
+      recordedAt: saleRows[0].SaleDate,
+      paymentMethod,
+      total: totalCents / 100,
+      amountPaid: amountPaidCents / 100,
+      change: paymentMethod === "Cash" ? (amountPaidCents - totalCents) / 100 : 0,
+      store: {
+        id: store.StoreID,
+        name: store.StoreName,
+        registrationNumber: store.RegistrationNumber,
+        contactNumber: store.ContactNumber,
+        email: store.Email,
+        address: [store.Address, store.Municipality, store.Province].filter(Boolean).join(", "),
+        logoFileName: store.LogoFileName,
+      },
+      recordedBy: recorder,
+      items: receiptItems,
+    };
 
     // Reduce stock and log movement
     for (const line of lines) {
@@ -138,12 +244,35 @@ exports.recordSale = async (req, res) => {
       message: "Sale recorded successfully",
       saleId,
       total: totalCents / 100,
-      change: paymentMethod === "Cash" ? (amountPaidCents - totalCents) / 100 : 0,
+      change: receipt.change,
+      receipt,
     });
   } catch (error) {
     await conn.rollback().catch(() => {});
     if (error instanceof SaleError) {
       return res.status(error.status).json({ message: error.message, errors: error.errors });
+    }
+    if (error.code === "ER_DUP_ENTRY" && clientRequestId) {
+      try {
+        const [existingSales] = await db.query(
+          "SELECT StoreID, SaleID, TotalAmount FROM Sales WHERE ClientRequestID = ?",
+          [clientRequestId]
+        );
+        const existing = existingSales[0];
+        if (existing && Number(existing.StoreID) === storeId) {
+          return res.status(200).json({
+            message: "Sale was already recorded",
+            alreadyRecorded: true,
+            saleId: existing.SaleID,
+            total: Number(existing.TotalAmount),
+          });
+        }
+        if (existing) {
+          return res.status(409).json({ message: "This request identifier was used for another store." });
+        }
+      } catch (lookupError) {
+        console.error("SALE IDEMPOTENCY LOOKUP ERROR:", lookupError);
+      }
     }
     console.error("RECORD SALE ERROR:", error);
     res.status(500).json({ message: "Failed to record sale. Nothing was saved." });
@@ -169,6 +298,7 @@ exports.getSalesHistory = async (req, res) => {
               DATE_FORMAT(s.SaleDate, '%H:%i') AS time,
               s.PaymentMethod AS payment,
               s.TotalAmount AS total,
+              s.AmountPaid AS amountPaid,
               COALESCE(CONCAT(st.Name, ' ', st.Surname), CONCAT(o.Name, ' ', o.Surname)) AS cashier
        FROM Sales s
        LEFT JOIN Staff st ON st.StaffID = s.StaffID
@@ -182,7 +312,7 @@ exports.getSalesHistory = async (req, res) => {
     if (sales.length === 0) return res.status(200).json([]);
 
     const [itemRows] = await db.query(
-      `SELECT si.SaleID, si.ProductID, p.ProductName, si.Quantity
+      `SELECT si.SaleID, si.ProductID, p.ProductName, p.Barcode, si.Quantity, si.UnitPrice
        FROM SalesItem si
        JOIN Products p ON p.ProductID = si.ProductID
        WHERE si.SaleID IN (?)`,
@@ -195,7 +325,12 @@ exports.getSalesHistory = async (req, res) => {
       itemsBySale.get(row.SaleID).push({
         productId: row.ProductID,
         name: row.ProductName,
+        barcode: row.Barcode || null,
         quantity: row.Quantity,
+        unitPrice: row.UnitPrice === null ? null : Number(row.UnitPrice),
+        lineTotal: row.UnitPrice === null
+          ? null
+          : Number(row.UnitPrice) * Number(row.Quantity),
       });
     }
 
@@ -205,6 +340,10 @@ exports.getSalesHistory = async (req, res) => {
         return {
           ...s,
           total: Number(s.total),
+          amountPaid: Number(s.amountPaid),
+          change: s.payment === "Cash"
+            ? Number(s.amountPaid) - Number(s.total)
+            : 0,
           items,
           itemsText: items.map((i) => `${i.name} ×${i.quantity}`).join(", "),
         };

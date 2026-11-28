@@ -1,5 +1,6 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/suppliers/SupplierNotifications.jsx
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
@@ -13,53 +14,63 @@ const FILTERS = [
   { key: "system", label: "System" },
 ];
 
-// Mock notifications. Replace with data from the API.
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 1,
-    category: "requests",
-    title: "New demand request",
-    message: "Coca-Cola 500ml, 72 units. Quotes close Sun 22 Nov.",
-    time: "13 Nov, 08:00",
-    read: false,
-  },
-  {
-    id: 2,
-    category: "requests",
-    title: "New demand request",
-    message: "Sunflower oil 5L, 60 L. Quotes close Wed 25 Nov.",
-    time: "13 Nov, 07:30",
-    read: false,
-  },
-  {
-    id: 3,
-    category: "orders",
-    title: "Quotation accepted",
-    message: "Ace Maize Meal 2.5kg: 70 units accepted by 2 of 3 stores, at R52.00.",
-    time: "12 Nov, 15:20",
-    read: false,
-  },
-  {
-    id: 4,
-    category: "orders",
-    title: "Order to confirm",
-    message: "ORD-001 is waiting for your confirmation.",
-    time: "12 Nov, 15:20",
-    read: false,
-  },
-  {
-    id: 5,
-    category: "system",
-    title: "System announcement",
-    message: "Welcome to the pilot.",
-    time: "10 Nov, 09:00",
-    read: true,
-  },
-];
+const API_URL = apiUrl("/api/notifications");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const formatTimestamp = (value) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = String(date.getDate()).padStart(2, "0");
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${day} ${MONTHS[date.getMonth()]}, ${hour}:${minute}`;
+};
 
 const SupplierNotifications = () => {
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const token = localStorage.getItem("token");
+  const [notifications, setNotifications] = useState([]);
   const [activeFilter, setActiveFilter] = useState("all");
+  const [loading, setLoading] = useState(Boolean(token));
+  const [error, setError] = useState(token ? "" : "Please sign in again to view notifications.");
+  const [updatingIds, setUpdatingIds] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadNotifications = async () => {
+      try {
+        const response = await apiFetch(API_URL, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to load notifications.");
+        }
+        if (active) {
+          setNotifications(data.map((notification) => {
+            const category = String(notification.Type || "system").toLowerCase();
+            return {
+              id: notification.NotificationID,
+              category: FILTERS.some((filter) => filter.key === category) ? category : "system",
+              title: notification.Title,
+              message: notification.Message,
+              time: formatTimestamp(notification.CreatedAt),
+              read: Number(notification.IsRead) === 1,
+            };
+          }));
+        }
+      } catch (requestError) {
+        if (active) setError(requestError.message || "Failed to load notifications.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    if (token) loadNotifications();
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   const visibleNotifications =
     activeFilter === "all"
@@ -68,16 +79,48 @@ const SupplierNotifications = () => {
 
   const hasUnread = notifications.some((item) => !item.read);
 
-  const markAllAsRead = () => {
-    // TODO: tell the API all notifications are read
-    setNotifications((items) => items.map((item) => ({ ...item, read: true })));
+  const markAllAsRead = async () => {
+    setError("");
+    try {
+      const response = await apiFetch(`${API_URL}/mark-read`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to update notifications.");
+      setNotifications((items) => items.map((item) => ({ ...item, read: true })));
+      window.dispatchEvent(new Event("notifications:updated"));
+    } catch (requestError) {
+      setError(requestError.message || "Failed to update notifications.");
+    }
   };
 
-  const markAsRead = (id) => {
-    // TODO: tell the API this notification is read
-    setNotifications((items) =>
-      items.map((item) => (item.id === id ? { ...item, read: true } : item))
-    );
+  const toggleReadState = async (item) => {
+    const isRead = !item.read;
+    setError("");
+    setUpdatingIds((ids) => [...ids, item.id]);
+    try {
+      const response = await apiFetch(`${API_URL}/${item.id}/read`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ isRead }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to update notification.");
+      setNotifications((items) =>
+        items.map((notification) =>
+          notification.id === item.id ? { ...notification, read: isRead } : notification
+        )
+      );
+      window.dispatchEvent(new Event("notifications:updated"));
+    } catch (requestError) {
+      setError(requestError.message || "Failed to update notification.");
+    } finally {
+      setUpdatingIds((ids) => ids.filter((id) => id !== item.id));
+    }
   };
 
   return (
@@ -124,7 +167,10 @@ const SupplierNotifications = () => {
         </div>
 
         <section className="supplier-notifications-card" aria-label="Notifications">
-          {visibleNotifications.length === 0 ? (
+          {error && <p className="supplier-notifications-empty" role="alert">{error}</p>}
+          {loading ? (
+            <p className="supplier-notifications-empty" role="status">Loading notifications...</p>
+          ) : visibleNotifications.length === 0 ? (
             <p className="supplier-notifications-empty">No notifications here yet.</p>
           ) : (
             <ul className="supplier-notifications-list">
@@ -133,7 +179,9 @@ const SupplierNotifications = () => {
                   <button
                     type="button"
                     className={`supplier-notification${item.read ? "" : " unread"}`}
-                    onClick={() => markAsRead(item.id)}
+                    onClick={() => toggleReadState(item)}
+                    aria-label={`${item.read ? "Mark unread" : "Mark read"}: ${item.title}`}
+                    disabled={updatingIds.includes(item.id)}
                   >
                     <span className="supplier-notification-dot" aria-hidden="true" />
                     <span className="supplier-notification-body">
@@ -144,6 +192,11 @@ const SupplierNotifications = () => {
                       <span className="supplier-notification-message">{item.message}</span>
                     </span>
                     <span className="supplier-notification-time">{item.time}</span>
+                    <span className="supplier-notification-read-action">
+                      {updatingIds.includes(item.id)
+                        ? "Updating..."
+                        : item.read ? "Mark unread" : "Mark read"}
+                    </span>
                   </button>
                 </li>
               ))}

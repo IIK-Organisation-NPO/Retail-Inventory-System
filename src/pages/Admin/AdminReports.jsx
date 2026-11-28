@@ -1,9 +1,10 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminReports.css";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = apiUrl("/api");
 
 // Procurement is not connected to the backend yet, so it stays sample data.
 const PROCUREMENT_DATA = {
@@ -56,7 +57,7 @@ const AdminReports = () => {
         setLoading(true);
         setError("");
         const token = localStorage.getItem("token");
-        const response = await fetch(`${API_URL}/admin/reports?type=Platform`, {
+        const response = await apiFetch(`${API_URL}/admin/reports?type=Platform`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const data = await response.json().catch(() => ({}));

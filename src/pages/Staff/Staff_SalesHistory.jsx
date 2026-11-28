@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Staff/Staff_SalesHistory.jsx
 import { useCallback, useMemo, useState, useEffect } from "react";
 import "../../Style/Staff/Staff_Layout.css";
@@ -56,21 +57,21 @@ const Staff_SalesHistory = () => {
         const headers = { "Authorization": `Bearer ${token}` };
 
         // Fetch Sales History (Backend automatically filters by StaffID)
-        const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
+        const salesRes = await apiFetch(apiUrl(`/api/sales/history?storeId=${storeId}`), { headers });
         const salesData = await salesRes.json();
         if (salesRes.ok) {
           setTransactions(salesData);
         }
 
         // Fetch Products (For the dropdown filter)
-        const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+        const prodRes = await apiFetch(apiUrl(`/api/products?storeId=${storeId}`), { headers });
         const prodData = await prodRes.json();
         if (prodRes.ok) {
           setProducts(prodData.map(p => p.Name));
         }
 
         // Fetch Store Name
-        const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
+        const storeRes = await apiFetch(apiUrl(`/api/stores/my-stores`), { headers });
         const storeData = await storeRes.json();
         if (storeRes.ok && storeData.length > 0) {
           const currentStore = storeData.find(s => s.StoreID === Number(storeId));
@@ -117,7 +118,7 @@ const Staff_SalesHistory = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar />
 
       {/* =========================================
           MAIN CONTENT

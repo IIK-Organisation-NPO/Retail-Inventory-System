@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useMemo, useState, useEffect } from "react";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
@@ -5,12 +6,15 @@ import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMen
 import StoreOwner_ScanBarcode_popup from "../../components/Store Owner/StoreOwner_ScanBarcode_popup";
 import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
 import formatRand from "../../utils/formatRand";
+import {
+  createFallbackSaleReceipt,
+  createSaleReceiptPdf,
+} from "../../utils/downloadSaleReceipt";
 import "../../Style/Staff/StaffSell.css";
 
 const StaffSell = () => {
   // Data State
   const [products, setProducts] = useState([]);
-  const [storeName, setStoreName] = useState("My Store");
   const [loading, setLoading] = useState(true);
   const [globalError, setGlobalError] = useState("");
 
@@ -24,6 +28,9 @@ const StaffSell = () => {
   const [showScanner, setShowScanner] = useState(false);
   const [initialScanned, setInitialScanned] = useState([]);
   const [completedSale, setCompletedSale] = useState(null);
+  const [receiptError, setReceiptError] = useState("");
+  const [receiptPdfUrl, setReceiptPdfUrl] = useState("");
+  const [isPreparingReceipt, setIsPreparingReceipt] = useState(false);
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
@@ -34,7 +41,7 @@ const StaffSell = () => {
     try {
       const headers = { "Authorization": `Bearer ${token}` };
       
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const prodRes = await apiFetch(apiUrl(`/api/products?storeId=${storeId}`), { headers });
       const data = await prodRes.json();
       
       if (prodRes.ok) {
@@ -47,15 +54,7 @@ const StaffSell = () => {
         })));
       }
 
-      // Fetch store name
-      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
-      const storeData = await storeRes.json();
-      if (storeRes.ok && storeData.length > 0) {
-        const currentStore = storeData.find(s => s.StoreID === Number(storeId));
-        if (currentStore) setStoreName(currentStore.StoreName);
-      }
-
-    } catch (err) {
+    } catch {
       setGlobalError("Failed to load products.");
     } finally {
       setLoading(false);
@@ -72,6 +71,11 @@ const StaffSell = () => {
     const timer = setTimeout(() => setNotice(""), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    if (!receiptPdfUrl) return undefined;
+    return () => URL.revokeObjectURL(receiptPdfUrl);
+  }, [receiptPdfUrl]);
 
   // --- UI HELPERS ---
   const visibleProducts = useMemo(() => {
@@ -159,6 +163,7 @@ const StaffSell = () => {
       const payload = {
         storeId: storeId,
         paymentMethod: payment,
+        amountPaid: payment === "Cash" ? Number(received) : total,
         items: cart.map(item => {
           return {
             productId: item.productId,
@@ -168,7 +173,7 @@ const StaffSell = () => {
         })
       };
 
-      const response = await fetch("http://localhost:5000/api/sales", {
+      const response = await apiFetch(apiUrl("/api/sales"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -190,14 +195,38 @@ const StaffSell = () => {
       });
 
       // Success! Show the success popup with receipt details
-      setCompletedSale({
-        total,
-        payment,
-        received: payment === "Cash" ? Number(received) : total,
-        change: payment === "Cash" ? change : 0,
-        stockUpdated: updatedStockList, 
-        recordedAt: new Date()
+      const receipt = data.receipt || createFallbackSaleReceipt({
+        response: data,
+        storeId,
+        storeName: localStorage.getItem("activeStoreName") || `Store ${storeId}`,
+        recorderName: userName,
+        paymentMethod: payment,
+        amountPaid: payment === "Cash" ? Number(received) : total,
+        items: cart.map((item) => {
+          const product = products.find((entry) => entry.id === item.productId);
+          const unitPrice = Number(item.price ?? product?.price ?? 0);
+          return {
+            productId: item.productId,
+            barcode: product?.barcode || null,
+            name: product?.product || `Product ${item.productId}`,
+            quantity: item.qty,
+            unitPrice,
+          };
+        }),
       });
+      setCompletedSale({
+        saleId: data.saleId,
+        receipt,
+        total: Number(receipt.total),
+        payment,
+        received: Number(receipt.amountPaid),
+        change: Number(receipt.change),
+        stockUpdated: updatedStockList, 
+        recordedAt: new Date(receipt.recordedAt),
+        pendingSync: Boolean(data.queuedOffline),
+      });
+      setReceiptError("");
+      void prepareReceipt(receipt);
 
       // Reset cart
       setCart([]);
@@ -208,6 +237,23 @@ const StaffSell = () => {
 
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const prepareReceipt = async (receipt) => {
+    setReceiptError("");
+    setReceiptPdfUrl("");
+    setIsPreparingReceipt(true);
+    try {
+      const result = await createSaleReceiptPdf(receipt);
+      setReceiptPdfUrl(URL.createObjectURL(result.blob));
+      if (result.warning) {
+        setReceiptError(`PDF is ready, but ${result.warning.toLowerCase()}`);
+      }
+    } catch (receiptDownloadError) {
+      setReceiptError(receiptDownloadError.message || "The receipt PDF could not be generated.");
+    } finally {
+      setIsPreparingReceipt(false);
     }
   };
 
@@ -249,7 +295,7 @@ const StaffSell = () => {
 
   return (
     <div className="staff-sell-layout">
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar />
 
       <main className="staff-sell-main">
         <header className="staff-sell-header">
@@ -296,7 +342,7 @@ const StaffSell = () => {
                     <th>Product</th>
                     <th>Price</th>
                     <th>In stock</th>
-                    <th><span className="staff-sell-visually-hidden">Add to sale</span></th>
+                    <th aria-label="Add to sale"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -456,12 +502,22 @@ const StaffSell = () => {
       {completedSale && (
         <StaffSaleRecordedPopup
           sale={completedSale}
-          onClose={() => setCompletedSale(null)}
+          receiptError={receiptError}
+          receiptPdfUrl={receiptPdfUrl}
+          isPreparingReceipt={isPreparingReceipt}
+          onPrepareReceipt={() => prepareReceipt(completedSale.receipt)}
+          onClose={() => {
+            setCompletedSale(null);
+            setReceiptError("");
+            setReceiptPdfUrl("");
+          }}
           onNewSale={() => {
             setCompletedSale(null);
             setReceived("");
             setError("");
             setNotice("");
+            setReceiptError("");
+            setReceiptPdfUrl("");
           }}
         />
       )}

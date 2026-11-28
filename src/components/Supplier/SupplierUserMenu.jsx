@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import useDropdown from "../../hooks/useDropdown";
+import { clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient";
 import { PopupShell } from "../Store Owner/StoreOwner_StockIn_popup";
 import "../../Style/components/Supplier/SupplierUserMenu.css";
 import "../../Style/components/Supplier/SupplierDepotPopups.css";
@@ -42,7 +43,14 @@ const SupplierUserMenu = ({ name, role } = {}) => {
 
   const cancelSignOut = () => setConfirmingSignOut(false);
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    try {
+      await clearOfflineCache();
+    } catch (error) {
+      console.error("Could not clear offline data during sign-out:", error);
+      window.alert("Offline data could not be cleared. Please try signing out again.");
+      return;
+    }
     setConfirmingSignOut(false);
     // Clear both the legacy and current token keys, plus cached user info.
     localStorage.removeItem("token");
@@ -53,6 +61,7 @@ const SupplierUserMenu = ({ name, role } = {}) => {
     localStorage.removeItem("userEmail");
     localStorage.removeItem("companyName");
     sessionStorage.removeItem("supplierApplicationApproved");
+    notifyOfflineAuthChanged();
     navigate("/login/supplier", { replace: true });
   };
 

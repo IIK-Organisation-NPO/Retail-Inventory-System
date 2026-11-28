@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import useDropdown from "../../hooks/useDropdown";
+import { clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
 import "../../Style/Store Owner/StoreOwner_HeaderMenus.css";
 
@@ -43,19 +44,25 @@ const StoreOwner_UserMenu = ({
   // Ask first; the user signs out only after confirming in the popup
   const askToSignOut = () => {
     close();
-    // Clear the saved login so the next person who signs in never sees this person's details
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("userSurname");
     setConfirmingSignOut(true);
   };
 
   const cancelSignOut = () => setConfirmingSignOut(false);
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    try {
+      await clearOfflineCache();
+    } catch (error) {
+      console.error("Could not clear offline data during sign-out:", error);
+      window.alert("Offline data could not be cleared. Please try signing out again.");
+      return;
+    }
     setConfirmingSignOut(false);
-    // TODO: end the session with the API and clear any saved login token
+    localStorage.removeItem("token");
+    localStorage.removeItem("role");
+    localStorage.removeItem("userName");
+    localStorage.removeItem("userSurname");
+    notifyOfflineAuthChanged();
     navigate("/login/store-owner-staff", { replace: true });
   };
 

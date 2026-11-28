@@ -1,3 +1,4 @@
+import { API_ORIGIN, apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwner_Sales.jsx
 import { useMemo, useState, useEffect, useCallback } from "react";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
@@ -9,7 +10,7 @@ import StoreOwner_RecordSale_popup from "../../components/Store Owner/StoreOwner
 import exportToExcel from "../../utils/exportToExcel";
 import formatRand from "../../utils/formatRand";
 
-const API = "http://localhost:5000/api";
+const API = apiUrl("/api");
 const PAGE_SIZE = 5;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n) => String(n).padStart(2, "0");
@@ -29,13 +30,13 @@ const formatDate = (iso) => {
 // If the server sends no message (for example a 404 page), the error says
 // which status and which address failed, so the problem is easy to find.
 const fetchJson = async (url, token) => {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const response = await apiFetch(url, { headers: { Authorization: `Bearer ${token}` } });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
       data?.message ||
         data?.error ||
-        `Request failed (${response.status}) for ${url.replace("http://localhost:5000", "")}`
+        `Request failed (${response.status}) for ${url.replace(API_ORIGIN, "")}`
     );
   }
   return data;
@@ -204,7 +205,7 @@ const StoreOwner_Sales = () => {
   // Throws if the server rejects the sale, so the popup stays open and shows the message.
   // The popup closes itself when this finishes without an error.
   const handleCompleteSale = async (sale) => {
-    const response = await fetch(`${API}/sales`, {
+    const response = await apiFetch(`${API}/sales`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -240,7 +241,7 @@ const StoreOwner_Sales = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">

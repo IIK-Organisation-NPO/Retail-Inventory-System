@@ -7,7 +7,14 @@ const isCents = (n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
 
 exports.validateSale = (body) => {
   const errors = {};
-  const { storeId, paymentMethod, items, amountPaid } = body;
+  const { storeId, paymentMethod, items, amountPaid, clientRequestId } = body;
+
+  if (
+    clientRequestId !== undefined &&
+    (typeof clientRequestId !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(clientRequestId))
+  ) {
+    errors.clientRequestId = "Invalid offline request identifier";
+  }
 
   if (!Number.isInteger(Number(storeId)) || Number(storeId) <= 0)
     errors.storeId = "Valid store is required";

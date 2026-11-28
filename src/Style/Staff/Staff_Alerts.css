@@ -85,6 +85,14 @@
   white-space: nowrap;
 }
 
+.st-alert-read-action {
+  flex-shrink: 0;
+  color: #2b59c3;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* Read alerts: grey dot and normal-weight title */
 .st-alert.read .st-alert-dot {
   background-color: #d4d4d8;
@@ -125,8 +133,9 @@
     margin-top: 5px;
   }
 
-  /* Time drops below the message */
-  .st-alert-time {
+  /* Time and action drop below the message */
+  .st-alert-time,
+  .st-alert-read-action {
     flex-basis: 100%;
     padding-left: 20px;
   }

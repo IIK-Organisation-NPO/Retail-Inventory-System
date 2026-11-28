@@ -1,5 +1,7 @@
 // src/components/Staff/Staff_Sidebar.jsx
 import { NavLink, useNavigate } from "react-router-dom";
+import useUnreadNotificationCount from "../../hooks/useUnreadNotificationCount";
+import { clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient";
 import "../../Style/Staff/Staff_Sidebar.css";
 
 // Navigation items for the Store Staff area
@@ -11,15 +13,24 @@ const NAV_ITEMS = [
   { label: "Alerts", to: "/staff/alerts", showBadge: true },
 ];
 
-const Staff_Sidebar = ({ alertCount = 0 }) => {
+const Staff_Sidebar = () => {
   const navigate = useNavigate();
+  const alertCount = useUnreadNotificationCount("STAFF");
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await clearOfflineCache();
+    } catch (error) {
+      console.error("Could not clear offline data during sign-out:", error);
+      window.alert("Offline data could not be cleared. Please try signing out again.");
+      return;
+    }
     // Clear all authentication data
     localStorage.removeItem("token");
     localStorage.removeItem("role");
     localStorage.removeItem("userName");
     localStorage.removeItem("activeStoreId");
+    notifyOfflineAuthChanged();
     
     // Redirect to the login page
     navigate("/login/store-owner-staff");

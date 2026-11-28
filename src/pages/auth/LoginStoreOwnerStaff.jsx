@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl, notifyOfflineAuthChanged } from "../../utils/apiClient.js";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "../../Style/components/auth.css";
@@ -69,7 +70,7 @@ const LoginStoreOwnerStaff = () => {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:5000/api/auth/login", {
+      const response = await apiFetch(apiUrl("/api/auth/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -88,6 +89,7 @@ const LoginStoreOwnerStaff = () => {
 
       // Save token, role and the signed-in person's name (shown in the header menu)
       localStorage.setItem("token", data.token);
+      notifyOfflineAuthChanged();
       localStorage.setItem("role", data.role);
       localStorage.setItem("userName", data.user.name);
       localStorage.setItem("userSurname", data.user.surname || "");

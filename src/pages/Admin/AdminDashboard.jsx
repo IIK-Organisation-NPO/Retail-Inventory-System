@@ -1,3 +1,4 @@
+import { API_ORIGIN, apiFetch } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
@@ -5,7 +6,7 @@ import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminDashboard.css";
 
 // Change this to match how your other admin pages reach the backend.
-const API_BASE = "http://localhost:5000";
+const API_BASE = API_ORIGIN;
 
 // Button label -> value sent to the backend (?range=)
 const RANGES = [
@@ -113,7 +114,7 @@ const AdminDashboard = () => {
       setError("");
       try {
         const token = localStorage.getItem("token");
-        const response = await fetch(
+        const response = await apiFetch(
           `${API_BASE}/api/admin/dashboard?range=${selectedRange.key}`,
           { headers: { Authorization: `Bearer ${token}` } }
         );

@@ -91,7 +91,11 @@ exports.getMyStores = async (req, res) => {
 
     if (role === 'OWNER') {
       const [stores] = await db.query(
-        "SELECT StoreID, StoreName, LogoFileName FROM Stores WHERE OwnerID = ? AND Status = 'Approved'",
+        `SELECT s.StoreID, s.StoreName, s.LogoFileName,
+                (SELECT COUNT(*) FROM StoreUsers su
+                  WHERE su.StoreID = s.StoreID AND su.IsActive = TRUE) AS staffCount
+           FROM Stores s
+          WHERE s.OwnerID = ? AND s.Status = 'Approved'`,
         [req.user.id]
       );
       return res.status(200).json(stores);

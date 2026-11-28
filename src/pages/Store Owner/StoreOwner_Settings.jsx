@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwner_Settings.jsx
 import { useEffect, useState } from "react";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
@@ -64,7 +65,7 @@ const StoreOwner_Settings = () => {
       if (!token) return;
       
       try {
-        const response = await fetch("http://localhost:5000/api/settings", {
+        const response = await apiFetch(apiUrl("/api/settings"), {
           headers: { "Authorization": `Bearer ${token}` }
         });
         
@@ -106,7 +107,7 @@ const StoreOwner_Settings = () => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:5000/api/settings", {
+      const response = await apiFetch(apiUrl("/api/settings"), {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -140,7 +141,7 @@ const StoreOwner_Settings = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">

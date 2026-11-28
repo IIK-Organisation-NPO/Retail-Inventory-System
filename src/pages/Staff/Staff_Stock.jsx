@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Staff/Staff_Stock.jsx
 import { useCallback, useState, useEffect } from "react";
 import "../../Style/Staff/Staff_Layout.css";
@@ -63,7 +64,7 @@ const Staff_Stock = () => {
       const headers = { "Authorization": `Bearer ${token}` };
 
       // Fetch Products
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const prodRes = await apiFetch(apiUrl(`/api/products?storeId=${storeId}`), { headers });
       const data = await prodRes.json();
       
       if (!prodRes.ok) throw new Error(data.message);
@@ -100,7 +101,7 @@ const Staff_Stock = () => {
       });
 
       // Fetch Store Name
-      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
+      const storeRes = await apiFetch(apiUrl(`/api/stores/my-stores`), { headers });
       const storeData = await storeRes.json();
       if (storeRes.ok && storeData.length > 0) {
         const currentStore = storeData.find(s => s.StoreID === Number(storeId));
@@ -123,9 +124,19 @@ const Staff_Stock = () => {
   // --- 2. SAVE MOVEMENT TO BACKEND ---
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
     try {
-      const payload = { storeId, productId, type, quantityChange, details };
+      const currentItem = stockItems.find((item) => item.id === productId);
+      const payload = type === "Adjustment"
+        ? {
+            storeId,
+            productId,
+            type,
+            newQuantity: quantityChange,
+            baseQuantity: currentItem?.onHand,
+            details,
+          }
+        : { storeId, productId, type, quantityChange, details };
 
-      const response = await fetch("http://localhost:5000/api/inventory/movement", {
+      const response = await apiFetch(apiUrl("/api/inventory/movement"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -147,7 +158,7 @@ const Staff_Stock = () => {
 
   return (
     <div className="st-layout">
-      <Staff_Sidebar alertCount={summary.lowStockProducts} />
+      <Staff_Sidebar />
 
       <main className="st-main">
         <header className="st-header">
@@ -278,11 +289,9 @@ const Staff_Stock = () => {
         <Staff_StockAdjustmentPopup
           products={stockItems}
           onClose={closePopup}
-          onSave={({ productId, quantityAfter }) => {
-            const currentItem = stockItems.find(i => i.id === productId);
-            const diff = quantityAfter - currentItem.onHand;
-            handleSaveMovement(productId, diff, "Adjustment", "Adjustment by Staff");
-          }}
+          onSave={({ productId, quantityAfter }) =>
+            handleSaveMovement(productId, quantityAfter, "Adjustment", "Adjustment by Staff")
+          }
         />
       )}
     </div>

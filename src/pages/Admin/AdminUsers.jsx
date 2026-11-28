@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
@@ -5,7 +6,7 @@ import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminUsers.css";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = apiUrl("/api");
 
 const ROLES = ["All roles", "Admin", "Store Owner", "Store Staff", "Supplier"];
 const STATUSES = ["All statuses", "Active", "Disabled"];
@@ -32,7 +33,7 @@ const formatDate = (value) => {
 
 const request = async (path, options = {}) => {
   const token = localStorage.getItem("token");
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await apiFetch(`${API_URL}${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",

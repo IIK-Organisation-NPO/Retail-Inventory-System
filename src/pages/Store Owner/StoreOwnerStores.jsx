@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -21,7 +22,7 @@ const Stores = () => {
   useEffect(() => {
     const fetchStores = async () => {
       try {
-        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
+        const response = await apiFetch(apiUrl("/api/stores/my-stores"), {
           headers: { "Authorization": `Bearer ${token}` }
         });
         
@@ -35,7 +36,7 @@ const Stores = () => {
           // Cleanly join address parts, ignoring any that are null/empty
           location: [store.Address, store.Municipality, store.Province].filter(Boolean).join(", "),
           type: "Grocery & essentials", // Default type for now
-          staffCount: store.staffCount || 0,
+          staffCount: Number(store.staffCount) || 0,
           phone: store.ContactNumber,
           status: store.Status || "Active",
         }));
@@ -88,7 +89,7 @@ const Stores = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         

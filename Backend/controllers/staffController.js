@@ -25,6 +25,7 @@ exports.getStaff = async (req, res) => {
         s.Surname as surname, 
         s.Email as email, 
         s.MobileNumber as mobile, 
+        s.Role as role,
         su.IsActive
       FROM Staff s
       INNER JOIN StoreUsers su ON s.StaffID = su.StaffID
@@ -41,6 +42,7 @@ exports.getStaff = async (req, res) => {
 // --- ADD NEW STAFF ---
 exports.addStaff = async (req, res) => {
   const { storeId, name, surname, gender, email, mobile, role, password, hasDisability, disabilityType } = req.body;
+  const subRole = typeof role === 'string' ? role.trim() : '';
 
   // 1. Validate required fields (including store)
   if (!storeId) {
@@ -49,6 +51,9 @@ exports.addStaff = async (req, res) => {
   
   if (!name || !surname || !mobile || !password) {
     return res.status(400).json({ message: "Missing required fields" });
+  }
+  if (!subRole || subRole.length > 100) {
+    return res.status(400).json({ message: "Select a valid staff sub-role", field: "role" });
   }
 
   // 2. Validate the 6-digit code format
@@ -93,9 +98,9 @@ exports.addStaff = async (req, res) => {
 
     // 7. Insert into Staff table matching your exact schema
     const [result] = await connection.query(
-      `INSERT INTO Staff (Name, Surname, Email, MobileNumber, Gender, Disability, DisabilityDescription, PasswordHash, RoleID) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [name, surname, email || null, mobile, gender || 'other', hasDisability || false, disabilityType || null, hashedCode, roleId]
+      `INSERT INTO Staff (Name, Surname, Email, MobileNumber, Gender, Disability, DisabilityDescription, PasswordHash, RoleID, Role)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [name, surname, email || null, mobile, gender || 'other', hasDisability || false, disabilityType || null, hashedCode, roleId, subRole]
     );
     const newStaffId = result.insertId;
 
@@ -121,6 +126,11 @@ exports.addStaff = async (req, res) => {
 exports.updateStaff = async (req, res) => {
   const { staffId } = req.params;
   const { name, surname, email, mobile, role, password } = req.body;
+  const subRole = typeof role === 'string' ? role.trim() : '';
+
+  if (!subRole || subRole.length > 100) {
+    return res.status(400).json({ message: "Select a valid staff sub-role", field: "role" });
+  }
 
   try {
     if (password) {
@@ -134,13 +144,13 @@ exports.updateStaff = async (req, res) => {
       const hashedCode = await bcrypt.hash(password, salt);
       
       await db.query(
-        `UPDATE Staff SET Name = ?, Surname = ?, Email = ?, MobileNumber = ?, PasswordHash = ? WHERE StaffID = ?`,
-        [name, surname, email || null, mobile, hashedCode, staffId]
+        `UPDATE Staff SET Name = ?, Surname = ?, Email = ?, MobileNumber = ?, Role = ?, PasswordHash = ? WHERE StaffID = ?`,
+        [name, surname, email || null, mobile, subRole, hashedCode, staffId]
       );
     } else {
       await db.query(
-        `UPDATE Staff SET Name = ?, Surname = ?, Email = ?, MobileNumber = ? WHERE StaffID = ?`,
-        [name, surname, email || null, mobile, staffId]
+        `UPDATE Staff SET Name = ?, Surname = ?, Email = ?, MobileNumber = ?, Role = ? WHERE StaffID = ?`,
+        [name, surname, email || null, mobile, subRole, staffId]
       );
     }
     

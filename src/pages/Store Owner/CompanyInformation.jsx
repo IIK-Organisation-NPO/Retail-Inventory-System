@@ -7,33 +7,28 @@ import "../../Style/Store Owner/CompanyInformation.css";
 
 const CompanyInformation = () => {
   const navigate = useNavigate();
-  const [cipcNumber, setCipcNumber] = useState("2024/123456/07");
-
-  // 1. Fetch the CIPC number entered in Step 1 (RegisterStore)
-  useEffect(() => {
-    const savedCipc = localStorage.getItem("draftCipc");
-    if (savedCipc) {
-      setCipcNumber(savedCipc);
+  const [company] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("draftCompany"));
+    } catch {
+      return null;
     }
-  }, []);
+  });
+  const [cipcNumber] = useState(
+    () => localStorage.getItem("draftCipc") || company?.registrationNumber || ""
+  );
 
-  // 2. Save the mock company data to localStorage and proceed
+  useEffect(() => {
+    if (!cipcNumber || !company) {
+      navigate("/store-owner/stores/register", { replace: true });
+    }
+  }, [cipcNumber, company, navigate]);
+
   const handleContinue = () => {
-    const companyData = {
-      registrationNumber: cipcNumber,
-      registeredName: "Mseleku Trading (Pty) Ltd",
-      companyType: "Public Company",
-      registrationDate: "12 March 2024",
-      status: "In Business",
-      registeredAddress: "18 Lagoon Drive, Umhlanga, KwaZulu-Natal, 4319"
-    };
-
-    // Save it so the Review page can show it
-    localStorage.setItem("draftCompany", JSON.stringify(companyData));
-    
-    // Move to Step 3
     navigate("/store-owner/stores/register/store-profile");
   };
+
+  if (!cipcNumber || !company) return null;
 
   return (
     <div className="app-layout">
@@ -111,27 +106,27 @@ const CompanyInformation = () => {
             
             <div className="data-row">
               <span className="data-label">Registered company name</span>
-              <span className="data-value">Mseleku Trading (Pty) Ltd</span>
+              <span className="data-value">{company.registeredName || "Not provided"}</span>
             </div>
             
             <div className="data-row">
               <span className="data-label">Company type</span>
-              <span className="data-value">Public Company</span>
+              <span className="data-value">{company.companyType || "Not provided"}</span>
             </div>
             
             <div className="data-row">
               <span className="data-label">Registration date</span>
-              <span className="data-value">12 March 2024</span>
+              <span className="data-value">{company.registrationDate || "Not provided"}</span>
             </div>
             
             <div className="data-row">
               <span className="data-label">Company status</span>
-              <span className="data-value">In Business</span>
+              <span className="data-value">{company.status || "Not provided"}</span>
             </div>
             
             <div className="data-row">
               <span className="data-label">Registered address</span>
-              <span className="data-value">18 Lagoon Drive, Umhlanga, KwaZulu-Natal, 4319</span>
+              <span className="data-value">{company.registeredAddress || "Not provided"}</span>
             </div>
             
           </div>

@@ -10,7 +10,7 @@ const validateMovement = require('../middleware/validateMovement');
 router.post(
   '/movement',
   verifyToken,
-  authorizeRole('OWNER'),
+  authorizeRole('OWNER', 'STAFF'),
   requireActiveStore,
   validateMovement,
   inventoryController.recordMovement

@@ -1,3 +1,4 @@
+import { API_ORIGIN, apiFetch, clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient.js";
 // src/pages/suppliers/Supplier_CompanyProfile.jsx
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -12,7 +13,7 @@ import {
 import "../../Style/components/Supplier/SupplierDashboard.css";
 import "../../Style/components/Supplier/Supplier_CompanyProfile.css";
 
-const API_BASE = "http://localhost:5000";
+const API_BASE = API_ORIGIN;
 const OTP_LENGTH = 6;
 
 const PRODUCT_CATEGORIES = [
@@ -141,7 +142,7 @@ const Supplier_CompanyProfile = () => {
         const token = getAuthToken();
         if (!token) throw new Error("No token. Please log in again.");
 
-        const res = await fetch(
+        const res = await apiFetch(
           `${API_BASE}/api/supplier/dashboard?cb=${Date.now()}`,
           { cache: "no-store", headers: { Authorization: `Bearer ${token}` } }
         );
@@ -153,7 +154,7 @@ const Supplier_CompanyProfile = () => {
         setSavedProfile(mapped);
         setProfile(mapped);
 
-        const cpRes = await fetch(
+        const cpRes = await apiFetch(
           `${API_BASE}/api/supplier/company-profile?cb=${Date.now()}`,
           { cache: "no-store", headers: { Authorization: `Bearer ${token}` } }
         );
@@ -205,7 +206,7 @@ const Supplier_CompanyProfile = () => {
     const token = getAuthToken();
     if (!token) throw new Error("No token. Please log in again.");
 
-    const res = await fetch(`${API_BASE}/api/supplier/company-profile`, {
+    const res = await apiFetch(`${API_BASE}/api/supplier/company-profile`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
@@ -248,7 +249,7 @@ const Supplier_CompanyProfile = () => {
         mobile: profile.mobile.trim(),
       };
 
-      const res = await fetch(`${API_BASE}/api/supplier/profile`, {
+      const res = await apiFetch(`${API_BASE}/api/supplier/profile`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -457,7 +458,7 @@ const Supplier_CompanyProfile = () => {
     setVerifying(true);
     setOtpError("");
     try {
-      const res = await fetch(`${API_BASE}/api/auth/verify-email`, {
+      const res = await apiFetch(`${API_BASE}/api/auth/verify-email`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -469,11 +470,13 @@ const Supplier_CompanyProfile = () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Verification failed.");
 
+      await clearOfflineCache();
       localStorage.removeItem("token");
       localStorage.removeItem("supplierToken");
       localStorage.removeItem("role");
       localStorage.removeItem("userName");
       sessionStorage.removeItem("supplierApplicationApproved");
+      notifyOfflineAuthChanged();
       navigate("/login/supplier");
     } catch (err) {
       setOtpError(err.message);

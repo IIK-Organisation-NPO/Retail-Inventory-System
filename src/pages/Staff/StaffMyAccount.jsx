@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl, clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient.js";
 // src/pages/Staff/StaffMyAccount.jsx
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
@@ -38,7 +39,7 @@ const StaffMyAccount = () => {
         const headers = { "Authorization": `Bearer ${token}` };
 
         // Fetch Staff Profile
-        const res = await fetch("http://localhost:5000/api/staff/profile", { headers });
+        const res = await apiFetch(apiUrl("/api/staff/profile"), { headers });
         const data = await res.json();
         
         if (res.ok) {
@@ -51,7 +52,7 @@ const StaffMyAccount = () => {
         }
 
         // Fetch Store Name (to display in the UI)
-        const storeRes = await fetch("http://localhost:5000/api/stores/my-stores", { headers });
+        const storeRes = await apiFetch(apiUrl("/api/stores/my-stores"), { headers });
         const storeData = await storeRes.json();
         if (storeRes.ok && storeData.length > 0) {
           const currentStore = storeData.find(s => s.StoreID === Number(storeId));
@@ -85,7 +86,7 @@ const StaffMyAccount = () => {
     setSaved(false);
 
     try {
-      const response = await fetch("http://localhost:5000/api/staff/profile", {
+      const response = await apiFetch(apiUrl("/api/staff/profile"), {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -113,11 +114,19 @@ const StaffMyAccount = () => {
   };
 
   // --- 3. HANDLE SIGN OUT ---
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    try {
+      await clearOfflineCache();
+    } catch (clearError) {
+      console.error("Could not clear offline data during sign-out:", clearError);
+      window.alert("Offline data could not be cleared. Please try signing out again.");
+      return;
+    }
     localStorage.removeItem("token");
     localStorage.removeItem("role");
     localStorage.removeItem("userName");
     localStorage.removeItem("activeStoreId");
+    notifyOfflineAuthChanged();
     navigate("/login/store-owner-staff", { replace: true });
   };
 
@@ -125,7 +134,7 @@ const StaffMyAccount = () => {
 
   return (
     <div className="app-layout staff-account-layout">
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar />
 
       <main className="staff-account-main">
         <header className="staff-account-header">

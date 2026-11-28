@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/components/Store Owner/StoreOwner_ChangePassword_popup.jsx
 // "Change password" popup — opened from the Profile page
 import { useState } from "react";
@@ -69,7 +70,7 @@ const StoreOwner_ChangePassword_popup = ({ onSave, onClose }) => {
     try {
       const token = localStorage.getItem("token");
 
-      const response = await fetch("http://localhost:5000/api/owner/change-password", {
+      const response = await apiFetch(apiUrl("/api/owner/change-password"), {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

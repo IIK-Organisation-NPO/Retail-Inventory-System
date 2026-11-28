@@ -1,10 +1,11 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminProfile.css";
 
-const API_URL = "http://localhost:5000/api/admin";
+const API_URL = apiUrl("/api/admin");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_REGEX = /^0\d{9}$/;
@@ -48,7 +49,7 @@ const AdminProfile = () => {
   useEffect(() => {
     const loadProfile = async () => {
       try {
-        const res = await fetch(`${API_URL}/profile`, { headers: authHeaders() });
+        const res = await apiFetch(`${API_URL}/profile`, { headers: authHeaders() });
         const data = await res.json();
         if (!res.ok) {
           setLoadError(data.message || "Could not load your profile.");
@@ -93,7 +94,7 @@ const AdminProfile = () => {
 
     setSaving(true);
     try {
-      const res = await fetch(`${API_URL}/profile`, {
+      const res = await apiFetch(`${API_URL}/profile`, {
         method: "PUT",
         headers: authHeaders(),
         body: JSON.stringify({ email, mobile }),
@@ -176,7 +177,7 @@ const AdminProfile = () => {
 
     setPasswordSaving(true);
     try {
-      const res = await fetch(`${API_URL}/change-password`, {
+      const res = await apiFetch(`${API_URL}/change-password`, {
         method: "PUT",
         headers: authHeaders(),
         body: JSON.stringify(passwords),

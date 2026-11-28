@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwnerInventory.jsx
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -30,7 +31,7 @@ const formatShortDate = (isoString) => {
 // Fetches the inventory and works out the summary cards.
 // It lives outside the component and never sets state, it only returns data.
 const loadInventory = async (storeId, token) => {
-  const response = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, {
+  const response = await apiFetch(apiUrl(`/api/products?storeId=${storeId}`), {
     headers: { Authorization: `Bearer ${token}` },
   });
 
@@ -146,13 +147,20 @@ const StoreOwnerInventory = () => {
   // Throws on failure so the popup can stay open and show the message.
   // The popup closes itself when this finishes without an error.
   const handleSaveMovement = async (movement) => {
-    const response = await fetch("http://localhost:5000/api/inventory/movement", {
+    const stockItem = stockItems.find((item) => item.id === movement.productId);
+    const payload = movement.type === "Adjustment"
+      ? {
+          ...movement,
+          baseQuantity: stockItem?.onHand,
+        }
+      : movement;
+    const response = await apiFetch(apiUrl("/api/inventory/movement"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ storeId: Number(storeId), ...movement }),
+      body: JSON.stringify({ storeId: Number(storeId), ...payload }),
     });
 
     const data = await response.json().catch(() => ({}));
@@ -168,7 +176,7 @@ const StoreOwnerInventory = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={summary.lowStockProducts} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">

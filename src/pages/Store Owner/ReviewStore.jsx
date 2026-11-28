@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -69,7 +70,7 @@ const ReviewStore = () => {
     try {
       // Send the draft data to the backend API
       // Note: The spread operator (...draftStore) automatically includes the new logoBase64 data
-      const response = await fetch("http://localhost:5000/api/stores", {
+      const response = await apiFetch(apiUrl("/api/stores"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -114,7 +115,7 @@ const ReviewStore = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
 

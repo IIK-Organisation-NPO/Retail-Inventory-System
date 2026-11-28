@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell } from "recharts";
@@ -63,7 +64,7 @@ const Reports = () => {
         const headers = { "Authorization": `Bearer ${token}` };
         
         // Fetch Sales Report
-        const salesRes = await fetch(`http://localhost:5000/api/reports/sales?storeId=${storeId}`, { headers });
+        const salesRes = await apiFetch(apiUrl(`/api/reports/sales?storeId=${storeId}`), { headers });
         if (!salesRes.ok) {
           const errData = await salesRes.json().catch(() => ({}));
           throw new Error(`Sales API Error ${salesRes.status}: ${errData.message || salesRes.statusText}`);
@@ -72,7 +73,7 @@ const Reports = () => {
         setSalesReport(salesData);
 
         // Fetch Inventory Report
-        const invRes = await fetch(`http://localhost:5000/api/reports/inventory?storeId=${storeId}`, { headers });
+        const invRes = await apiFetch(apiUrl(`/api/reports/inventory?storeId=${storeId}`), { headers });
         if (!invRes.ok) {
           const errData = await invRes.json().catch(() => ({}));
           throw new Error(`Inventory API Error ${invRes.status}: ${errData.message || invRes.statusText}`);

@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/components/Store Owner/StoreOwner_StoreSwitcher.jsx
 // Header dropdown for switching between the store owner's tuckshops
 import { useState, useEffect } from "react";
@@ -16,7 +17,7 @@ const StoreLogo = ({ store }) => {
   if (store.hasLogo && !imgError) {
     return (
       <img
-        src={`http://localhost:5000/api/stores/${store.id}/logo`}
+        src={apiUrl(`/api/stores/${store.id}/logo`)}
         alt={`${store.name} logo`}
         className="so-store-logo"
         style={{ objectFit: 'cover', borderRadius: '50%', width: '32px', height: '32px' }}
@@ -55,7 +56,7 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
   useEffect(() => {
     const fetchStores = async () => {
       try {
-        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
+        const response = await apiFetch(apiUrl("/api/stores/my-stores"), {
           headers: { "Authorization": `Bearer ${token}` }
         });
         

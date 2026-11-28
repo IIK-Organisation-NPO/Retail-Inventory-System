@@ -1,9 +1,10 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AuditLog.css";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = apiUrl("/api");
 const PAGE_SIZE = 20;
 
 const formatDateTime = (value) => {
@@ -33,7 +34,7 @@ const formatFullDateTime = (value) => {
 
 const request = async (path) => {
   const token = localStorage.getItem("token");
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await apiFetch(`${API_URL}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await response.json().catch(() => ({}));

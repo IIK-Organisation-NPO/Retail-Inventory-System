@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/suppliers/SupplierProfile.jsx
 // Supplier profile: real data from GET /api/supplier/profile.
 // Name + role are read-only. Email + mobile editable (uniqueness enforced server-side).
@@ -19,7 +20,7 @@ import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_ChangePassword_popup.css";
 
 // FIX: Point directly to the backend on port 5000
-const API_URL = "http://localhost:5000/api/supplier";
+const API_URL = apiUrl("/api/supplier");
 const TOAST_MS = 3000;
 
 // Accept either token key so the page works regardless of which one login saved.
@@ -95,7 +96,7 @@ const SupplierChangePasswordPopup = ({ onSave, onClose }) => {
 
     try {
       const token = getToken();
-      const response = await fetch(`${API_URL}/change-password`, {
+      const response = await apiFetch(`${API_URL}/change-password`, {
         method: "PUT",
         cache: "no-store",
         headers: {
@@ -229,7 +230,7 @@ const SupplierProfile = () => {
       const token = getToken();
 
       try {
-        const response = await fetch(`${API_URL}/profile`, {
+        const response = await apiFetch(`${API_URL}/profile`, {
           method: "GET",
           cache: "no-store",
           headers: {
@@ -310,7 +311,7 @@ const SupplierProfile = () => {
     const token = getToken();
 
     try {
-      const response = await fetch(`${API_URL}/profile`, {
+      const response = await apiFetch(`${API_URL}/profile`, {
         method: "PUT",
         cache: "no-store",
         headers: {
@@ -370,7 +371,7 @@ const SupplierProfile = () => {
   // --- 3. EMAIL VERIFICATION ---
   const requestNewCode = useCallback(async () => {
     const token = getToken();
-    const response = await fetch(`${API_URL}/resend-email-otp`, {
+    const response = await apiFetch(`${API_URL}/resend-email-otp`, {
       method: "POST",
       cache: "no-store",
       headers: {

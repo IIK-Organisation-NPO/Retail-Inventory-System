@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "../../Style/components/auth.css";
@@ -145,7 +146,7 @@ const SignupStoreOwner = () => {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:5000/api/auth/register/owner", {
+      const response = await apiFetch(apiUrl("/api/auth/register/owner"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -188,7 +189,7 @@ const SignupStoreOwner = () => {
 
     setOtpError("");
     try {
-      const response = await fetch("http://localhost:5000/api/auth/verify-email", {
+      const response = await apiFetch(apiUrl("/api/auth/verify-email"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 

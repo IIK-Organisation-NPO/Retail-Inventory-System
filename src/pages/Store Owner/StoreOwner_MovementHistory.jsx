@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwner_MovementHistory.jsx
 import { useMemo, useState, useEffect } from "react";
 import { Link } from "react-router-dom";
@@ -82,7 +83,7 @@ const normalizeMovements = (rows) =>
 
 // Fetches the history. It never sets state, it only returns data.
 const loadMovements = async (storeId, token) => {
-  const response = await fetch(`http://localhost:5000/api/inventory/history?storeId=${storeId}`, {
+  const response = await apiFetch(apiUrl(`/api/inventory/history?storeId=${storeId}`), {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await response.json().catch(() => null);
@@ -228,7 +229,7 @@ const StoreOwner_MovementHistory = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">

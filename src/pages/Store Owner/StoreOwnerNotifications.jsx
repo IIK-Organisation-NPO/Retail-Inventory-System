@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwnerNotifications.jsx
 import { useState, useEffect } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -26,60 +27,94 @@ const Notifications = () => {
   
   // Real Data State
   const [notifications, setNotifications] = useState([]);
+  const [updatingIds, setUpdatingIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const token = localStorage.getItem("token");
 
-  // --- 1. FETCH NOTIFICATIONS ON LOAD ---
-  const fetchNotifications = async () => {
-    try {
-      const response = await fetch("http://localhost:5000/api/notifications", {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to load notifications");
-
-      // Map DB columns to the frontend's expected structure
-      const formatted = data.map((n) => ({
-        id: n.NotificationID,
-        type: n.Type,
-        title: n.Title,
-        message: n.Message,
-        timestamp: formatTimestamp(n.CreatedAt),
-        dotColor: getDotColor(n.Type),
-        read: Boolean(n.IsRead)
-      }));
-
-      setNotifications(formatted);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    let active = true;
+    const fetchNotifications = async () => {
+      try {
+        const response = await apiFetch(apiUrl("/api/notifications"), {
+          headers: { "Authorization": `Bearer ${token}` }
+        });
+
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Failed to load notifications");
+
+        const formatted = data.map((n) => ({
+          id: n.NotificationID,
+          type: n.Type,
+          title: n.Title,
+          message: n.Message,
+          timestamp: formatTimestamp(n.CreatedAt),
+          dotColor: getDotColor(n.Type),
+          read: Number(n.IsRead) === 1
+        }));
+
+        if (active) setNotifications(formatted);
+      } catch (err) {
+        if (active) setError(err.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
     if (token) fetchNotifications();
+    return () => {
+      active = false;
+    };
   }, [token]);
 
   // --- 2. MARK ALL AS READ ---
   const markAllAsRead = async () => {
+    setError("");
     try {
-      const response = await fetch("http://localhost:5000/api/notifications/mark-read", {
+      const response = await apiFetch(apiUrl("/api/notifications/mark-read"), {
         method: "PUT",
         headers: { "Authorization": `Bearer ${token}` }
       });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to mark notifications as read.");
 
-      if (response.ok) {
-        // Update local state instantly so the UI feels responsive
-        setNotifications((currentNotifications) =>
-          currentNotifications.map((notification) => ({ ...notification, read: true }))
-        );
-      }
+      setNotifications((currentNotifications) =>
+        currentNotifications.map((notification) => ({ ...notification, read: true }))
+      );
+      window.dispatchEvent(new Event("notifications:updated"));
     } catch (err) {
-      console.error("Failed to mark as read", err);
+      setError(err.message || "Failed to mark notifications as read.");
+    }
+  };
+
+  const toggleReadState = async (notification) => {
+    const isRead = !notification.read;
+    setError("");
+    setUpdatingIds((current) => [...current, notification.id]);
+    try {
+      const response = await apiFetch(
+        apiUrl(`/api/notifications/${notification.id}/read`),
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`,
+          },
+          body: JSON.stringify({ isRead }),
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to update notification.");
+
+      setNotifications((current) =>
+        current.map((item) => item.id === notification.id ? { ...item, read: isRead } : item)
+      );
+      window.dispatchEvent(new Event("notifications:updated"));
+    } catch (err) {
+      setError(err.message || "Failed to update notification.");
+    } finally {
+      setUpdatingIds((current) => current.filter((id) => id !== notification.id));
     }
   };
 
@@ -90,14 +125,12 @@ const Notifications = () => {
       : notifications.filter((notification) => notification.type === activeFilter);
       
   const hasUnreadNotifications = notifications.some((notification) => !notification.read);
-  const unreadCount = notifications.filter(n => !n.read).length;
-
   if (loading) return <div style={{ padding: '50px' }}>Loading notifications...</div>;
 
   return (
     <div className="app-layout">
       {/* Pass the dynamic unread count to the sidebar badge */}
-      <StoreOwnerSidebar notificationCount={unreadCount} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         
@@ -184,9 +217,19 @@ const Notifications = () => {
                     </div>
                   </div>
 
-                  {/* Right side: Timestamp */}
-                  <div className="notification-time">
-                    {notification.timestamp}
+                  <div className="notification-actions">
+                    <div className="notification-time">{notification.timestamp}</div>
+                    <button
+                      type="button"
+                      className="notification-read-toggle"
+                      onClick={() => toggleReadState(notification)}
+                      disabled={updatingIds.includes(notification.id)}
+                      aria-label={`${notification.read ? "Mark unread" : "Mark read"}: ${notification.title}`}
+                    >
+                      {updatingIds.includes(notification.id)
+                        ? "Updating..."
+                        : notification.read ? "Mark unread" : "Mark read"}
+                    </button>
                   </div>
                 </div>
               ))

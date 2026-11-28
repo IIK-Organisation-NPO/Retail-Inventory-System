@@ -1,9 +1,10 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminSettings.css";
 
-const API_URL = "http://localhost:5000/api/admin";
+const API_URL = apiUrl("/api/admin");
 
 const errorStyle = { color: "#d32f2f", fontSize: "13px", margin: "8px 0 0" };
 
@@ -23,7 +24,7 @@ const AdminSettings = () => {
   useEffect(() => {
     const loadPreferences = async () => {
       try {
-        const res = await fetch(`${API_URL}/settings/notifications`, { headers: authHeaders() });
+        const res = await apiFetch(`${API_URL}/settings/notifications`, { headers: authHeaders() });
         const data = await res.json();
         if (!res.ok) {
           setLoadError(data.message || "Could not load your settings.");
@@ -54,7 +55,7 @@ const AdminSettings = () => {
     setSaveError("");
     setFeedback("");
     try {
-      const res = await fetch(`${API_URL}/settings/notifications`, {
+      const res = await apiFetch(`${API_URL}/settings/notifications`, {
         method: "PUT",
         headers: authHeaders(),
         body: JSON.stringify({

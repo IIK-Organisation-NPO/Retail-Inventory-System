@@ -170,14 +170,7 @@
   text-align: center;
 }
 
-.staff-sell-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-}
+
 
 .staff-sell-current {
   padding: 18px;
@@ -350,6 +343,15 @@
 }
 
 @media (max-width: 700px) {
+  .staff-sell-layout {
+    flex-direction: column;
+  }
+
+  .staff-sell-layout .st-sidebar {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
   .staff-sell-main {
     padding: 20px 16px;
   }

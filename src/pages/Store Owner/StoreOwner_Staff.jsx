@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
 // src/pages/Store Owner/StoreOwner_Staff.jsx
 import { useCallback, useEffect, useState } from "react";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
@@ -39,7 +40,7 @@ const StoreOwner_Staff = () => {
     const fetchStores = async () => {
       try {
         // Note: Adjust the URL if your backend route for fetching owner stores is different
-        const response = await fetch("http://localhost:5000/api/stores", {
+        const response = await apiFetch(apiUrl("/api/stores"), {
           headers: { Authorization: `Bearer ${token}` }
         });
         
@@ -65,7 +66,7 @@ const StoreOwner_Staff = () => {
   const fetchStaff = async () => {
     setLoading(true);
     try {
-      const response = await fetch(`http://localhost:5000/api/staff?storeId=${storeId}`, {
+      const response = await apiFetch(apiUrl(`/api/staff?storeId=${storeId}`), {
         headers: { "Authorization": `Bearer ${token}` }
       });
       
@@ -78,7 +79,7 @@ const StoreOwner_Staff = () => {
         surname: s.surname,
         email: s.email,
         mobile: s.mobile,
-        role: s.role,
+        role: s.role || "",
         status: s.IsActive ? "Active" : "Disabled", 
         storeId: storeId 
       }));
@@ -128,7 +129,7 @@ const StoreOwner_Staff = () => {
 
       if (member.id) {
         // Edit existing staff
-        response = await fetch(`http://localhost:5000/api/staff/${member.id}`, {
+        response = await apiFetch(apiUrl(`/api/staff/${member.id}`), {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
@@ -138,7 +139,7 @@ const StoreOwner_Staff = () => {
         });
       } else {
         // Add new staff
-        response = await fetch("http://localhost:5000/api/staff", {
+        response = await apiFetch(apiUrl("/api/staff"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -173,7 +174,7 @@ const StoreOwner_Staff = () => {
     const isActive = action === "enable";
 
     try {
-      const response = await fetch(`http://localhost:5000/api/staff/${member.id}/status`, {
+      const response = await apiFetch(apiUrl(`/api/staff/${member.id}/status`), {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -199,7 +200,7 @@ const StoreOwner_Staff = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         {/* Page header */}
@@ -232,7 +233,7 @@ const StoreOwner_Staff = () => {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th>Role</th>
+                  <th>Sub-role</th>
                   <th>Mobile</th>
                   <th>Status</th>
                   <th><span className="st-visually-hidden">Actions</span></th>
@@ -251,7 +252,7 @@ const StoreOwner_Staff = () => {
                     return (
                       <tr key={member.id}>
                         <td>{fullName(member)}</td>
-                        <td>{member.role}</td>
+                        <td>{member.role || "Unassigned"}</td>
                         <td>{formatMobile(member.mobile)}</td>
                         <td>
                           <span className={`st-status ${isActive ? "st-status-active" : "st-status-disabled"}`}>

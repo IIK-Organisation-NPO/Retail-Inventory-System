@@ -1,19 +1,10 @@
-import { useState } from "react";
+import { apiFetch, apiUrl } from "../../utils/apiClient.js";
+import { useEffect, useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminAnnouncements.css";
 
-const INITIAL_ANNOUNCEMENTS = [
-  {
-    id: 1,
-    title: "Welcome to the pilot.",
-    message: "Please record every sale.",
-    audience: "All users",
-    sent: "10 Nov, 09:00",
-    showInApp: true,
-    sendByEmail: false,
-  },
-];
+const API_URL = apiUrl("/api/admin/announcements");
 
 const AUDIENCES = ["All users", "Store owners", "Store staff", "Suppliers"];
 
@@ -25,27 +16,55 @@ const EMPTY_FORM = {
   sendByEmail: false,
 };
 
-const formatSentTime = () => {
-  const now = new Date();
-  const date = new Intl.DateTimeFormat("en-GB", {
+const formatSentTime = (value) => {
+  const timestamp = new Date(value);
+  if (Number.isNaN(timestamp.getTime())) return "—";
+  const dateLabel = new Intl.DateTimeFormat("en-GB", {
     day: "2-digit",
     month: "short",
-  }).format(now);
+  }).format(timestamp);
   const time = new Intl.DateTimeFormat("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  }).format(now);
+  }).format(timestamp);
 
-  return `${date}, ${time}`;
+  return `${dateLabel}, ${time}`;
 };
 
 const AdminAnnouncements = () => {
-  const [announcements, setAnnouncements] = useState(INITIAL_ANNOUNCEMENTS);
+  const [announcements, setAnnouncements] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formError, setFormError] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadAnnouncements = async () => {
+      try {
+        const response = await apiFetch(API_URL, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.message || "Could not load announcements.");
+        }
+        if (active) setAnnouncements(data);
+      } catch (error) {
+        if (active) setLoadError(error.message || "Could not reach the server.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadAnnouncements();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openModal = () => {
     setForm(EMPTY_FORM);
@@ -58,7 +77,7 @@ const AdminAnnouncements = () => {
     setFormError("");
   };
 
-  const sendAnnouncement = (event) => {
+  const sendAnnouncement = async (event) => {
     event.preventDefault();
     if (!form.title.trim() || !form.message.trim()) {
       setFormError("Enter both a title and a message.");
@@ -69,18 +88,34 @@ const AdminAnnouncements = () => {
       return;
     }
 
-    setAnnouncements((current) => [
-      {
-        id: Date.now(),
-        ...form,
-        title: form.title.trim(),
-        message: form.message.trim(),
-        sent: formatSentTime(),
-      },
-      ...current,
-    ]);
-    setFeedback("Announcement sent.");
-    closeModal();
+    setSending(true);
+    setFormError("");
+    try {
+      const response = await apiFetch(API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("token")}`,
+        },
+        body: JSON.stringify({
+          ...form,
+          title: form.title.trim(),
+          message: form.message.trim(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Could not send the announcement.");
+      }
+
+      setAnnouncements((current) => [data.announcement, ...current]);
+      setFeedback(data.message || "Announcement sent.");
+      closeModal();
+    } catch (error) {
+      setFormError(error.message || "Could not reach the server.");
+    } finally {
+      setSending(false);
+    }
   };
 
   const updateForm = (field, value) => {
@@ -106,6 +141,7 @@ const AdminAnnouncements = () => {
         {feedback && (
           <p className="admin-announcements-feedback" role="status">{feedback}</p>
         )}
+        {loadError && <p className="admin-announcements-error" role="alert">{loadError}</p>}
 
         <section className="admin-announcements-card">
           <h2>Sent announcements</h2>
@@ -119,14 +155,18 @@ const AdminAnnouncements = () => {
                 </tr>
               </thead>
               <tbody>
-                {announcements.map((announcement) => (
+                {loading ? (
+                  <tr><td colSpan="3">Loading announcements...</td></tr>
+                ) : announcements.length === 0 ? (
+                  <tr><td colSpan="3">No announcements have been sent yet.</td></tr>
+                ) : announcements.map((announcement) => (
                   <tr key={announcement.id}>
                     <td>
                       <strong>{announcement.title}</strong>{" "}
                       {announcement.message}
                     </td>
                     <td>{announcement.audience}</td>
-                    <td>{announcement.sent}</td>
+                    <td>{formatSentTime(announcement.sent)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -168,6 +208,7 @@ const AdminAnnouncements = () => {
               <span>Title</span>
               <input
                 required
+                maxLength={191}
                 value={form.title}
                 onChange={(event) => updateForm("title", event.target.value)}
               />
@@ -177,6 +218,7 @@ const AdminAnnouncements = () => {
               <span>Message</span>
               <textarea
                 required
+                maxLength={5000}
                 value={form.message}
                 onChange={(event) => updateForm("message", event.target.value)}
               />
@@ -213,10 +255,10 @@ const AdminAnnouncements = () => {
             {formError && <p className="admin-announcements-error" role="alert">{formError}</p>}
 
             <div className="admin-announcements-modal-actions">
-              <button type="submit" className="admin-announcements-send">
-                Send announcement
+              <button type="submit" className="admin-announcements-send" disabled={sending}>
+                {sending ? "Sending..." : "Send announcement"}
               </button>
-              <button type="button" className="admin-announcements-cancel" onClick={closeModal}>
+              <button type="button" className="admin-announcements-cancel" onClick={closeModal} disabled={sending}>
                 Cancel
               </button>
             </div>

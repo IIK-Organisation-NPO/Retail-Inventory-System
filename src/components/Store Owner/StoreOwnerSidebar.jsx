@@ -1,5 +1,7 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
 import { NavLink, useNavigate } from "react-router-dom";
+import useUnreadNotificationCount from "../../hooks/useUnreadNotificationCount";
+import { clearOfflineCache, notifyOfflineAuthChanged } from "../../utils/apiClient";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 
 // Navigation items for the Store Owner area
@@ -15,15 +17,24 @@ const NAV_ITEMS = [
   { label: "Notifications", to: "/store-owner/notifications", showBadge: true },
 ];
 
-const StoreOwnerSidebar = ({ notificationCount = 0 }) => {
+const StoreOwnerSidebar = () => {
   const navigate = useNavigate();
+  const notificationCount = useUnreadNotificationCount("OWNER");
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await clearOfflineCache();
+    } catch (error) {
+      console.error("Could not clear offline data during sign-out:", error);
+      window.alert("Offline data could not be cleared. Please try signing out again.");
+      return;
+    }
     // 1. Clear all authentication data
     localStorage.removeItem("token");
     localStorage.removeItem("role");
     localStorage.removeItem("userName");
     localStorage.removeItem("activeStoreId");
+    notifyOfflineAuthChanged();
     
     // 2. Redirect to the login page
     navigate("/login/store-owner-staff");

@@ -1,4 +1,4 @@
-const ALLOWED_ROLES = ["Cashier", "Stock clerk"];
+const ALLOWED_ROLES = ["Cashier", "Stock clerk", "Stock owner", "Manager"];
 const ALLOWED_GENDERS = ["male", "female"];
 
 // Letters (including accented ones), with single spaces, hyphens or apostrophes between parts

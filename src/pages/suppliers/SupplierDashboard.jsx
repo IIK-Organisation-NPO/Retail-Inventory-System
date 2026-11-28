@@ -1,10 +1,11 @@
+import { API_ORIGIN, apiFetch } from "../../utils/apiClient.js";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierDashboard.css";
 
-const API_BASE = "http://localhost:5000";
+const API_BASE = API_ORIGIN;
 
 const REGISTRATION_STEPS = [
   "Enter your company’s CIPC registration number",
@@ -298,7 +299,7 @@ const SupplierDashboard = () => {
       const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
       if (!token) throw new Error("No token. Please log in again.");
 
-      const res = await fetch(
+      const res = await apiFetch(
         `${API_BASE}/api/supplier/dashboard?cb=${Date.now()}`,
         {
           cache: "no-store",
@@ -343,7 +344,7 @@ const SupplierDashboard = () => {
 
     try {
       const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
-      const res = await fetch(`${API_BASE}/api/supplier/verify-cipc`, {
+      const res = await apiFetch(`${API_BASE}/api/supplier/verify-cipc`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -437,7 +438,7 @@ const SupplierDashboard = () => {
         province,
       };
 
-      const res = await fetch(`${API_BASE}/api/supplier/register`, {
+      const res = await apiFetch(`${API_BASE}/api/supplier/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

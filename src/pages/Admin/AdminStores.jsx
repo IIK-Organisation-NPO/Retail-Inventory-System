@@ -1,10 +1,11 @@
+import { API_ORIGIN, apiFetch } from "../../utils/apiClient.js";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminStores.css";
 
-const API_BASE = "http://localhost:5000";
+const API_BASE = API_ORIGIN;
 
 // Database status -> label shown in the UI.
 const STATUS_LABELS = {
@@ -51,7 +52,7 @@ const api = async (path, options = {}) => {
   const token = getAuthToken();
   if (!token) throw new Error("No token. Please log in again.");
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await apiFetch(`${API_BASE}${path}`, {
     cache: "no-store",
     ...options,
     headers: {
