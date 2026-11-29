@@ -295,6 +295,7 @@ const AdminStores = () => {
 
   // Detail view data (built from the API response).
   const detailStore = detail ? detail.store : null;
+  const cipcDetails = detail ? detail.cipc : null;
   const detailStatus = detailStore ? STATUS_LABELS[detailStore.status] || detailStore.status : "";
   const functionality = detail ? detail.functionality : null;
   const detailForDialog = detailStore
@@ -342,13 +343,18 @@ const AdminStores = () => {
         <div className="admin-store-detail-grid">
           <section className="admin-store-card">
             <h2>CIPC verification</h2>
-            <p className="admin-store-card-subtitle">Read-only, from CIPC</p>
+            <p className="admin-store-card-subtitle">Read-only, from the CIPC lookup</p>
+            {(!cipcDetails?.companyType || !cipcDetails?.registrationDate) && (
+              <p className="admin-store-card-subtitle">
+                The configured CIPC lookup does not provide every company detail.
+              </p>
+            )}
             <dl className="admin-store-fields">
               <StoreField label="Registration number" value={detailStore.registrationNumber} />
-              <StoreField label="Registered name" value="" />
-              <StoreField label="Company type" value="" />
-              <StoreField label="Registered" value="" />
-              <StoreField label="Status" value="" />
+              <StoreField label="Registered name" value={cipcDetails?.registeredName} />
+              <StoreField label="Company type" value={cipcDetails?.companyType || "Not returned by lookup"} />
+              <StoreField label="Registration date" value={cipcDetails?.registrationDate || "Not returned by lookup"} />
+              <StoreField label="Status" value={cipcDetails?.status} />
             </dl>
           </section>
 
@@ -357,9 +363,9 @@ const AdminStores = () => {
             <p className="admin-store-card-subtitle">Provided by the applicant</p>
             <dl className="admin-store-fields">
               <StoreField label="Trading name" value={detailStore.storeName} />
-              <StoreField label="Category" value="" />
-              <StoreField label="Description" value="" />
-              <StoreField label="Hours" value="" />
+              <StoreField label="Category" value={detailStore.category || "Not recorded"} />
+              <StoreField label="Description" value={detailStore.description || "Not recorded"} />
+              <StoreField label="Hours" value={detailStore.operatingHours || "Not recorded"} />
             </dl>
           </section>
 
@@ -432,7 +438,10 @@ const AdminStores = () => {
           <section className="admin-store-card">
             <h2>Address information</h2>
             <dl className="admin-store-fields">
-              <StoreField label="Registered" value="" />
+              <StoreField
+                label="Registered address"
+                value={cipcDetails?.registeredAddress || "Not returned by lookup"}
+              />
               <StoreField label="Store address" value={detailStore.address} />
               <StoreField label="Municipality" value={detailStore.municipality} />
               <StoreField label="Province" value={detailStore.province} />

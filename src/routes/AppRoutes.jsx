@@ -38,11 +38,11 @@ import StoreOwner_Settings from '../pages/Store Owner/StoreOwner_Settings';
 import StaffDashboard from '../pages/Staff/StaffDashboard';
 import StaffMyAccount from '../pages/Staff/StaffMyAccount';
 import StaffSell from '../pages/Staff/StaffSell';
-
-// Staff pages
 import Staff_Stock from '../pages/Staff/Staff_Stock';
 import Staff_Alerts from '../pages/Staff/Staff_Alerts';
 import Staff_SalesHistory from '../pages/Staff/Staff_SalesHistory';
+
+// Supplier pages
 import SupplierDashboard from '../pages/suppliers/SupplierDashboard';
 import SupplierDemandRequests from '../pages/suppliers/SupplierDemandRequests';
 import SupplierQuotations from '../pages/suppliers/SupplierQuotations';
@@ -62,7 +62,7 @@ const AppRoutes = () => {
         
         {/* Auth Routes */}
         <Route path="/login/store-owner-staff" element={<LoginStoreOwnerStaff />} />
-        <Route path="/login/staff" element={<LoginStoreOwnerStaff />} /> {/* <-- ADDED THIS */}
+        <Route path="/login/staff" element={<LoginStoreOwnerStaff />} /> 
         <Route path="/login/supplier" element={<LoginSupplier />} />
         <Route path="/signupstoreowner" element={<SignupStoreOwner />} />
         <Route path="/signupsupplier" element={<SignupSupplier />} />
@@ -111,15 +111,35 @@ const AppRoutes = () => {
      
         {/* Staff Routes */}
         <Route path="/staff" element={<StaffDashboard />} />
-        <Route path="/staff/dashboard" element={<StaffDashboard />} /> {/* <-- ADDED THIS */}
+        <Route path="/staff/dashboard" element={<StaffDashboard />} />
         <Route path="/staff/account" element={<StaffMyAccount />} />
         <Route path="/staff/sell" element={<StaffSell />} />
         <Route path="/staff/stock" element={<Staff_Stock />} />
         <Route path="/staff/sales-history" element={<Staff_SalesHistory />} />
         <Route path="/staff/alerts" element={<Staff_Alerts />} />
         
-        {/* Catch-all for 404 - Redirects to login */}
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        {/* Catch-all for 404 - shows a real error page instead of redirecting */}
+        <Route 
+          path="*" 
+          element={
+            <div style={{ padding: "60px", textAlign: "center", fontFamily: "system-ui" }}>
+              <h1 style={{ color: "#c62828", fontSize: "48px", margin: "0 0 20px 0" }}>404</h1>
+              <h2>Page not found</h2>
+              <p style={{ color: "#666" }}>
+                The URL you tried to open does not exist:<br />
+                <code style={{ background: "#eee", padding: "4px 8px", borderRadius: "4px", display: "inline-block", marginTop: "10px" }}>
+                  {window.location.pathname}
+                </code>
+              </p>
+              <a
+                href="/login"
+                style={{ display: "inline-block", marginTop: "24px", padding: "12px 28px", background: "#111", color: "#fff", borderRadius: "6px", textDecoration: "none" }}
+              >
+                Go to Login
+              </a>
+            </div>
+          } 
+        />
       </Routes>
     </Router>
   );

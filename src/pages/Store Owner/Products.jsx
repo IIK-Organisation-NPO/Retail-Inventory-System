@@ -369,7 +369,7 @@ const Products = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={products.filter((p) => p.status !== "OK").length} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         <header className="page-header">

@@ -1,5 +1,5 @@
 // src/pages/suppliers/SupplierNotifications.jsx
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
@@ -13,54 +13,36 @@ const FILTERS = [
   { key: "system", label: "System" },
 ];
 
-// Mock notifications. Replace with data from the API.
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 1,
-    category: "requests",
-    title: "New demand request",
-    message: "Coca-Cola 500ml, 72 units. Quotes close Sun 22 Nov.",
-    time: "13 Nov, 08:00",
-    read: false,
-  },
-  {
-    id: 2,
-    category: "requests",
-    title: "New demand request",
-    message: "Sunflower oil 5L, 60 L. Quotes close Wed 25 Nov.",
-    time: "13 Nov, 07:30",
-    read: false,
-  },
-  {
-    id: 3,
-    category: "orders",
-    title: "Quotation accepted",
-    message: "Ace Maize Meal 2.5kg: 70 units accepted by 2 of 3 stores, at R52.00.",
-    time: "12 Nov, 15:20",
-    read: false,
-  },
-  {
-    id: 4,
-    category: "orders",
-    title: "Order to confirm",
-    message: "ORD-001 is waiting for your confirmation.",
-    time: "12 Nov, 15:20",
-    read: false,
-  },
-  {
-    id: 5,
-    category: "system",
-    title: "System announcement",
-    message: "Welcome to the pilot.",
-    time: "10 Nov, 09:00",
-    read: true,
-  },
-];
-
 const SupplierNotifications = () => {
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState([]);
   const [activeFilter, setActiveFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
+  // --- 1. FETCH REAL NOTIFICATIONS FROM BACKEND ---
+  useEffect(() => {
+    const fetchNotifications = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch("http://localhost:5000/api/supplier/notifications", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Failed to load notifications.");
+
+        setNotifications(data);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchNotifications();
+  }, []);
+
+  // --- 2. FILTERING ---
   const visibleNotifications =
     activeFilter === "all"
       ? notifications
@@ -68,16 +50,38 @@ const SupplierNotifications = () => {
 
   const hasUnread = notifications.some((item) => !item.read);
 
-  const markAllAsRead = () => {
-    // TODO: tell the API all notifications are read
-    setNotifications((items) => items.map((item) => ({ ...item, read: true })));
-  };
-
-  const markAsRead = (id) => {
-    // TODO: tell the API this notification is read
+  // --- 3. HANDLE MARK AS READ (SINGLE) ---
+  const markAsRead = async (id) => {
+    // Optimistic UI update: instantly show it as read in the UI
     setNotifications((items) =>
       items.map((item) => (item.id === id ? { ...item, read: true } : item))
     );
+
+    try {
+      const token = localStorage.getItem("token");
+      await fetch(`http://localhost:5000/api/supplier/notifications/${id}/read`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+    } catch (err) {
+      console.error("Failed to mark notification as read:", err);
+    }
+  };
+
+  // --- 4. HANDLE MARK ALL AS READ ---
+  const markAllAsRead = async () => {
+    // Optimistic UI update
+    setNotifications((items) => items.map((item) => ({ ...item, read: true })));
+
+    try {
+      const token = localStorage.getItem("token");
+      await fetch("http://localhost:5000/api/supplier/notifications/read-all", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+    } catch (err) {
+      console.error("Failed to mark all notifications as read:", err);
+    }
   };
 
   return (
@@ -92,17 +96,19 @@ const SupplierNotifications = () => {
               type="button"
               className="supplier-notifications-mark-all"
               onClick={markAllAsRead}
-              disabled={!hasUnread}
+              disabled={!hasUnread || loading}
             >
               Mark all as read
             </button>
             <Link
               to="/supplier/company-profile"
               className="supplier-company-pill"
-              aria-label="Tiger Brands Ltd company profile"
+              aria-label="Company profile"
             >
-              <span className="supplier-company-initials" aria-hidden="true">TB</span>
-              <span>Tiger Brands Ltd</span>
+              <span className="supplier-company-initials" aria-hidden="true">
+                {localStorage.getItem("companyName")?.[0] || "S"}
+              </span>
+              <span>{localStorage.getItem("companyName") || "Supplier"}</span>
             </Link>
             <SupplierUserMenu />
           </div>
@@ -124,9 +130,21 @@ const SupplierNotifications = () => {
         </div>
 
         <section className="supplier-notifications-card" aria-label="Notifications">
-          {visibleNotifications.length === 0 ? (
+          {loading && (
+            <p className="supplier-notifications-empty">Loading your notifications...</p>
+          )}
+
+          {error && (
+            <p className="supplier-notifications-empty" style={{ color: "red" }}>
+              {error}
+            </p>
+          )}
+
+          {!loading && !error && visibleNotifications.length === 0 && (
             <p className="supplier-notifications-empty">No notifications here yet.</p>
-          ) : (
+          )}
+
+          {!loading && !error && visibleNotifications.length > 0 && (
             <ul className="supplier-notifications-list">
               {visibleNotifications.map((item) => (
                 <li key={item.id}>

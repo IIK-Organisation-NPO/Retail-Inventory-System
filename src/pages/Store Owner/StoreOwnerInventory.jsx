@@ -168,7 +168,7 @@ const StoreOwnerInventory = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={summary.lowStockProducts} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">

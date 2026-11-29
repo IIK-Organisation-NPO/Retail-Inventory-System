@@ -25,20 +25,20 @@ const StaffDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [openPopup, setOpenPopup] = useState(null);
+  const [storeId, setStoreId] = useState("");
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Staff Member";
 
   // --- 1. FETCH DATA ON LOAD ---
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (requestedStoreId) => {
     try {
       setLoading(true);
       setError("");
       const headers = { "Authorization": `Bearer ${token}` };
 
       // Fetch Products
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${requestedStoreId}`, { headers });
       const prodData = await prodRes.json();
       
       if (!prodRes.ok) {
@@ -60,7 +60,7 @@ const StaffDashboard = () => {
       setProducts(formattedProds);
 
       // Fetch Sales History
-      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
+      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${requestedStoreId}`, { headers });
       const salesData = await salesRes.json();
       
       if (!salesRes.ok) {
@@ -99,17 +99,53 @@ const StaffDashboard = () => {
     } finally {
       setLoading(false); // This will always run, stopping the infinite loader
     }
-  }, [storeId, token]);
+  }, [token]);
 
   useEffect(() => {
     // If no token exists, stop loading and redirect to login immediately
     if (!token || token === "undefined" || token === "null") {
-      setLoading(false);
       navigate("/login/store-owner-staff");
       return;
     }
-    
-    fetchData();
+
+    let cancelled = false;
+    const initializeDashboard = async () => {
+      try {
+        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const stores = await response.json();
+        if (cancelled) return;
+        if (!response.ok) throw new Error(stores.message || "Failed to load assigned stores.");
+        if (!Array.isArray(stores)) throw new Error("The assigned stores response was invalid.");
+
+        const formattedStores = stores.map((store) => ({ id: String(store.StoreID) }));
+        const savedStoreId = localStorage.getItem("activeStoreId");
+        const selectedStore = formattedStores.find((store) => store.id === savedStoreId)
+          || formattedStores[0];
+
+        if (!selectedStore) {
+          localStorage.removeItem("activeStoreId");
+          setError("No active store is assigned to this staff account.");
+          setLoading(false);
+          return;
+        }
+
+        localStorage.setItem("activeStoreId", selectedStore.id);
+        setStoreId(selectedStore.id);
+        await fetchData(selectedStore.id);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Failed to load dashboard data.");
+          setLoading(false);
+        }
+      }
+    };
+
+    initializeDashboard();
+    return () => {
+      cancelled = true;
+    };
   }, [token, navigate, fetchData]);
 
   // --- 2. HANDLE RECORD SALE ---
@@ -172,7 +208,7 @@ const StaffDashboard = () => {
 
   return (
     <div className="app-layout">
-      <Staff_Sidebar alertCount={stats.lowStock} />
+      <Staff_Sidebar />
 
       <main className="main-content">
         
@@ -233,8 +269,10 @@ const StaffDashboard = () => {
           </div>
         </div>
 
-        {/* Middle Row: Low Stock */}
+        {/* Middle Row: Low Stock & Recent Sales (Side by Side) */}
         <div className="staff-row-2-col">
+
+          {/* Card 1: Low Stock */}
           <div className="card">
             <div className="card-header">
               <h3>Low stock</h3>
@@ -270,41 +308,42 @@ const StaffDashboard = () => {
               </tbody>
             </table>
           </div>
-        </div>
 
-        {/* Bottom Row: Recent Sales */}
-        <div className="card recent-sales-card">
-          <div className="card-header">
-            <h3>My recent sales</h3>
-            <button type="button" className="btn-outline" onClick={() => navigate("/staff/sales-history")}>
-              Sales history
-            </button>
+          {/* Card 2: Recent Sales */}
+          <div className="card recent-sales-card">
+            <div className="card-header">
+              <h3>My recent sales</h3>
+              <button type="button" className="btn-outline" onClick={() => navigate("/staff/sales-history")}>
+                Sales history
+              </button>
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Items</th>
+                  <th>Payment</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentSales.length === 0 ? (
+                  <tr><td colSpan="4" style={{ textAlign: "center" }}>No recent sales.</td></tr>
+                ) : (
+                  recentSales.map((sale) => (
+                    <tr key={sale.id}>
+                      <td>{sale.time}</td>
+                      <td>{sale.items}</td>
+                      <td>{sale.payment}</td>
+                      <td>{sale.total}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Items</th>
-                <th>Payment</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recentSales.length === 0 ? (
-                <tr><td colSpan="4" style={{ textAlign: "center" }}>No recent sales.</td></tr>
-              ) : (
-                recentSales.map((sale) => (
-                  <tr key={sale.id}>
-                    <td>{sale.time}</td>
-                    <td>{sale.items}</td>
-                    <td>{sale.payment}</td>
-                    <td>{sale.total}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+
+        </div> {/* <-- End of staff-row-2-col */}
 
       </main>
 

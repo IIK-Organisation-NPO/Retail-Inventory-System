@@ -1,23 +1,55 @@
-import { useState } from "react";
+// src/pages/suppliers/SupplierQuotations.jsx
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierQuotations.css";
 
-const QUOTATIONS = [
-  { id: "Q-003", product: "Ace Maize Meal 2.5kg", unitPrice: "R52.00", quantity: 100, delivery: "20 Nov", status: "Accepted" },
-  { id: "Q-002", product: "Fanta Orange 500ml", unitPrice: "R14.50", quantity: 48, delivery: "06 Nov", status: "Declined" },
-  { id: "Q-001", product: "Sprite 500ml", unitPrice: "R15.00", quantity: 24, delivery: "30 Oct", status: "Declined" },
-];
-
-const FILTERS = ["All", "Submitted", "Accepted", "Declined"];
+// Match these to the exact ENUM/Status values in your Database
+const FILTERS = ["All", "Pending", "Accepted", "Rejected"];
 
 const SupplierQuotations = () => {
   const [activeFilter, setActiveFilter] = useState("All");
   const [selectedQuote, setSelectedQuote] = useState(null);
-  const visibleQuotes = QUOTATIONS.filter((quote) => (
-    activeFilter === "All" || quote.status === activeFilter
-  ));
+  
+  // State for real data
+  const [quotations, setQuotations] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // --- 1. FETCH REAL DATA FROM BACKEND ---
+  useEffect(() => {
+    const fetchQuotations = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        
+        const response = await fetch("http://localhost:5000/api/supplier/quotations", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to load quotations.");
+        }
+
+        setQuotations(data);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchQuotations();
+  }, []);
+
+  // --- 2. FILTER DATA ---
+  const visibleQuotes = quotations.filter((quote) => {
+    if (activeFilter === "All") return true;
+    // Case-insensitive match just in case
+    return quote.status.toLowerCase() === activeFilter.toLowerCase();
+  });
 
   return (
     <div className="supplier-quotations-layout">
@@ -29,10 +61,12 @@ const SupplierQuotations = () => {
             <Link
               to="/supplier/company-profile"
               className="supplier-quotations-company-pill"
-              aria-label="Tiger Brands Ltd company profile"
+              aria-label="Company profile"
             >
-              <span className="supplier-quotations-company-initials" aria-hidden="true">TB</span>
-              <span>Tiger Brands Ltd</span>
+              <span className="supplier-quotations-company-initials" aria-hidden="true">
+                {localStorage.getItem("companyName")?.[0] || "S"}
+              </span>
+              <span>{localStorage.getItem("companyName") || "Supplier"}</span>
             </Link>
             <SupplierUserMenu />
           </div>
@@ -54,56 +88,66 @@ const SupplierQuotations = () => {
 
         <section className="supplier-quotations-card" aria-labelledby="supplier-quotations-title">
           <h2 id="supplier-quotations-title">Quotations I have sent</h2>
-          <div className="supplier-quotations-table-wrap">
-            <table className="supplier-quotations-table">
-              <thead>
-                <tr>
-                  <th scope="col">Quote</th>
-                  <th scope="col">Product</th>
-                  <th scope="col">Unit price</th>
-                  <th scope="col">Quantity</th>
-                  <th scope="col">Delivery</th>
-                  <th scope="col">Status</th>
-                  <th scope="col"><span className="supplier-quotations-visually-hidden">Action</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleQuotes.map((quote) => (
-                  <tr key={quote.id}>
-                    <td>{quote.id}</td>
-                    <td>{quote.product}</td>
-                    <td>{quote.unitPrice}</td>
-                    <td>{quote.quantity}</td>
-                    <td>{quote.delivery}</td>
-                    <td>
-                      <span className={`supplier-quotation-status ${quote.status.toLowerCase()}`}>
-                        {quote.status}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="supplier-quotation-view"
-                        onClick={() => setSelectedQuote(quote)}
-                      >
-                        View
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {visibleQuotes.length === 0 && (
+          
+          {/* Loading & Error States */}
+          {loading && <p style={{ padding: "20px", color: "#666" }}>Loading your quotations...</p>}
+          {error && <p style={{ padding: "20px", color: "red" }}>{error}</p>}
+
+          {!loading && !error && (
+            <div className="supplier-quotations-table-wrap">
+              <table className="supplier-quotations-table">
+                <thead>
                   <tr>
-                    <td colSpan="7" className="supplier-quotations-empty">
-                      No quotations match this filter.
-                    </td>
+                    <th scope="col">Quote</th>
+                    <th scope="col">Product</th>
+                    <th scope="col">Unit price</th>
+                    <th scope="col">Quantity</th>
+                    <th scope="col">Delivery</th>
+                    <th scope="col">Status</th>
+                    <th scope="col"><span className="supplier-quotations-visually-hidden">Action</span></th>
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {visibleQuotes.map((quote) => (
+                    <tr key={quote.id}>
+                      <td>{quote.id}</td>
+                      <td>{quote.product}</td>
+                      <td>{quote.unitPrice}</td>
+                      <td>{quote.quantity}</td>
+                      <td>{quote.delivery}</td>
+                      <td>
+                        <span className={`supplier-quotation-status ${quote.status.toLowerCase()}`}>
+                          {quote.status}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="supplier-quotation-view"
+                          onClick={() => setSelectedQuote(quote)}
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {visibleQuotes.length === 0 && (
+                    <tr>
+                      <td colSpan="7" className="supplier-quotations-empty">
+                        {quotations.length === 0 
+                          ? "You haven't submitted any quotations yet." 
+                          : "No quotations match this filter."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       </main>
 
+      {/* MODAL */}
       {selectedQuote && (
         <div className="supplier-quotations-modal-backdrop">
           <section className="supplier-quotations-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-quote-view-title">

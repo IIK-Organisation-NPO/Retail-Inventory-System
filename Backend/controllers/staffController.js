@@ -25,9 +25,12 @@ exports.getStaff = async (req, res) => {
         s.Surname as surname, 
         s.Email as email, 
         s.MobileNumber as mobile, 
-        su.IsActive
+        su.IsActive,
+        su.StaffRoleID,
+        sr.RoleName as role
       FROM Staff s
       INNER JOIN StoreUsers su ON s.StaffID = su.StaffID
+      LEFT JOIN StaffRoles sr ON su.StaffRoleID = sr.StaffRoleID
       WHERE su.StoreID = ?
     `, [storeId]);
     
@@ -40,7 +43,7 @@ exports.getStaff = async (req, res) => {
 
 // --- ADD NEW STAFF ---
 exports.addStaff = async (req, res) => {
-  const { storeId, name, surname, gender, email, mobile, role, password, hasDisability, disabilityType } = req.body;
+  const { storeId, name, surname, gender, email, mobile, staffRoleId, password, hasDisability, disabilityType } = req.body;
 
   // 1. Validate required fields (including store)
   if (!storeId) {
@@ -88,10 +91,10 @@ exports.addStaff = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedCode = await bcrypt.hash(password, salt);
 
-    // 6. Map Role string to RoleID (Assuming Staff = 3 based on your schema)
+    // 6. Map Role string to RoleID (Generic RoleID = 3 for all Staff)
     const roleId = 3; 
 
-    // 7. Insert into Staff table matching your exact schema
+    // 7. Insert into Staff table
     const [result] = await connection.query(
       `INSERT INTO Staff (Name, Surname, Email, MobileNumber, Gender, Disability, DisabilityDescription, PasswordHash, RoleID) 
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -99,10 +102,10 @@ exports.addStaff = async (req, res) => {
     );
     const newStaffId = result.insertId;
 
-    // 8. Link to Store
+    // 8. Link to Store with the specific Sub-Role
     await connection.query(
-      `INSERT INTO StoreUsers (StoreID, StaffID, IsActive) VALUES (?, ?, 1)`,
-      [storeId, newStaffId]
+      `INSERT INTO StoreUsers (StoreID, StaffID, StaffRoleID, IsActive, Status) VALUES (?, ?, ?, 1, 'Active')`,
+      [storeId, newStaffId, staffRoleId || null]
     );
 
     await connection.commit();
@@ -120,11 +123,16 @@ exports.addStaff = async (req, res) => {
 // --- UPDATE EXISTING STAFF ---
 exports.updateStaff = async (req, res) => {
   const { staffId } = req.params;
-  const { name, surname, email, mobile, role, password } = req.body;
+  const { storeId, name, surname, email, mobile, staffRoleId, password } = req.body;
+
+  const connection = await db.getConnection();
 
   try {
+    await connection.beginTransaction();
+
     if (password) {
       if (isSequentialOrRepeating(password)) {
+        await connection.rollback();
         return res.status(400).json({ 
           message: "Can not proceed ascending/descending order or (e.g. 6 same number (111111)", 
           field: "code" 
@@ -133,21 +141,33 @@ exports.updateStaff = async (req, res) => {
       const salt = await bcrypt.genSalt(10);
       const hashedCode = await bcrypt.hash(password, salt);
       
-      await db.query(
+      await connection.query(
         `UPDATE Staff SET Name = ?, Surname = ?, Email = ?, MobileNumber = ?, PasswordHash = ? WHERE StaffID = ?`,
         [name, surname, email || null, mobile, hashedCode, staffId]
       );
     } else {
-      await db.query(
+      await connection.query(
         `UPDATE Staff SET Name = ?, Surname = ?, Email = ?, MobileNumber = ? WHERE StaffID = ?`,
         [name, surname, email || null, mobile, staffId]
       );
     }
+
+    // Update the sub-role in the StoreUsers table if a storeId is provided
+    if (storeId && staffRoleId) {
+      await connection.query(
+        `UPDATE StoreUsers SET StaffRoleID = ? WHERE StaffID = ? AND StoreID = ?`,
+        [staffRoleId, staffId, storeId]
+      );
+    }
     
+    await connection.commit();
     res.status(200).json({ message: "Staff updated successfully" });
   } catch (error) {
+    await connection.rollback();
     console.error("UPDATE STAFF ERROR:", error);
     res.status(500).json({ message: "Database error" });
+  } finally {
+    connection.release();
   }
 };
 
@@ -157,8 +177,8 @@ exports.toggleStaffStatus = async (req, res) => {
   const { isActive, storeId } = req.body; 
   try {
     await db.query(
-      'UPDATE StoreUsers SET IsActive = ? WHERE StaffID = ? AND StoreID = ?', 
-      [isActive, staffId, storeId]
+      'UPDATE StoreUsers SET IsActive = ?, Status = ? WHERE StaffID = ? AND StoreID = ?', 
+      [isActive, isActive ? 'Active' : 'Disabled', staffId, storeId]
     );
     res.status(200).json({ message: `Staff account ${isActive ? 'enabled' : 'disabled'}` });
   } catch (error) {
@@ -197,6 +217,17 @@ exports.updateMyProfile = async (req, res) => {
     res.status(200).json({ message: "Profile updated successfully" });
   } catch (error) {
     console.error("UPDATE STAFF PROFILE ERROR:", error);
+    res.status(500).json({ message: "Database error" });
+  }
+};
+
+// --- GET LIST OF SUB-ROLES FOR DROPDOWN ---
+exports.getStaffRoles = async (req, res) => {
+  try {
+    const [roles] = await db.query("SELECT StaffRoleID, RoleName FROM StaffRoles");
+    res.status(200).json(roles);
+  } catch (error) {
+    console.error("GET STAFF ROLES ERROR:", error);
     res.status(500).json({ message: "Database error" });
   }
 };

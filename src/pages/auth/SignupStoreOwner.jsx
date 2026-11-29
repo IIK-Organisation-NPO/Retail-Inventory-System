@@ -211,11 +211,36 @@ const SignupStoreOwner = () => {
     }
   };
 
-  const handleResendCode = async () => {
-    setOtp(Array(OTP_LENGTH).fill(""));
+    const handleResendCode = async () => {
     setOtpError("");
-    setResendSeconds(OTP_RESEND_SECONDS);
-    otpInputRefs.current[0]?.focus();
+    setLoading(true);
+
+    try {
+      const response = await fetch("http://localhost:5000/api/auth/resend-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          email: formData.email, 
+          role: "OWNER" 
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Could not resend the code. Please try again.");
+      }
+
+      setOtp(Array(OTP_LENGTH).fill(""));
+      setResendSeconds(OTP_RESEND_SECONDS);
+      otpInputRefs.current[0]?.focus();
+
+      console.log("📧 New OTP sent to email");
+    } catch (err) {
+      setOtpError(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleOtpChange = (index, value) => {

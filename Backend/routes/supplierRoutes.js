@@ -7,9 +7,14 @@ const { validateChangePassword } = require('../validators/supplierValidator');
 router.use(verifyToken, authorizeRole('SUPPLIER'));
 
 router.get('/dashboard', supplierController.getDashboard);
+router.get('/orders', supplierController.getOrders);
 router.get('/profile', supplierController.getProfile);
 router.put('/profile', supplierController.updateProfile);
 router.post('/resend-email-otp', supplierController.resendEmailOTP);
+router.get('/demand-requests', supplierController.getDemandRequests);
+router.post('/quotes', supplierController.submitQuote);
+router.get('/quotations', supplierController.getMyQuotes); 
+
 
 router.put(
   '/change-password',
@@ -30,5 +35,14 @@ router.put('/company-profile', supplierController.updateCompanyProfile);
 // NEW: CIPC and Registration routes
 router.post('/verify-cipc', supplierController.verifyCipc);
 router.post('/register', supplierController.registerSupplier);
+
+// Settings
+router.get('/settings', supplierController.getNotificationPreferences);
+router.put('/settings', supplierController.updateNotificationPreferences);
+
+// Notifications
+router.get('/notifications', supplierController.getNotifications);
+router.put('/notifications/read-all', supplierController.markAllNotificationsAsRead);
+router.put('/notifications/:id/read', supplierController.markNotificationAsRead);
 
 module.exports = router;

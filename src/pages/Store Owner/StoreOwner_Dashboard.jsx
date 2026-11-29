@@ -194,7 +194,7 @@ const Dashboard = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={alerts.lowStockCount} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
 

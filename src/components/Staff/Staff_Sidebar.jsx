@@ -1,4 +1,5 @@
 // src/components/Staff/Staff_Sidebar.jsx
+import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import "../../Style/Staff/Staff_Sidebar.css";
 
@@ -11,8 +12,54 @@ const NAV_ITEMS = [
   { label: "Alerts", to: "/staff/alerts", showBadge: true },
 ];
 
-const Staff_Sidebar = ({ alertCount = 0 }) => {
+const Staff_Sidebar = ({ alertCount }) => {
   const navigate = useNavigate();
+  const [unreadAlertCount, setUnreadAlertCount] = useState(null);
+
+  useEffect(() => {
+    if (alertCount !== undefined) return undefined;
+
+    let cancelled = false;
+    const token = localStorage.getItem("token");
+    const storeId = localStorage.getItem("activeStoreId") || "1";
+
+    if (!token) {
+      console.error("Cannot load staff alerts: authentication token is missing.");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const loadUnreadAlerts = async () => {
+      try {
+        const response = await fetch(
+          `http://localhost:5000/api/notifications?storeId=${encodeURIComponent(storeId)}`,
+          { cache: "no-store", headers: { Authorization: `Bearer ${token}` } }
+        );
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to load staff alerts.");
+        }
+        if (!Array.isArray(data)) {
+          throw new Error("The staff alerts response was invalid.");
+        }
+
+        if (!cancelled) {
+          setUnreadAlertCount(data.filter((alert) => !alert.IsRead).length);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Failed to load staff alert count:", error);
+        }
+      }
+    };
+
+    loadUnreadAlerts();
+    return () => {
+      cancelled = true;
+    };
+  }, [alertCount]);
 
   const handleLogout = () => {
     // Clear all authentication data
@@ -45,8 +92,8 @@ const Staff_Sidebar = ({ alertCount = 0 }) => {
             }
           >
             <span>{item.label}</span>
-            {item.showBadge && alertCount > 0 && (
-              <span className="st-sidebar-badge">{alertCount}</span>
+            {item.showBadge && (alertCount ?? unreadAlertCount) > 0 && (
+              <span className="st-sidebar-badge">{alertCount ?? unreadAlertCount}</span>
             )}
           </NavLink>
         ))}

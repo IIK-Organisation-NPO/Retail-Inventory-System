@@ -125,7 +125,7 @@ const StaffMyAccount = () => {
 
   return (
     <div className="app-layout staff-account-layout">
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar />
 
       <main className="staff-account-main">
         <header className="staff-account-header">

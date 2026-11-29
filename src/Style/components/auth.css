@@ -169,9 +169,12 @@
   transition: all 0.2s;
 }
 
-/* Inputs */
+/* Inputs - FIXED LAYOUT */
 .input-group {
-  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: 16px;
 }
 
 .input-group label {
@@ -230,6 +233,7 @@
   font-weight: 700;
   cursor: pointer;
   margin-bottom: 20px;
+  margin-top: 8px;
   transition: background 0.2s;
 }
 
@@ -621,9 +625,12 @@
   color: #fff;
 }
 
-/* Form Inputs */
+/* Form Inputs - FIXED LAYOUT */
 .input-group {
-  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: 16px;
 }
 
 .input-group label {
@@ -682,6 +689,7 @@
   font-weight: 700;
   cursor: pointer;
   margin-bottom: 20px;
+  margin-top: 8px;
   transition: background 0.2s;
 }
 
@@ -1153,8 +1161,11 @@
   color: #fff;
 }
 
-/* Form Inputs */
+/* Form Inputs - FIXED LAYOUT */
 .input-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   margin-bottom: 14px;
 }
 
@@ -1258,6 +1269,7 @@
   font-weight: 700;
   cursor: pointer;
   margin-bottom: 12px;
+  margin-top: 8px;
   transition: background 0.2s;
 }
 
@@ -1615,7 +1627,7 @@ button.forgot-link {
   cursor: pointer;
 }
 
-/* Helper and error text under inputs */
+/* Helper and error text under inputs - FIXED ALIGNMENT */
 .field-hint {
   margin-top: 5px;
   font-size: 0.8rem;
@@ -1623,9 +1635,13 @@ button.forgot-link {
 }
 
 .field-error {
-  margin-bottom: 12px;
+  display: block;
+  width: 100%;
+  margin: 6px 0 0 0; /* Adds space above, aligns left */
   font-size: 0.85rem;
   color: #c62828;
+  text-align: left;
+  line-height: 1.4;
 }
 
 /* White button with black border (Cancel / Change number) */

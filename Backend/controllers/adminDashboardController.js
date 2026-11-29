@@ -268,3 +268,20 @@ exports.getAdminDashboard = async (req, res) => {
     });
   }
 };
+
+exports.getSidebarCounts = async (req, res) => {
+  try {
+    const [[counts]] = await db.query(
+      `SELECT COUNT(*) AS pendingStores
+         FROM stores
+        WHERE Status = 'Pending'`
+    );
+
+    return res.status(200).json({
+      pendingStores: Number(counts.pendingStores) || 0,
+    });
+  } catch (err) {
+    console.error('ADMIN SIDEBAR COUNTS ERROR:', err);
+    return res.status(500).json({ message: 'Failed to load admin sidebar counts.' });
+  }
+};

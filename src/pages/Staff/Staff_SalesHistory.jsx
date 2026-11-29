@@ -117,7 +117,7 @@ const Staff_SalesHistory = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar />
 
       {/* =========================================
           MAIN CONTENT

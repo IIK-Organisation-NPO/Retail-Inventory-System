@@ -5,7 +5,7 @@ const { isValidRegNumber, lookupCompany } = require('../services/cipcService');
 exports.createStore = async (req, res) => {
   const { 
     storeName, registrationNumber, contactNumber, email, province, address, 
-    operatingHours, logoBase64, logoName, logoType // Added logo fields
+    operatingHours, category, description, logoBase64, logoName, logoType
   } = req.body;
   
   // The page calls this field "storeLocation"; the database column is "Municipality"
@@ -23,11 +23,15 @@ exports.createStore = async (req, res) => {
     const muni = (municipality || '').trim();
     const addr = (address || '').trim();
     const hours = (operatingHours || 'Not provided').trim();
+    const storeCategory = typeof category === 'string' ? category.trim() : '';
+    const storeDescription = typeof description === 'string' ? description.trim() : '';
 
-    if (!name || !regNumber || !contact || !mail || !prov || !muni || !addr) {
+    if (!name || !regNumber || !contact || !mail || !prov || !muni || !addr ||
+        !storeCategory || !storeDescription) {
       return res.status(400).json({ message: 'Please fill in all required fields.' });
     }
     if (name.length > 50 || mail.length > 50 || muni.length > 50 || addr.length > 50 ||
+        storeCategory.length > 100 ||
         contact.length > 20 || prov.length > 20) {
       return res.status(400).json({ message: 'One or more fields are too long. Name, email, area and address are limited to 50 characters.' });
     }
@@ -67,9 +71,9 @@ exports.createStore = async (req, res) => {
     // PART E: Save. Status is left out on purpose: the database fills in 'Pending'.
     const [result] = await db.query(
       `INSERT INTO STORES
-      (OwnerID, StoreName, RegistrationNumber, ContactNumber, Email, Province, Municipality, Address, OperatingHours, StoreLogo, LogoFileName, LogoFileType)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [ownerId, name, regNumber, contact, mail, prov, muni, addr, hours, logoBuffer, logoName || null, logoType || null]
+      (OwnerID, StoreName, RegistrationNumber, StoreCategory, StoreDescription, ContactNumber, Email, Province, Municipality, Address, OperatingHours, StoreLogo, LogoFileName, LogoFileType)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ownerId, name, regNumber, storeCategory, storeDescription, contact, mail, prov, muni, addr, hours, logoBuffer, logoName || null, logoType || null]
     );
 
     res.status(201).json({
@@ -153,7 +157,7 @@ exports.updateStore = async (req, res) => {
   const { storeId } = req.params;
   const {
     storeName, contactNumber, email, province, municipality, address, operatingHours,
-    logoBase64, logoName, logoType // Added logo fields for updating
+    category, description, logoBase64, logoName, logoType
   } = req.body;
 
   const ownerId = req.user.id;
@@ -180,13 +184,19 @@ exports.updateStore = async (req, res) => {
     }
 
     const nextStatus = currentStatus === 'Rejected' ? 'Pending' : currentStatus;
+    const storeCategory = typeof category === 'string'
+      ? category.trim()
+      : existing[0].StoreCategory;
+    const storeDescription = typeof description === 'string'
+      ? description.trim()
+      : existing[0].StoreDescription;
 
     // 2. Prepare the update query
     let updateQuery = `
       UPDATE STORES
-      SET StoreName = ?, ContactNumber = ?, Email = ?, Province = ?, Municipality = ?, Address = ?, OperatingHours = ?, Status = ?
+      SET StoreName = ?, StoreCategory = ?, StoreDescription = ?, ContactNumber = ?, Email = ?, Province = ?, Municipality = ?, Address = ?, OperatingHours = ?, Status = ?
     `;
-    let queryParams = [storeName, contactNumber, email, province, municipality, address, operatingHours, nextStatus];
+    let queryParams = [storeName, storeCategory, storeDescription, contactNumber, email, province, municipality, address, operatingHours, nextStatus];
 
     // 3. If a new logo was uploaded, add it to the query
     if (logoBase64) {

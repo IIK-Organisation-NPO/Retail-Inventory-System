@@ -1,10 +1,9 @@
 // src/components/Store Owner/StoreOwner_AddStaff_popup.jsx
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_AddStaff_popup.css";
 
-const STAFF_ROLES = ["Cashier", "Stock clerk", "Manager"];
 const GENDERS = [
   { value: "male", label: "Male" },
   { value: "female", label: "Female" },
@@ -24,6 +23,9 @@ const isSequentialOrRepeating = (code) => {
 
 const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobileTaken, onSave, onClose }) => {
   const isEdit = Boolean(staffMember);
+  
+  // State for dynamic roles
+  const [rolesList, setRolesList] = useState([]);
 
   const [form, setForm] = useState(() => ({
     name: staffMember?.name ?? "",
@@ -33,8 +35,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     gender: staffMember?.gender ?? "",
     hasDisability: staffMember?.hasDisability ?? false,
     disabilityType: staffMember?.disabilityType ?? "",
-    role: staffMember?.role ?? STAFF_ROLES[0],
-    // REMOVED stores[0]?.id so it forces the user to select a store
+    staffRoleId: staffMember?.staffRoleId ?? staffMember?.StaffRoleID ?? "", // Changed to ID
     storeId: staffMember?.storeId ?? defaultStoreId ?? "", 
     code: "",
     confirmCode: "",
@@ -43,6 +44,32 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
   // State for validation errors
   const [validationErrors, setValidationErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // --- FETCH DYNAMIC ROLES FROM BACKEND ---
+  useEffect(() => {
+    const fetchRoles = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch("http://localhost:5000/api/staff/roles", {
+          headers: { "Authorization": `Bearer ${token}` }
+        });
+        
+        const data = await response.json();
+        if (response.ok) {
+          setRolesList(data);
+          
+          // If adding a new staff member and no role is selected yet, default to the first one
+          if (!isEdit && data.length > 0) {
+            setForm(prev => ({ ...prev, staffRoleId: data[0].StaffRoleID }));
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load roles", err);
+      }
+    };
+    
+    fetchRoles();
+  }, [isEdit]);
 
   const update = (field) => (e) => {
     const value = field === "code" || field === "confirmCode"
@@ -99,9 +126,12 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
       errors.disabilityType = "Enter type of disability";
     }
 
-    // NEW: Validate that a store is selected
     if (!form.storeId) {
       errors.storeId = "Select a store";
+    }
+
+    if (!form.staffRoleId) {
+      errors.staffRoleId = "Select a role";
     }
 
     // When editing, the user code only changes if a new one is entered
@@ -146,7 +176,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
         gender: form.gender,
         hasDisability: form.hasDisability,
         disabilityType: form.hasDisability ? form.disabilityType.trim() : "",
-        role: form.role,
+        staffRoleId: form.staffRoleId, // Send the ID to backend
         storeId: form.storeId,
         code: form.code,
       });
@@ -270,16 +300,17 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
         <div className="sp-row">
           <div className="sp-field">
             <label htmlFor="staff-role">Role</label>
-            <select id="staff-role" className="sp-input sp-select" value={form.role} onChange={update("role")}>
-              {STAFF_ROLES.map((r) => (
-                <option key={r} value={r}>{r}</option>
+            <select id="staff-role" className="sp-input sp-select" value={form.staffRoleId} onChange={update("staffRoleId")}>
+              <option value="" disabled>Select a role</option>
+              {rolesList.map((r) => (
+                <option key={r.StaffRoleID} value={r.StaffRoleID}>{r.RoleName}</option>
               ))}
             </select>
+            {validationErrors.staffRoleId && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.staffRoleId}</span>}
           </div>
           <div className="sp-field">
             <label htmlFor="staff-store">Store</label>
             <select id="staff-store" className="sp-input sp-select" value={form.storeId} onChange={update("storeId")}>
-              {/* ADDED A DISABLED PLACEHOLDER OPTION */}
               <option value="" disabled>Select a store</option>
               {stores.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>

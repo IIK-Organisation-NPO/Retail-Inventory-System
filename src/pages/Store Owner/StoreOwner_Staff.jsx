@@ -27,7 +27,7 @@ const StoreOwner_Staff = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   
-  const [storeId, setStoreId] = useState(() => localStorage.getItem("activeStoreId") || 1);
+  const [storeId, setStoreId] = useState(() => localStorage.getItem("activeStoreId") || "");
   const [popup, setPopup] = useState(null); 
   const [confirm, setConfirm] = useState(null); 
   const [toast, setToast] = useState("");
@@ -44,17 +44,32 @@ const StoreOwner_Staff = () => {
         });
         
         const data = await response.json();
-        
-        if (response.ok) {
-          // Map to { id, name } format expected by the popup
-          const formattedStores = data.map((s) => ({
-            id: s.StoreID || s.id,
-            name: s.StoreName || s.name
-          }));
-          setStores(formattedStores);
+
+        if (!response.ok) throw new Error(data.message || "Failed to load stores.");
+        if (!Array.isArray(data)) throw new Error("The stores response was invalid.");
+
+        const formattedStores = data.map((s) => ({
+          id: String(s.StoreID || s.id),
+          name: s.StoreName || s.name
+        }));
+        setStores(formattedStores);
+
+        const savedStoreId = String(localStorage.getItem("activeStoreId") || "");
+        const selectedStore = formattedStores.find((store) => store.id === savedStoreId)
+          || formattedStores[0];
+        if (selectedStore) {
+          localStorage.setItem("activeStoreId", selectedStore.id);
+          setStoreId(selectedStore.id);
+          setError("");
+        } else {
+          localStorage.removeItem("activeStoreId");
+          setStoreId("");
+          setError("No approved stores are available to assign staff.");
+          setLoading(false);
         }
       } catch (err) {
-        console.error("Failed to load stores", err);
+        setError(err.message);
+        setLoading(false);
       }
     };
 
@@ -62,38 +77,55 @@ const StoreOwner_Staff = () => {
   }, [token]);
 
   // --- 1. FETCH STAFF FROM BACKEND ---
-  const fetchStaff = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch(`http://localhost:5000/api/staff?storeId=${storeId}`, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to load staff");
+  const loadStaff = useCallback(async (requestedStoreId) => {
+    const selectedStoreId = String(requestedStoreId || "");
+    if (!selectedStoreId) return [];
 
-      const formatted = data.map((s) => ({
-        id: s.id,
-        name: s.name,
-        surname: s.surname,
-        email: s.email,
-        mobile: s.mobile,
-        role: s.role,
-        status: s.IsActive ? "Active" : "Disabled", 
-        storeId: storeId 
-      }));
+    const response = await fetch(`http://localhost:5000/api/staff?storeId=${encodeURIComponent(selectedStoreId)}`, {
+      headers: { "Authorization": `Bearer ${token}` }
+    });
 
-      setStaff(formatted);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || "Failed to load staff");
+    if (!Array.isArray(data)) throw new Error("The staff response was invalid.");
+
+    return data.map((s) => ({
+      id: s.id,
+      name: s.name,
+      surname: s.surname,
+      email: s.email,
+      mobile: s.mobile,
+      role: s.role,
+      staffRoleId: s.StaffRoleID,
+      status: s.IsActive ? "Active" : "Disabled",
+      storeId: selectedStoreId
+    }));
+  }, [token]);
 
   useEffect(() => {
-    fetchStaff();
-  }, [storeId]);
+    let cancelled = false;
+    if (!storeId) return () => {
+      cancelled = true;
+    };
+
+    loadStaff(storeId)
+      .then((formatted) => {
+        if (!cancelled) {
+          setStaff(formatted);
+          setError("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadStaff, storeId]);
 
   // Hide the success message after a few seconds
   useEffect(() => {
@@ -110,60 +142,66 @@ const StoreOwner_Staff = () => {
 
   // --- 2. HANDLE ADD / EDIT STAFF ---
   const handleSave = async (member) => {
-    try {
-      let response;
+    let response;
       
-      const payload = {
-        storeId: member.storeId || storeId, // Use the selected store from the popup, or fallback to current
-        name: member.name,
-        surname: member.surname,
-        email: member.email,
-        mobile: member.mobile,
-        gender: member.gender,
-        hasDisability: member.hasDisability,
-        disabilityType: member.disabilityType,
-        role: member.role,
-        password: member.code 
-      };
+    const payload = {
+      storeId: String(member.storeId || storeId),
+      name: member.name,
+      surname: member.surname,
+      email: member.email,
+      mobile: member.mobile,
+      gender: member.gender,
+      hasDisability: member.hasDisability,
+      disabilityType: member.disabilityType,
+      staffRoleId: member.staffRoleId,
+      password: member.code
+    };
 
-      if (member.id) {
-        // Edit existing staff
-        response = await fetch(`http://localhost:5000/api/staff/${member.id}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        });
-      } else {
-        // Add new staff
-        response = await fetch("http://localhost:5000/api/staff", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        });
-      }
+    if (member.id) {
+      response = await fetch(`http://localhost:5000/api/staff/${member.id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+    } else {
+      response = await fetch("http://localhost:5000/api/staff", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+    }
 
-      const data = await response.json();
+    const data = await response.json();
       
-      // CRITICAL FIX: Throw the error back to the popup
-      if (!response.ok) {
-        const err = new Error(data.message || "Failed to save staff");
-        err.field = data.field; // Pass the field name ("email" or "mobile")
-        throw err;
-      }
-
-      setToast(member.id ? `${fullName(member)}'s details were updated.` : `${fullName(member)} was added.`);
-      closePopup();
-      fetchStaff(); 
-
-    } catch (err) {
-      // Re-throw so the popup's catch block can handle it and show the red text
+    if (!response.ok) {
+      const err = new Error(data.message || "Failed to save staff");
+      err.field = data.field;
       throw err;
+    }
+
+    setToast(member.id ? `${fullName(member)}'s details were updated.` : `${fullName(member)} was added.`);
+    const savedStoreId = String(payload.storeId);
+    const sameStore = savedStoreId === String(storeId);
+    localStorage.setItem("activeStoreId", savedStoreId);
+    setStoreId(savedStoreId);
+    closePopup();
+
+    setLoading(true);
+    if (sameStore) {
+      try {
+        setStaff(await loadStaff(savedStoreId));
+        setError("");
+      } catch (err) {
+        setError(`Staff was saved, but the list could not be refreshed: ${err.message}`);
+      } finally {
+        setLoading(false);
+      }
     }
   };
 
@@ -184,14 +222,22 @@ const StoreOwner_Staff = () => {
 
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Failed to update status");
-
-      setToast(`${fullName(member)} was ${action}d successfully.`);
-      closeConfirm();
-      fetchStaff(); 
-
     } catch (err) {
       alert(err.message);
       closeConfirm();
+      return;
+    }
+
+    setToast(`${fullName(member)} was ${action}d successfully.`);
+    closeConfirm();
+    setLoading(true);
+    try {
+      setStaff(await loadStaff(storeId));
+      setError("");
+    } catch (err) {
+      setError(`Status was updated, but the staff list could not be refreshed: ${err.message}`);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -199,7 +245,7 @@ const StoreOwner_Staff = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         {/* Page header */}

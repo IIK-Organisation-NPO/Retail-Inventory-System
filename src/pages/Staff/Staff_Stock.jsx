@@ -147,7 +147,7 @@ const Staff_Stock = () => {
 
   return (
     <div className="st-layout">
-      <Staff_Sidebar alertCount={summary.lowStockProducts} />
+      <Staff_Sidebar />
 
       <main className="st-main">
         <header className="st-header">

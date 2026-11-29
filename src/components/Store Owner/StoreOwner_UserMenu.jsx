@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import useDropdown from "../../hooks/useDropdown";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
+import { performLogout } from "../../utils/logout"; // <-- IMPORT THE HELPER
 import "../../Style/Store Owner/StoreOwner_HeaderMenus.css";
 
 // "Sipho Dlamini" -> "SD"
@@ -40,23 +41,18 @@ const StoreOwner_UserMenu = ({
     navigate(path);
   };
 
-  // Ask first; the user signs out only after confirming in the popup
+  // 1. Just open the popup. Do NOT clear storage here anymore.
   const askToSignOut = () => {
     close();
-    // Clear the saved login so the next person who signs in never sees this person's details
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("userSurname");
     setConfirmingSignOut(true);
   };
 
   const cancelSignOut = () => setConfirmingSignOut(false);
 
-  const handleSignOut = () => {
+  // 2. Only clear storage and revoke the session when they click "Sign out" on the popup
+  const handleSignOut = async () => {
     setConfirmingSignOut(false);
-    // TODO: end the session with the API and clear any saved login token
-    navigate("/login/store-owner-staff", { replace: true });
+    await performLogout(navigate, "/login/store-owner-staff");
   };
 
   return (
@@ -108,6 +104,7 @@ const StoreOwner_UserMenu = ({
           <p className="sp-confirm-text">Are you sure you want to sign out?</p>
 
           <div className="sp-actions">
+            {/* 3. Changed onClick to handleSignOut */}
             <button type="button" className="sp-btn sp-btn-danger" onClick={handleSignOut}>
               Sign out
             </button>

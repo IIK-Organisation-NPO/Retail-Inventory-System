@@ -17,10 +17,8 @@ const MESSAGES = {
   Suspended: 'This store has been suspended.',
 };
 
-// Blocks a request when the selected store is not Approved, with a clear
-// message the store switcher can show. It only blocks for the store's own
-// owner, or staff assigned to the store; anything else is passed on so the
-// controller's own checks (404 / 403) still apply.
+// Blocks access to stores the authenticated owner does not own or staff
+// are not assigned to, and to stores that are not Approved.
 //
 // Attach it per route, AFTER verifyToken and authorizeRole, for example:
 //   router.get('/dashboard', requireActiveStore, controller.getOwnerDashboard);
@@ -34,13 +32,21 @@ const requireActiveStore = async (req, res, next) => {
       'SELECT StoreID, OwnerID, StoreName, Status FROM stores WHERE StoreID = ?',
       [storeId]
     );
-    if (!store) return next();
+    if (!store) {
+      return res.status(404).json({ message: 'Store not found.' });
+    }
 
     const role = String(req.user.role || '').trim().toUpperCase();
     const userId = req.user.id;
 
     if (role === 'OWNER') {
-      if (Number(store.OwnerID) !== Number(userId)) return next();
+      if (Number(store.OwnerID) !== Number(userId)) {
+        return res.status(403).json({
+          message: 'You do not have access to this store.',
+          code: 'STORE_ACCESS_DENIED',
+          storeId: store.StoreID,
+        });
+      }
     } else if (role === 'STAFF') {
       const [rows] = await db.query(
         `SELECT 1 FROM storeusers
@@ -48,9 +54,15 @@ const requireActiveStore = async (req, res, next) => {
           LIMIT 1`,
         [storeId, userId]
       );
-      if (rows.length === 0) return next();
+      if (rows.length === 0) {
+        return res.status(403).json({
+          message: 'You are not assigned to this store.',
+          code: 'STORE_ACCESS_DENIED',
+          storeId: store.StoreID,
+        });
+      }
     } else {
-      return next();
+      return res.status(403).json({ message: 'Access denied.' });
     }
 
     if (store.Status === 'Approved') return next();

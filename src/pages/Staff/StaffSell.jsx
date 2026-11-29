@@ -249,7 +249,7 @@ const StaffSell = () => {
 
   return (
     <div className="staff-sell-layout">
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar />
 
       <main className="staff-sell-main">
         <header className="staff-sell-header">

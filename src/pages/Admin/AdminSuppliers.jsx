@@ -1,90 +1,19 @@
-import { useState } from "react";
+// src/pages/Admin/AdminSuppliers.jsx
+import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminSuppliers.css";
 
-const INITIAL_SUPPLIERS = [
-  {
-    id: "tiger-brands",
-    name: "Tiger Brands Ltd",
-    contactPerson: "Nandi Mokoena",
-    categories: ["Groceries", "Drinks", "Snacks"],
-    deliveryAreas: ["Durban", "Pietermaritzburg", "uMngeni"],
-    deliveryAreasSummary: "3 areas",
-    status: "Active",
-    registrationNumber: "2005/012345/07",
-    registeredName: "Tiger Brands Ltd",
-    companyType: "Public Company",
-    registered: "16 June 2005",
-    cipcStatus: "In Business",
-    website: "www.tigerbrands.com",
-    mobile: "011 123 4567",
-    email: "info@tigerbrands.example",
-    registeredAddress: "1 Nollsworth Crescent, Durban, 4051",
-    businessAddress: "Same as registered",
-    postalAddress: "PO Box 123, Durban, 4000",
-    history: [
-      { title: "Approved", detail: "Supplier is active" },
-      { title: "CIPC check", detail: "Found, In Business" },
-    ],
-  },
-  {
-    id: "pioneer-foods",
-    name: "Pioneer Foods",
-    contactPerson: "Sales desk",
-    categories: ["Groceries"],
-    deliveryAreas: ["Durban", "uMngeni"],
-    deliveryAreasSummary: "2 areas",
-    status: "Active",
-    registrationNumber: "1997/098765/07",
-    registeredName: "Pioneer Foods (Pty) Ltd",
-    companyType: "Private Company",
-    registered: "14 February 1997",
-    cipcStatus: "In Business",
-    website: "www.pioneerfoods.example",
-    mobile: "021 765 4321",
-    email: "sales@pioneerfoods.example",
-    registeredAddress: "4 Main Road, Durban, 4001",
-    businessAddress: "Same as registered",
-    postalAddress: "PO Box 84, Durban, 4000",
-    history: [
-      { title: "Approved", detail: "Supplier is active" },
-      { title: "CIPC check", detail: "Found, In Business" },
-    ],
-  },
-  {
-    id: "coastal-wholesale",
-    name: "Coastal Wholesale (Pty) Ltd",
-    contactPerson: "Pending contact",
-    categories: ["Groceries", "Household"],
-    deliveryAreas: ["Msunduzi", "uMngeni"],
-    deliveryAreasSummary: "2 areas",
-    status: "Pending approval",
-    registrationNumber: "2021/654321/07",
-    registeredName: "Coastal Wholesale (Pty) Ltd",
-    companyType: "Private Company",
-    registered: "04 June 2021",
-    cipcStatus: "In Business",
-    website: "Not provided",
-    mobile: "031 000 0100",
-    email: "info@coastal.example",
-    registeredAddress: "1 Harbour Road, Durban, 4001",
-    businessAddress: "Same as registered",
-    postalAddress: "PO Box 22, Durban, 4000",
-    history: [
-      { title: "Submitted", detail: "13 Nov, 09:10 by the applicant" },
-      { title: "CIPC check", detail: "Found, In Business" },
-    ],
-  },
-];
-
-const STATUS_OPTIONS = ["All statuses", "Active", "Pending approval", "Suspended", "Rejected"];
+const STATUS_OPTIONS = ["All statuses", "Approved", "Pending", "Suspended", "Rejected"];
 const CATEGORY_OPTIONS = ["All categories", "Groceries", "Drinks", "Snacks", "Household"];
 
 const AdminSuppliers = () => {
-  const [suppliers, setSuppliers] = useState(INITIAL_SUPPLIERS);
+  const [suppliers, setSuppliers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
@@ -95,13 +24,37 @@ const AdminSuppliers = () => {
   const [suspendReason, setSuspendReason] = useState("Other");
   const [suspendNote, setSuspendNote] = useState("");
 
+  // --- 1. FETCH REAL DATA ON LOAD ---
+  useEffect(() => {
+    const fetchSuppliers = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch("http://localhost:5000/api/admin/suppliers", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Failed to load suppliers.");
+        
+        setSuppliers(data);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchSuppliers();
+  }, []);
+
   const selectedSupplierId = searchParams.get("supplier");
-  const selectedSupplier = suppliers.find((supplier) => supplier.id === selectedSupplierId);
+  const selectedSupplier = suppliers.find((supplier) => String(supplier.id) === selectedSupplierId);
+  
   const normalizedSearch = search.trim().toLowerCase();
   const filteredSuppliers = suppliers.filter((supplier) => {
     const matchesSearch = [supplier.name, supplier.registeredName, supplier.registrationNumber]
-      .some((value) => value.toLowerCase().includes(normalizedSearch));
-    const matchesCategory = category === "All categories" || supplier.categories.includes(category);
+      .some((value) => value?.toLowerCase().includes(normalizedSearch));
+    const matchesCategory = category === "All categories" || (supplier.categories && supplier.categories.includes(category));
     const matchesStatus = status === "All statuses" || supplier.status === status;
     return matchesSearch && matchesCategory && matchesStatus;
   });
@@ -119,19 +72,39 @@ const AdminSuppliers = () => {
 
   const closeDialog = () => setDialog(null);
 
-  const updateSupplierStatus = (nextStatus, action, detail) => {
+  // --- 2. UPDATE STATUS IN DATABASE ---
+  const updateSupplierStatus = async (nextStatus, action, detail) => {
     if (!dialog) return;
 
-    setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
-      supplier.id === dialog.supplierId
-        ? {
-          ...supplier,
-          status: nextStatus,
-          history: [{ title: action, detail }, ...supplier.history],
-        }
-        : supplier
-    )));
-    closeDialog();
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(`http://localhost:5000/api/admin/suppliers/${dialog.supplierId}/status`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ status: nextStatus, action, detail })
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to update supplier.");
+
+      // Update local state to reflect the change instantly
+      setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
+        supplier.id === dialog.supplierId
+          ? {
+            ...supplier,
+            status: nextStatus,
+            history: [{ title: action, detail, date: new Date().toISOString() }, ...supplier.history],
+          }
+          : supplier
+      )));
+      
+      closeDialog();
+    } catch (err) {
+      alert(err.message);
+    }
   };
 
   const exportSuppliers = () => {
@@ -139,8 +112,8 @@ const AdminSuppliers = () => {
     const rows = filteredSuppliers.map((supplier) => [
       supplier.name,
       supplier.contactPerson,
-      supplier.categories.join(", "),
-      supplier.deliveryAreas.join(", "),
+      supplier.categories ? supplier.categories.join(", ") : "",
+      supplier.deliveryAreas ? supplier.deliveryAreas.join(", ") : "",
       supplier.status,
       supplier.registrationNumber,
     ]);
@@ -172,6 +145,10 @@ const AdminSuppliers = () => {
       : suspendReason;
     updateSupplierStatus("Suspended", "Supplier suspended", detail);
   };
+
+  // Loading & Error States
+  if (loading) return <div style={{ padding: 50 }}>Loading suppliers...</div>;
+  if (error) return <div style={{ padding: 50, color: 'red' }}>{error}</div>;
 
   return (
     <div className="admin-stores-layout">
@@ -206,8 +183,8 @@ const AdminSuppliers = () => {
                 <h2>Profile</h2>
                 <p className="admin-store-card-subtitle">Provided by the applicant</p>
                 <dl className="admin-store-fields">
-                  <SupplierField label="Categories" value={selectedSupplier.categories.join(", ")} />
-                  <SupplierField label="Delivery areas" value={selectedSupplier.deliveryAreas.join(", ")} />
+                  <SupplierField label="Categories" value={selectedSupplier.categories?.join(", ") || ""} />
+                  <SupplierField label="Delivery areas" value={selectedSupplier.deliveryAreas?.join(", ") || ""} />
                   <SupplierField label="Website" value={selectedSupplier.website} />
                 </dl>
               </section>
@@ -217,7 +194,7 @@ const AdminSuppliers = () => {
                 <span className={`admin-store-status admin-store-status-${selectedSupplier.status.toLowerCase().replace(/\s+/g, "-")}`}>
                   {selectedSupplier.status}
                 </span>
-                {selectedSupplier.status === "Pending approval" ? (
+                {selectedSupplier.status === "Pending" ? (
                   <>
                     <p className="admin-store-decision-copy">
                       Checking the number at CIPC does not approve the account. Compare the details, then decide.
@@ -237,10 +214,10 @@ const AdminSuppliers = () => {
                       Reject application
                     </button>
                   </>
-                ) : selectedSupplier.status === "Active" ? (
+                ) : selectedSupplier.status === "Approved" ? (
                   <>
                     <p className="admin-store-decision-copy">
-                      This supplier is active. Suspending it prevents its account users from signing in.
+                      This supplier is approved. Suspending it prevents its account users from signing in.
                     </p>
                     <button
                       type="button"
@@ -281,7 +258,7 @@ const AdminSuppliers = () => {
               <section className="admin-store-card admin-store-history-card">
                 <h2>Application history</h2>
                 <ol className="admin-store-history">
-                  {selectedSupplier.history.map((item, index) => (
+                  {selectedSupplier.history?.map((item, index) => (
                     <li key={`${item.title}-${index}`}>
                       <strong>{item.title}</strong>
                       <span>{item.detail}</span>
@@ -351,7 +328,7 @@ const AdminSuppliers = () => {
                       <tr key={supplier.id}>
                         <td>{supplier.name}</td>
                         <td>{supplier.contactPerson}</td>
-                        <td>{supplier.categories.join(", ")}</td>
+                        <td>{supplier.categories?.join(", ") || ""}</td>
                         <td>{supplier.deliveryAreasSummary}</td>
                         <td>
                           <span className={`admin-store-status admin-store-status-${supplier.status.toLowerCase().replace(/\s+/g, "-")}`}>
@@ -361,9 +338,9 @@ const AdminSuppliers = () => {
                         <td>
                           <div className="admin-store-row-actions">
                             <button type="button" className="admin-store-row-button" onClick={() => openSupplier(supplier.id)}>
-                              {supplier.status === "Pending approval" ? "Review" : "View"}
+                              {supplier.status === "Pending" ? "Review" : "View"}
                             </button>
-                            {supplier.status === "Active" && (
+                            {supplier.status === "Approved" && (
                               <button
                                 type="button"
                                 className="admin-store-row-button admin-store-row-suspend"
@@ -405,7 +382,7 @@ const AdminSuppliers = () => {
                 <button
                   type="button"
                   className="admin-store-action-button admin-store-approve-button"
-                  onClick={() => updateSupplierStatus("Active", "Approved", "Supplier approved")}
+                  onClick={() => updateSupplierStatus("Approved", "Approved", "Supplier approved")}
                 >
                   Approve supplier
                 </button>

@@ -228,7 +228,7 @@ const StoreOwner_MovementHistory = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
@@ -262,6 +262,8 @@ const SupplierDashboard = () => {
   const [verifiedCompany, setVerifiedCompany] = useState(null);
   const [showCompanyDetails, setShowCompanyDetails] = useState(false);
   const [logoFile, setLogoFile] = useState(null);
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState("");
+  const logoPreviewRef = useRef("");
   const [contactPerson, setContactPerson] = useState("");
   const [contactMobile, setContactMobile] = useState("");
   const [contactEmail, setContactEmail] = useState("");
@@ -280,6 +282,7 @@ const SupplierDashboard = () => {
     useState(false);
   const [applicationSubmitted, setApplicationSubmitted] = useState(false);
   const [submittingApplication, setSubmittingApplication] = useState(false);
+  const [companyDetailsErrors, setCompanyDetailsErrors] = useState({});
 
   // Determine if they are approved based on user session (set during login)
   const [applicationApproved, setApplicationApproved] = useState(
@@ -290,6 +293,10 @@ const SupplierDashboard = () => {
   const [dashboard, setDashboard] = useState(null);
   const [dashLoading, setDashLoading] = useState(false);
   const [dashError, setDashError] = useState("");
+
+  useEffect(() => () => {
+    if (logoPreviewRef.current) URL.revokeObjectURL(logoPreviewRef.current);
+  }, []);
 
   const loadDashboard = async () => {
     setDashLoading(true);
@@ -332,7 +339,12 @@ const SupplierDashboard = () => {
   // --- REAL CIPC API CALL ---
   const handleVerifyCompany = async (event) => {
     event.preventDefault();
-    if (!/^\d{4}\/\d{6}\/\d{2}$/.test(cipcNumber.trim())) {
+    const registrationNumber = cipcNumber.trim();
+    if (!registrationNumber) {
+      setVerificationError("Enter a CIPC registration number.");
+      return;
+    }
+    if (!/^\d{4}\/\d{6}\/\d{2}$/.test(registrationNumber)) {
       setVerificationError(
         "Enter the CIPC number in the format YYYY/NNNNNN/NN."
       );
@@ -349,7 +361,7 @@ const SupplierDashboard = () => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ cipcNumber: cipcNumber.trim() }),
+        body: JSON.stringify({ cipcNumber: registrationNumber }),
       });
 
       const data = await res.json();
@@ -357,7 +369,7 @@ const SupplierDashboard = () => {
 
       // Assuming backend returns { companyName, companyType, registrationDate, status, address }
       setVerifiedCompany({
-        registrationNumber: cipcNumber.trim(),
+        registrationNumber,
         name: data.companyName,
         type: data.companyType,
         registrationDate: data.registrationDate,
@@ -386,6 +398,16 @@ const SupplierDashboard = () => {
         ? current.filter((entry) => entry !== category)
         : [...current, category]
     );
+    setCompanyDetailsErrors((current) => ({ ...current, categories: "" }));
+  };
+
+  const handleLogoChange = (event) => {
+    const file = event.target.files?.[0] ?? null;
+    if (logoPreviewRef.current) URL.revokeObjectURL(logoPreviewRef.current);
+    const previewUrl = file ? URL.createObjectURL(file) : "";
+    logoPreviewRef.current = previewUrl;
+    setLogoPreviewUrl(previewUrl);
+    setLogoFile(file);
   };
 
   const addDeliveryArea = () => {
@@ -396,19 +418,29 @@ const SupplierDashboard = () => {
     )
       return;
     setDeliveryAreas((current) => [...current, area]);
+    setCompanyDetailsErrors((current) => ({ ...current, deliveryAreas: "" }));
     setNewDeliveryArea("");
     setShowAddArea(false);
   };
 
-  const canReviewApplication = Boolean(
-    contactPerson.trim() &&
-      contactMobile.trim() &&
-      contactEmail.trim() &&
-      selectedCategories.length &&
-      deliveryAreas.length &&
-      businessAddress.trim() &&
-      province
-  );
+  const handleCompanyDetailsSubmit = (event) => {
+    event.preventDefault();
+    const errors = {};
+
+    if (!contactPerson.trim()) errors.contactPerson = "Enter a contact person.";
+    if (!contactMobile.trim()) errors.contactMobile = "Enter a contact mobile number.";
+    if (!contactEmail.trim()) errors.contactEmail = "Enter a contact email address.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail.trim())) {
+      errors.contactEmail = "Enter a valid email address.";
+    }
+    if (selectedCategories.length === 0) errors.categories = "Select at least one product category.";
+    if (deliveryAreas.length === 0) errors.deliveryAreas = "Add at least one delivery area.";
+    if (!businessAddress.trim()) errors.businessAddress = "Enter a business address.";
+    if (!province) errors.province = "Select a province.";
+
+    setCompanyDetailsErrors(errors);
+    if (Object.keys(errors).length === 0) setShowApplicationReview(true);
+  };
 
   const companyInitials = verifiedCompany?.name
     ?.split(/\s+/)
@@ -722,23 +754,27 @@ const SupplierDashboard = () => {
                     <h3>Company profile</h3>
                     <p className="supplier-review-caption">Provided by you</p>
                     <div className="supplier-review-logo-row">
-                      <span className="supplier-review-logo">
-                        {companyInitials}
-                      </span>
+                      {logoPreviewUrl ? (
+                        <img
+                          className="supplier-review-logo"
+                          src={logoPreviewUrl}
+                          alt="Uploaded company logo preview"
+                        />
+                      ) : (
+                        <span className="supplier-review-logo">{companyInitials}</span>
+                      )}
                       <div>
                         <label className="supplier-logo-upload">
                           Upload logo
                           <input
                             type="file"
                             accept="image/png,image/jpeg"
-                            onChange={(event) =>
-                              setLogoFile(event.target.files?.[0] ?? null)
-                            }
+                            onChange={handleLogoChange}
                           />
                         </label>
                         <span className="supplier-logo-hint">
                           {logoFile
-                            ? logoFile.name
+                            ? `${logoFile.name} · preview only`
                             : "Logo not uploaded: initials will show"}
                         </span>
                       </div>
@@ -867,14 +903,14 @@ const SupplierDashboard = () => {
 
                 <form
                   className="supplier-company-details-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    setShowApplicationReview(true);
-                  }}
+                  onSubmit={handleCompanyDetailsSubmit}
+                  noValidate
                 >
                   <div className="supplier-logo-row">
                     <div className="supplier-logo-placeholder">
-                      {logoFile ? logoFile.name.slice(0, 8) : "Logo"}
+                      {logoPreviewUrl ? (
+                        <img src={logoPreviewUrl} alt="Uploaded company logo preview" />
+                      ) : "Logo"}
                     </div>
                     <div>
                       <label className="supplier-logo-upload">
@@ -882,13 +918,13 @@ const SupplierDashboard = () => {
                         <input
                           type="file"
                           accept="image/png,image/jpeg"
-                          onChange={(event) =>
-                            setLogoFile(event.target.files?.[0] ?? null)
-                          }
+                          onChange={handleLogoChange}
                         />
                       </label>
                       <span className="supplier-logo-hint">
-                        Company logo. PNG or JPG. Optional.
+                        {logoFile
+                          ? `${logoFile.name} · preview only`
+                          : "Company logo. PNG or JPG. Optional."}
                       </span>
                     </div>
                   </div>
@@ -902,8 +938,14 @@ const SupplierDashboard = () => {
                         onChange={(event) =>
                           setContactPerson(event.target.value)
                         }
+                        aria-invalid={Boolean(companyDetailsErrors.contactPerson)}
                         required
                       />
+                      {companyDetailsErrors.contactPerson && (
+                        <span className="supplier-verification-error" role="alert">
+                          {companyDetailsErrors.contactPerson}
+                        </span>
+                      )}
                     </label>
                     <label className="supplier-details-field">
                       Contact mobile number *
@@ -913,8 +955,14 @@ const SupplierDashboard = () => {
                         onChange={(event) =>
                           setContactMobile(event.target.value)
                         }
+                        aria-invalid={Boolean(companyDetailsErrors.contactMobile)}
                         required
                       />
+                      {companyDetailsErrors.contactMobile && (
+                        <span className="supplier-verification-error" role="alert">
+                          {companyDetailsErrors.contactMobile}
+                        </span>
+                      )}
                     </label>
                     <label className="supplier-details-field">
                       Contact email address *
@@ -924,8 +972,14 @@ const SupplierDashboard = () => {
                         onChange={(event) =>
                           setContactEmail(event.target.value)
                         }
+                        aria-invalid={Boolean(companyDetailsErrors.contactEmail)}
                         required
                       />
+                      {companyDetailsErrors.contactEmail && (
+                        <span className="supplier-verification-error" role="alert">
+                          {companyDetailsErrors.contactEmail}
+                        </span>
+                      )}
                     </label>
                     <label className="supplier-details-field">
                       Website (optional)
@@ -957,6 +1011,11 @@ const SupplierDashboard = () => {
                         </button>
                       ))}
                     </div>
+                    {companyDetailsErrors.categories && (
+                      <p className="supplier-verification-error" role="alert">
+                        {companyDetailsErrors.categories}
+                      </p>
+                    )}
                   </fieldset>
 
                   <fieldset className="supplier-detail-group">
@@ -967,11 +1026,10 @@ const SupplierDashboard = () => {
                           key={area}
                           type="button"
                           className="supplier-option-chip selected"
-                          onClick={() =>
-                            setDeliveryAreas((current) =>
-                              current.filter((entry) => entry !== area)
-                            )
-                          }
+                          onClick={() => {
+                            setDeliveryAreas((current) => current.filter((entry) => entry !== area));
+                            setCompanyDetailsErrors((current) => ({ ...current, deliveryAreas: "" }));
+                          }}
                           aria-label={`Remove ${area}`}
                         >
                           {area}
@@ -1006,6 +1064,11 @@ const SupplierDashboard = () => {
                         </button>
                       )}
                     </div>
+                    {companyDetailsErrors.deliveryAreas && (
+                      <p className="supplier-verification-error" role="alert">
+                        {companyDetailsErrors.deliveryAreas}
+                      </p>
+                    )}
                   </fieldset>
 
                   <div className="supplier-same-address">
@@ -1035,9 +1098,15 @@ const SupplierDashboard = () => {
                       onChange={(event) =>
                         setBusinessAddress(event.target.value)
                       }
+                      aria-invalid={Boolean(companyDetailsErrors.businessAddress)}
                       readOnly={sameRegisteredAddress}
                       required
                     />
+                    {companyDetailsErrors.businessAddress && (
+                      <span className="supplier-verification-error" role="alert">
+                        {companyDetailsErrors.businessAddress}
+                      </span>
+                    )}
                   </label>
 
                   <div className="supplier-details-grid supplier-address-row">
@@ -1062,6 +1131,11 @@ const SupplierDashboard = () => {
                           <option key={provinceName}>{provinceName}</option>
                         ))}
                       </select>
+                      {companyDetailsErrors.province && (
+                        <span className="supplier-verification-error" role="alert">
+                          {companyDetailsErrors.province}
+                        </span>
+                      )}
                     </label>
                   </div>
 
@@ -1069,7 +1143,6 @@ const SupplierDashboard = () => {
                     <button
                       type="submit"
                       className="supplier-verify-button"
-                      disabled={!canReviewApplication}
                     >
                       Review application
                     </button>
@@ -1149,7 +1222,7 @@ const SupplierDashboard = () => {
                   it against CIPC records before you add your details.
                 </p>
 
-                <form onSubmit={handleVerifyCompany}>
+                <form onSubmit={handleVerifyCompany} noValidate>
                   <label
                     className="supplier-cipc-label"
                     htmlFor="supplier-cipc-number"
@@ -1166,6 +1239,7 @@ const SupplierDashboard = () => {
                       setVerificationError("");
                     }}
                     placeholder="2012/123456/07"
+                    aria-invalid={Boolean(verificationError)}
                     aria-describedby={
                       verificationError
                         ? "supplier-cipc-error"

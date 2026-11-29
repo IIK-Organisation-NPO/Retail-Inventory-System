@@ -181,11 +181,33 @@ const SignupSupplier = () => {
     }
   };
 
-  const handleResendCode = () => {
-    setOtp(Array(OTP_LENGTH).fill(""));
+  const handleResendCode = async () => {
     setOtpError("");
-    setResendSeconds(OTP_RESEND_SECONDS);
-    otpInputRefs.current[0]?.focus();
+    setLoading(true);
+
+    try {
+      const response = await fetch("http://localhost:5000/api/auth/resend-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: formData.email,
+          role: "SUPPLIER"
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Could not resend the code. Please try again.");
+      }
+
+      setOtp(Array(OTP_LENGTH).fill(""));
+      setResendSeconds(OTP_RESEND_SECONDS);
+      otpInputRefs.current[0]?.focus();
+    } catch (err) {
+      setOtpError(err.message || "Could not resend the code. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleOtpChange = (index, value) => {
@@ -455,7 +477,14 @@ const SignupSupplier = () => {
                 {resendSeconds > 0 ? (
                   <>You can request a new code in 0:{String(resendSeconds).padStart(2, "0")}.</>
                 ) : (
-                  <button type="button" className="resend-btn" onClick={handleResendCode}>Resend code</button>
+                  <button
+                    type="button"
+                    className="resend-btn"
+                    onClick={handleResendCode}
+                    disabled={loading}
+                  >
+                    {loading ? "Sending..." : "Resend code"}
+                  </button>
                 )}
               </p>
             </div>

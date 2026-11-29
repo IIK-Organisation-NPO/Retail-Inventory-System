@@ -21,7 +21,6 @@ const maskEmail = (email) => {
   return `${name.slice(0, 1)}***@${domain}`;
 };
 
-// ADDED role prop with a default just in case
 const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState("");
@@ -168,7 +167,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
-          identifier: email.trim(), // FIXED: Changed from mobileNumber to identifier
+          identifier: email.trim(), 
           otp: code.join(""), 
           newPassword: password, 
           role: role 
@@ -243,7 +242,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
         {step === "code" && (
           <form onSubmit={handleVerifyCode} noValidate>
             <p className="auth-modal-text">
-              We sent a 6-digit code to <strong>{maskEmail(email)}</strong>. Enter it below to continue.
+              If an account exists for <strong>{maskEmail(email)}</strong>, we sent a 6-digit code. Check your inbox and spam folder.
             </p>
 
             <div className="otp-inputs" onPaste={handleCodePaste}>

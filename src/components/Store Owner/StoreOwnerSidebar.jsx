@@ -1,4 +1,5 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
+import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 
@@ -15,8 +16,51 @@ const NAV_ITEMS = [
   { label: "Notifications", to: "/store-owner/notifications", showBadge: true },
 ];
 
-const StoreOwnerSidebar = ({ notificationCount = 0 }) => {
+const StoreOwnerSidebar = ({ notificationCount }) => {
   const navigate = useNavigate();
+  const [unreadCount, setUnreadCount] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      console.error("Cannot load notification count: authentication token is missing.");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const loadUnreadCount = async () => {
+      try {
+        const response = await fetch("http://localhost:5000/api/notifications", {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to load notifications.");
+        }
+        if (!Array.isArray(data)) {
+          throw new Error("The notifications response was invalid.");
+        }
+
+        if (!cancelled) {
+          setUnreadCount(data.filter((notification) => !notification.IsRead).length);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Failed to load store owner notification count:", error);
+        }
+      }
+    };
+
+    loadUnreadCount();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLogout = () => {
     // 1. Clear all authentication data
@@ -48,8 +92,8 @@ const StoreOwnerSidebar = ({ notificationCount = 0 }) => {
             }
           >
             <span>{item.label}</span>
-            {item.showBadge && notificationCount > 0 && (
-              <span className="so-sidebar-badge">{notificationCount}</span>
+            {item.showBadge && (notificationCount ?? unreadCount) > 0 && (
+              <span className="so-sidebar-badge">{notificationCount ?? unreadCount}</span>
             )}
           </NavLink>
         ))}

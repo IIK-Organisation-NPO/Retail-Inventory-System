@@ -222,6 +222,17 @@
   resize: vertical;
 }
 
+.admin-announcements-field input[aria-invalid="true"],
+.admin-announcements-field textarea[aria-invalid="true"] {
+  border-color: #a90d27;
+}
+
+.admin-announcements-field-error {
+  margin-top: 3px;
+  color: #a90d27;
+  font-size: 12px;
+}
+
 .admin-announcements-checkbox {
   display: flex;
   align-items: center;

@@ -1,61 +1,17 @@
-import { useState } from "react";
+// src/pages/suppliers/SupplierDemandRequests.jsx
+import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierDemandRequests.css";
 
-const DEMAND_REQUESTS = [
-  {
-    id: "coca-cola-500",
-    product: "Coca-Cola 500ml",
-    category: "Groceries",
-    units: 72,
-    demand: "72 units",
-    stores: 2,
-    closes: "Sun 22 Nov",
-    closesOn: "2026-11-22",
-    area: "Msunduzi",
-    status: "New",
-  },
-  {
-    id: "ace-maize-meal-25",
-    product: "Ace Maize Meal 2.5kg",
-    category: "Drinks",
-    units: 100,
-    demand: "100 units",
-    stores: 3,
-    closes: "Fri 20 Nov",
-    closesOn: "2026-11-20",
-    area: "Mkhambathini",
-    status: "Quote submitted",
-    quote: {
-      unitPrice: "52.00",
-      quantity: "100",
-      minimumOrder: "30",
-      deliveryDate: "2026-11-27",
-    },
-  },
-  {
-    id: "sunflower-oil-5l",
-    product: "Sunflower oil 5L",
-    category: "Groceries",
-    units: 60,
-    demand: "60 L",
-    stores: 4,
-    closes: "Wed 25 Nov",
-    closesOn: "2026-11-25",
-    area: "uMngeni",
-    status: "New",
-  },
-];
-
 const INITIAL_QUOTE = {
-  unitPrice: "18.50",
-  quantity: "72",
-  deliveryDate: "2026-11-27",
-  minimumOrder: "30",
+  unitPrice: "",
+  quantity: "",
+  deliveryDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // Default to 1 week from now
+  minimumOrder: "1",
   notes: "",
-  confirmed: true,
+  confirmed: false,
 };
 
 const formatRand = (value) => `R${Number(value).toLocaleString("en-US", {
@@ -64,31 +20,66 @@ const formatRand = (value) => `R${Number(value).toLocaleString("en-US", {
 })}`;
 
 const SupplierDemandRequests = () => {
+  // State
+  const [demandRequests, setDemandRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // Filters & UI State
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All my categories");
   const [sortOrder, setSortOrder] = useState("Closing soonest");
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedRequest = DEMAND_REQUESTS.find((request) => request.id === searchParams.get("request")) ?? null;
+  
+  // Form State
   const [quoteForm, setQuoteForm] = useState(INITIAL_QUOTE);
-  const [submittedQuotes, setSubmittedQuotes] = useState(
-    Object.fromEntries(DEMAND_REQUESTS.filter((request) => request.quote).map((request) => [request.id, request.quote]))
-  );
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
   const [showSubmissionConfirmation, setShowSubmissionConfirmation] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const visibleRequests = DEMAND_REQUESTS
+  // --- 1. FETCH REAL DATA FROM BACKEND ---
+  useEffect(() => {
+    const fetchRequests = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch("http://localhost:5000/api/supplier/demand-requests", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Failed to load demand requests.");
+        
+        setDemandRequests(data);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchRequests();
+  }, []);
+
+  // Find the currently selected request based on URL param
+  const selectedRequest = demandRequests.find((req) => String(req.id) === searchParams.get("request")) || null;
+
+  // --- 2. FILTER & SORT LOGIC ---
+  const visibleRequests = demandRequests
     .filter((request) => {
-      const currentStatus = submittedQuotes[request.id] ? "Quote submitted" : "New";
+      const currentStatus = request.hasQuoted ? "Quote submitted" : "New";
       return statusFilter === "All" || currentStatus === statusFilter;
     })
     .filter((request) => categoryFilter === "All my categories" || request.category === categoryFilter)
     .slice()
     .sort((left, right) => {
       if (sortOrder === "Highest demand") return right.units - left.units;
-      return DEMAND_REQUESTS.findIndex((request) => request.id === left.id) -
-        DEMAND_REQUESTS.findIndex((request) => request.id === right.id);
+      // Default: Closing soonest (already sorted by backend, but just in case)
+      return new Date(left.closesOn) - new Date(right.closesOn);
     });
 
+  // --- 3. HANDLERS ---
   const openRequest = (request) => {
     setSearchParams({ request: request.id });
     setShowSubmissionConfirmation(false);
@@ -98,6 +89,7 @@ const SupplierDemandRequests = () => {
     setQuoteForm({
       ...INITIAL_QUOTE,
       quantity: String(selectedRequest.units),
+      unitPrice: "", // Let them type a price
     });
     setShowSubmissionConfirmation(false);
     setIsQuoteModalOpen(true);
@@ -113,21 +105,56 @@ const SupplierDemandRequests = () => {
     setSearchParams({}, { replace: true });
   };
 
-  const handleQuoteSubmit = (event) => {
-    event.preventDefault();
-    const submittedQuote = { ...quoteForm };
-    setSubmittedQuotes((current) => ({ ...current, [selectedRequest.id]: submittedQuote }));
-    setShowSubmissionConfirmation(true);
-  };
-
   const updateQuoteField = (field, value) => {
     setQuoteForm((current) => ({ ...current, [field]: value }));
   };
 
-  const quotedDetails = selectedRequest ? submittedQuotes[selectedRequest.id] : null;
-  const totalIfAccepted = selectedRequest
+  // --- 4. SUBMIT QUOTE TO BACKEND ---
+  const handleQuoteSubmit = async (event) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch("http://localhost:5000/api/supplier/quotes", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          requestId: selectedRequest.id,
+          unitPrice: quoteForm.unitPrice,
+          quantity: quoteForm.quantity,
+          deliveryDate: quoteForm.deliveryDate,
+          minimumOrder: quoteForm.minimumOrder,
+          notes: quoteForm.notes
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to submit quote.");
+
+      // Update local state to instantly show "Quote submitted"
+      setDemandRequests(prev => prev.map(req => 
+        req.id === selectedRequest.id 
+          ? { ...req, hasQuoted: true, quote: quoteForm } 
+          : req
+      ));
+
+      setShowSubmissionConfirmation(true);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Derived values for the UI
+  const quotedDetails = selectedRequest?.quote || null;
+  const totalIfAccepted = selectedRequest && quoteForm.unitPrice
     ? formatRand(Number(quoteForm.unitPrice || 0) * selectedRequest.units)
-    : "";
+    : "R0.00";
 
   return (
     <div className="supplier-demand-layout">
@@ -140,158 +167,167 @@ const SupplierDemandRequests = () => {
             <Link
               to="/supplier/company-profile"
               className="supplier-demand-company-pill"
-              aria-label="Tiger Brands Ltd company profile"
+              aria-label="Company profile"
             >
-              <span className="supplier-demand-company-initials" aria-hidden="true">TB</span>
-              <span>Tiger Brands Ltd</span>
+              <span className="supplier-demand-company-initials" aria-hidden="true">
+                {localStorage.getItem("companyName")?.[0] || "S"}
+              </span>
+              <span>{localStorage.getItem("companyName") || "Supplier"}</span>
             </Link>
             <SupplierUserMenu />
           </div>
         </header>
 
-        {selectedRequest ? (
-          <section className="supplier-request-detail" aria-label={`${selectedRequest.product} demand details`}>
-            <button
-              type="button"
-              className="supplier-demand-back-link"
-              onClick={() => setSearchParams({}, { replace: true })}
-            >
-              ← Back to demand requests
-            </button>
+        {/* Loading & Error States */}
+        {loading && <p style={{ padding: "20px" }}>Loading demand requests...</p>}
+        {error && <p style={{ padding: "20px", color: "red" }}>{error}</p>}
 
-            <div className="supplier-request-stats">
-              <article><span>Combined demand</span><strong>{selectedRequest.demand}</strong></article>
-              <article><span>Stores</span><strong>{selectedRequest.stores}</strong></article>
-              <article><span>Quotes close</span><strong>{selectedRequest.closes}</strong></article>
-              <article><span>Delivery area</span><strong>{selectedRequest.area}</strong></article>
-            </div>
-
-            <div className="supplier-request-detail-panels">
-              <section className="supplier-demand-card">
-                <h2>Demand by area</h2>
-                <table className="supplier-demand-table">
-                  <thead>
-                    <tr><th scope="col">Area</th><th scope="col">Stores</th><th scope="col">Units</th></tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>{selectedRequest.area}, KwaZulu-Natal</td>
-                      <td>{selectedRequest.stores}</td>
-                      <td>{selectedRequest.units}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </section>
-
-              <section className="supplier-demand-card supplier-your-quotation">
-                <h2>Your quotation</h2>
-                {quotedDetails ? (
-                  <>
-                    <p>Your quotation has been submitted for this request.</p>
-                    <dl className="supplier-quote-summary">
-                      <div><dt>Unit price</dt><dd>{formatRand(quotedDetails.unitPrice)}</dd></div>
-                      <div><dt>Quantity</dt><dd>{quotedDetails.quantity}</dd></div>
-                      <div><dt>Status</dt><dd>Quote submitted</dd></div>
-                    </dl>
-                  </>
-                ) : (
-                  <>
-                    <p>You have not quoted on this request yet.</p>
-                    <button type="button" className="supplier-demand-primary-button" onClick={openQuotationForm}>
-                      Submit quotation
-                    </button>
-                    <div className="supplier-quote-privacy-note">
-                      Quotes from other suppliers are not shown to you.
-                    </div>
-                  </>
-                )}
-              </section>
-            </div>
-          </section>
-        ) : (
-          <section className="supplier-demand-list" aria-label="Supplier demand requests">
-            <div className="supplier-demand-filters" role="group" aria-label="Filter by quote status">
-              {["All", "New", "Quote submitted"].map((filter) => (
+        {!loading && !error && (
+          <>
+            {selectedRequest ? (
+              <section className="supplier-request-detail" aria-label={`${selectedRequest.product} demand details`}>
                 <button
                   type="button"
-                  key={filter}
-                  className={`supplier-demand-filter${statusFilter === filter ? " active" : ""}`}
-                  aria-pressed={statusFilter === filter}
-                  onClick={() => setStatusFilter(filter)}
+                  className="supplier-demand-back-link"
+                  onClick={() => setSearchParams({}, { replace: true })}
                 >
-                  {filter}
+                  ← Back to demand requests
                 </button>
-              ))}
-            </div>
 
-            <div className="supplier-demand-selectors">
-              <label>
-                <span className="supplier-visually-hidden">Product category</span>
-                <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
-                  <option>All my categories</option>
-                  <option>Groceries</option>
-                  <option>Drinks</option>
-                </select>
-              </label>
-              <label>
-                <span className="supplier-visually-hidden">Sort demand requests</span>
-                <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
-                  <option>Closing soonest</option>
-                  <option>Highest demand</option>
-                </select>
-              </label>
-            </div>
+                <div className="supplier-request-stats">
+                  <article><span>Combined demand</span><strong>{selectedRequest.demand}</strong></article>
+                  <article><span>Stores</span><strong>{selectedRequest.stores}</strong></article>
+                  <article><span>Quotes close</span><strong>{selectedRequest.closes}</strong></article>
+                  <article><span>Delivery area</span><strong>{selectedRequest.area}</strong></article>
+                </div>
 
-            <section className="supplier-demand-card supplier-demand-list-card">
-              <h2>Combined demand from stores</h2>
-              <div className="supplier-demand-table-scroll">
-                <table className="supplier-demand-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Product</th>
-                      <th scope="col">Category</th>
-                      <th scope="col">Combined demand</th>
-                      <th scope="col">Stores</th>
-                      <th scope="col">Closes</th>
-                      <th scope="col">Status</th>
-                      <th scope="col"><span className="supplier-visually-hidden">Action</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleRequests.map((request) => {
-                      const hasQuote = Boolean(submittedQuotes[request.id]);
-                      return (
-                        <tr key={request.id}>
-                          <td>{request.product}</td>
-                          <td>{request.category}</td>
-                          <td>{request.demand}</td>
-                          <td>{request.stores}</td>
-                          <td>{request.closes}</td>
-                          <td>
-                            <span className={`supplier-demand-status${hasQuote ? "" : " new"}`}>
-                              {hasQuote ? "Quote submitted" : "New"}
-                            </span>
-                          </td>
-                          <td>
-                            <button type="button" className="supplier-demand-text-action" onClick={() => openRequest(request)}>
-                              {hasQuote ? "View" : "View and quote"}
-                            </button>
-                          </td>
+                <div className="supplier-request-detail-panels">
+                  <section className="supplier-demand-card">
+                    <h2>Demand by area</h2>
+                    <table className="supplier-demand-table">
+                      <thead>
+                        <tr><th scope="col">Area</th><th scope="col">Stores</th><th scope="col">Units</th></tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td>{selectedRequest.area}, KwaZulu-Natal</td>
+                          <td>{selectedRequest.stores}</td>
+                          <td>{selectedRequest.units}</td>
                         </tr>
-                      );
-                    })}
-                    {visibleRequests.length === 0 && (
-                      <tr><td className="supplier-demand-empty" colSpan="7">No requests match these filters.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                      </tbody>
+                    </table>
+                  </section>
 
-            <p className="supplier-demand-footnote">
-              Requests from many stores are added together, so you quote once for the whole amount.
-            </p>
-          </section>
+                  <section className="supplier-demand-card supplier-your-quotation">
+                    <h2>Your quotation</h2>
+                    {quotedDetails ? (
+                      <>
+                        <p>Your quotation has been submitted for this request.</p>
+                        <dl className="supplier-quote-summary">
+                          <div><dt>Unit price</dt><dd>{formatRand(quotedDetails.unitPrice)}</dd></div>
+                          <div><dt>Quantity</dt><dd>{quotedDetails.quantity}</dd></div>
+                          <div><dt>Status</dt><dd>Quote submitted</dd></div>
+                        </dl>
+                      </>
+                    ) : (
+                      <>
+                        <p>You have not quoted on this request yet.</p>
+                        <button type="button" className="supplier-demand-primary-button" onClick={openQuotationForm}>
+                          Submit quotation
+                        </button>
+                        <div className="supplier-quote-privacy-note">
+                          Quotes from other suppliers are not shown to you.
+                        </div>
+                      </>
+                    )}
+                  </section>
+                </div>
+              </section>
+            ) : (
+              <section className="supplier-demand-list" aria-label="Supplier demand requests">
+                <div className="supplier-demand-filters" role="group" aria-label="Filter by quote status">
+                  {["All", "New", "Quote submitted"].map((filter) => (
+                    <button
+                      type="button"
+                      key={filter}
+                      className={`supplier-demand-filter${statusFilter === filter ? " active" : ""}`}
+                      aria-pressed={statusFilter === filter}
+                      onClick={() => setStatusFilter(filter)}
+                    >
+                      {filter}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="supplier-demand-selectors">
+                  <label>
+                    <span className="supplier-visually-hidden">Product category</span>
+                    <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+                      <option>All my categories</option>
+                      <option>Groceries</option>
+                      <option>Drinks</option>
+                      <option>Snacks</option>
+                      <option>Household</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span className="supplier-visually-hidden">Sort demand requests</span>
+                    <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
+                      <option>Closing soonest</option>
+                      <option>Highest demand</option>
+                    </select>
+                  </label>
+                </div>
+
+                <section className="supplier-demand-card supplier-demand-list-card">
+                  <h2>Combined demand from stores</h2>
+                  <div className="supplier-demand-table-scroll">
+                    <table className="supplier-demand-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Product</th>
+                          <th scope="col">Category</th>
+                          <th scope="col">Combined demand</th>
+                          <th scope="col">Stores</th>
+                          <th scope="col">Closes</th>
+                          <th scope="col">Status</th>
+                          <th scope="col"><span className="supplier-visually-hidden">Action</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleRequests.map((request) => (
+                          <tr key={request.id}>
+                            <td>{request.product}</td>
+                            <td>{request.category}</td>
+                            <td>{request.demand}</td>
+                            <td>{request.stores}</td>
+                            <td>{request.closes}</td>
+                            <td>
+                              <span className={`supplier-demand-status${request.hasQuoted ? "" : " new"}`}>
+                                {request.hasQuoted ? "Quote submitted" : "New"}
+                              </span>
+                            </td>
+                            <td>
+                              <button type="button" className="supplier-demand-text-action" onClick={() => openRequest(request)}>
+                                {request.hasQuoted ? "View" : "View and quote"}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {visibleRequests.length === 0 && (
+                          <tr><td className="supplier-demand-empty" colSpan="7">No requests match these filters.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <p className="supplier-demand-footnote">
+                  Requests from many stores are added together, so you quote once for the whole amount.
+                </p>
+              </section>
+            )}
+          </>
         )}
       </main>
 
@@ -370,7 +406,7 @@ const SupplierDemandRequests = () => {
                     Delivery date *
                     <input
                       type="date"
-                      min="2026-11-23"
+                      min={new Date().toISOString().split('T')[0]} // Must be future
                       value={quoteForm.deliveryDate}
                       onChange={(event) => updateQuoteField("deliveryDate", event.target.value)}
                       required
@@ -419,10 +455,10 @@ const SupplierDemandRequests = () => {
                 </p>
 
                 <div className="supplier-quotation-actions">
-                  <button type="submit" className="supplier-demand-primary-button">
-                    Submit quotation
+                  <button type="submit" className="supplier-demand-primary-button" disabled={isSubmitting}>
+                    {isSubmitting ? "Submitting..." : "Submit quotation"}
                   </button>
-                  <button type="button" className="supplier-demand-secondary-button" onClick={closeQuotationModal}>
+                  <button type="button" className="supplier-demand-secondary-button" onClick={closeQuotationModal} disabled={isSubmitting}>
                     Cancel
                   </button>
                 </div>

@@ -213,7 +213,7 @@ const LoginStoreOwnerStaff = () => {
       <Footer />
 
       {showForgotPassword && (
-        <ForgotPasswordModal role="OWNER" onClose={() => setShowForgotPassword(false)} />
+        <ForgotPasswordModal role="STORE" onClose={() => setShowForgotPassword(false)} />
       )}
     
     </div>

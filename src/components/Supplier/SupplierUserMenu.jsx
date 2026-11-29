@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import useDropdown from "../../hooks/useDropdown";
 import { PopupShell } from "../Store Owner/StoreOwner_StockIn_popup";
+import { performLogout } from "../../utils/logout"; // <-- IMPORT THE HELPER
 import "../../Style/components/Supplier/SupplierUserMenu.css";
 import "../../Style/components/Supplier/SupplierDepotPopups.css";
 
@@ -42,18 +43,11 @@ const SupplierUserMenu = ({ name, role } = {}) => {
 
   const cancelSignOut = () => setConfirmingSignOut(false);
 
-  const handleSignOut = () => {
+  // --- UPDATED SIGN OUT HANDLER ---
+  const handleSignOut = async () => {
     setConfirmingSignOut(false);
-    // Clear both the legacy and current token keys, plus cached user info.
-    localStorage.removeItem("token");
-    localStorage.removeItem("supplierToken");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("userSurname");
-    localStorage.removeItem("userEmail");
-    localStorage.removeItem("companyName");
-    sessionStorage.removeItem("supplierApplicationApproved");
-    navigate("/login/supplier", { replace: true });
+    // This helper handles the API call, clears all local/session storage, and redirects
+    await performLogout(navigate, "/login/supplier");
   };
 
   return (

@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { lookupCompany } = require('../services/cipcService');
 
 const VALID_STATUSES = ['Pending', 'Approved', 'Rejected', 'Suspended'];
 
@@ -40,6 +41,7 @@ const parseStoreId = (value) => {
 
 const STORE_SELECT = `
   SELECT s.StoreID, s.OwnerID, s.StoreName, s.RegistrationNumber,
+         s.StoreCategory, s.StoreDescription, s.OperatingHours,
          s.ContactNumber, s.Email, s.Province, s.Municipality, s.Address,
          s.Status, s.CreatedAt, s.UpdatedAt,
          o.Name AS OwnerName, o.Surname AS OwnerSurname,
@@ -55,6 +57,9 @@ const mapStore = (s) => ({
   storeId:            s.StoreID,
   storeName:          s.StoreName,
   registrationNumber: s.RegistrationNumber,
+  category:           s.StoreCategory,
+  description:        s.StoreDescription,
+  operatingHours:     s.OperatingHours,
   contactNumber:      s.ContactNumber,
   email:              s.Email,
   province:           s.Province,
@@ -151,6 +156,10 @@ exports.getStore = async (req, res) => {
       return res.status(404).json({ message: 'Store not found.' });
     }
 
+    const cipcCompany = store.RegistrationNumber
+      ? await lookupCompany(store.RegistrationNumber)
+      : null;
+
     const staffRows = await safeQuery(
       'STAFF',
       `SELECT COUNT(*) AS total,
@@ -233,6 +242,13 @@ exports.getStore = async (req, res) => {
 
     return res.status(200).json({
       store: mapped,
+      cipc: {
+        registeredName: cipcCompany?.companyName || null,
+        companyType: cipcCompany?.companyType || null,
+        registrationDate: cipcCompany?.registrationDate || null,
+        status: cipcCompany?.status || null,
+        registeredAddress: cipcCompany?.address || null,
+      },
       functionality: {
         staff: {
           total:  staffCount,
