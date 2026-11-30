@@ -24,12 +24,13 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 // Same actor-name join the audit log page uses.
+// auditlog columns are AdminID, OwnerID, StaffID and SupplierID.
 const ACTIVITY_FROM_SQL = `
   FROM auditlog al
-  LEFT JOIN admin    a  ON a.AdminID     = al.Admin_id
-  LEFT JOIN owner    o  ON o.OwnerID     = al.Owner_id
-  LEFT JOIN staff    sf ON sf.StaffID    = al.Staff_id
-  LEFT JOIN supplier sp ON sp.SupplierID = al.Supplier_id`;
+  LEFT JOIN admin    a  ON a.AdminID     = al.AdminID
+  LEFT JOIN owner    o  ON o.OwnerID     = al.OwnerID
+  LEFT JOIN staff    sf ON sf.StaffID    = al.StaffID
+  LEFT JOIN supplier sp ON sp.SupplierID = al.SupplierID`;
 
 const ACTOR_NAME_SQL = `COALESCE(
     CONCAT(a.Name, ' ', a.Surname),
@@ -214,11 +215,11 @@ exports.getAdminDashboard = async (req, res) => {
     // 5. Recent activity (latest 5)
     const [activityRows] = await db.query(
       `SELECT al.AuditLogID, al.Action, al.Description, al.CreatedAt,
-              al.Admin_id, al.Owner_id, al.Staff_id, al.Supplier_id,
-              CASE WHEN al.Admin_id    IS NOT NULL THEN 'Admin'
-                   WHEN al.Owner_id    IS NOT NULL THEN 'Store Owner'
-                   WHEN al.Staff_id    IS NOT NULL THEN 'Store Staff'
-                   WHEN al.Supplier_id IS NOT NULL THEN 'Supplier'
+              al.AdminID, al.OwnerID, al.StaffID, al.SupplierID,
+              CASE WHEN al.AdminID    IS NOT NULL THEN 'Admin'
+                   WHEN al.OwnerID    IS NOT NULL THEN 'Store Owner'
+                   WHEN al.StaffID    IS NOT NULL THEN 'Store Staff'
+                   WHEN al.SupplierID IS NOT NULL THEN 'Supplier'
                    ELSE NULL END AS actorRole,
               ${ACTOR_NAME_SQL} AS actorName
          ${ACTIVITY_FROM_SQL}
@@ -226,7 +227,7 @@ exports.getAdminDashboard = async (req, res) => {
         LIMIT 5`
     );
     const activity = activityRows.map((r) => {
-      const actorId = r.Admin_id || r.Owner_id || r.Staff_id || r.Supplier_id;
+      const actorId = r.AdminID || r.OwnerID || r.StaffID || r.SupplierID;
       let user = r.actorName ? String(r.actorName).trim() : '';
       if (!user) user = r.actorRole ? `${r.actorRole} #${actorId}` : 'System';
       return {

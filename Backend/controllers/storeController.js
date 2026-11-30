@@ -1,6 +1,23 @@
 const db = require('../config/db');
 const { isValidRegNumber, lookupCompany } = require('../services/cipcService');
 
+// Reads the last 2 digits of a registration number like 2015/123456/07
+//   06 -> Public, 07 -> Private, 08 -> Non-profit, 21 -> Incorporated,
+//   23 -> Close corporation, anything else -> Other, nothing saved -> Not recorded
+const getCompanyType = (registrationNumber) => {
+  const digits = String(registrationNumber || '').replace(/\D/g, '');
+  if (digits.length < 2) return 'Not recorded';
+
+  switch (digits.slice(-2)) {
+    case '06': return 'Public';
+    case '07': return 'Private';
+    case '08': return 'Non-profit';
+    case '21': return 'Incorporated';
+    case '23': return 'Close corporation';
+    default:   return 'Other';
+  }
+};
+
 // --- CREATE A NEW STORE ---
 exports.createStore = async (req, res) => {
   const { 
@@ -137,7 +154,11 @@ exports.getStoreById = async (req, res) => {
       return res.status(404).json({ message: "Store not found or you don't have permission." });
     }
 
-    res.status(200).json(stores[0]);
+    const store = stores[0];
+    res.status(200).json({
+      ...store,
+      companyType: getCompanyType(store.RegistrationNumber),
+    });
   } catch (error) {
     console.error("GET STORE BY ID ERROR:", error);
     res.status(500).json({ message: "Database error" });

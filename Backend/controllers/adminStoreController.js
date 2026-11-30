@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { lookupCompany } = require('../services/cipcService');
 
 const VALID_STATUSES = ['Pending', 'Approved', 'Rejected', 'Suspended'];
 
@@ -33,6 +34,27 @@ const safeQuery = async (label, sql, params, fallback) => {
   }
 };
 
+// Looks the company up at CIPC for the detail page. If the lookup fails or
+// finds nothing, the page still loads and shows "Not recorded" for these fields.
+const getCipcDetails = async (registrationNumber) => {
+  if (!registrationNumber) return null;
+  try {
+    const company = await lookupCompany(registrationNumber);
+    if (!company) return null;
+    return {
+      registeredName:
+        company.name || company.registeredName || company.companyName || company.enterpriseName || null,
+      registrationDate:
+        company.registrationDate || company.registeredDate || company.dateRegistered || null,
+      status: company.status || null,
+      registeredAddress: company.address || company.registeredAddress || null,
+    };
+  } catch (err) {
+    console.error('ADMIN STORES CIPC LOOKUP ERROR:', err);
+    return null;
+  }
+};
+
 const parseStoreId = (value) => {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
@@ -41,6 +63,7 @@ const parseStoreId = (value) => {
 const STORE_SELECT = `
   SELECT s.StoreID, s.OwnerID, s.StoreName, s.RegistrationNumber,
          s.ContactNumber, s.Email, s.Province, s.Municipality, s.Address,
+         s.OperatingHours,
          s.Status, s.CreatedAt, s.UpdatedAt,
          o.Name AS OwnerName, o.Surname AS OwnerSurname,
          o.Email AS OwnerEmail, o.MobileNumber AS OwnerMobile,
@@ -60,6 +83,7 @@ const mapStore = (s) => ({
   province:           s.Province,
   municipality:       s.Municipality,
   address:            s.Address,
+  operatingHours:     s.OperatingHours,
   status:             s.Status,
   createdAt:          s.CreatedAt,
   updatedAt:          s.UpdatedAt,
@@ -202,6 +226,8 @@ exports.getStore = async (req, res) => {
       []
     );
 
+    const cipc = await getCipcDetails(store.RegistrationNumber);
+
     const staff = staffRows[0] || { total: 0, active: 0 };
     const inv = inventoryRows[0] || {};
     const sales = salesRows[0] || {};
@@ -233,6 +259,7 @@ exports.getStore = async (req, res) => {
 
     return res.status(200).json({
       store: mapped,
+      cipc,
       functionality: {
         staff: {
           total:  staffCount,
@@ -349,15 +376,17 @@ exports.updateStoreStatus = async (req, res) => {
       [status, storeId]
     );
 
+    // The auditlog column is AdminID (not Admin_id).
     await conn.query(
-      'INSERT INTO auditlog (Admin_id, Action, Description) VALUES (?, ?, ?)',
+      'INSERT INTO auditlog (AdminID, Action, Description) VALUES (?, ?, ?)',
       [adminId, auditAction, auditDescription]
     );
 
     if (store.OwnerID) {
-      // FIXED: Changed 'STORE_STATUS' to 'system' to match the ENUM type in the Notifications table
+      // The notifications column is NotificationType (not Type), and 'system'
+      // is one of its allowed values.
       await conn.query(
-        `INSERT INTO notifications (OwnerID, StoreID, Title, Message, Type)
+        `INSERT INTO notifications (OwnerID, StoreID, Title, Message, NotificationType)
          VALUES (?, ?, ?, ?, ?)`,
         [store.OwnerID, storeId, notifTitle, notifMessage, 'system']
       );

@@ -18,6 +18,9 @@ const STATUS_OPTIONS = ["All statuses", "Active", "Pending approval", "Suspended
 
 const ERROR_STYLE = { color: "#c62828", fontSize: "0.85rem", marginTop: 4 };
 
+// Shown wherever a detail has no value.
+const NOT_RECORDED = "Not recorded";
+
 const getAuthToken = () =>
   localStorage.getItem("adminToken") || localStorage.getItem("token");
 
@@ -35,6 +38,38 @@ const formatDateTime = (value) => {
     hour: "2-digit",
     minute: "2-digit",
   });
+};
+
+// Date only, or "" when there is no valid date (so the field shows "Not recorded").
+const formatDateOnly = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
+};
+
+// Reads the last 2 digits of a registration number like 2015/123456/07
+//   06 -> Public, 07 -> Private, 08 -> Non-profit, 21 -> Incorporated,
+//   23 -> Close corporation, anything else -> Other.
+// Returns "" when there is no usable number, so the field shows "Not recorded".
+const getCompanyType = (registrationNumber) => {
+  const digits = String(registrationNumber || "").replace(/\D/g, "");
+  if (digits.length < 2) return "";
+
+  switch (digits.slice(-2)) {
+    case "06":
+      return "Public";
+    case "07":
+      return "Private";
+    case "08":
+      return "Non-profit";
+    case "21":
+      return "Incorporated";
+    case "23":
+      return "Close corporation";
+    default:
+      return "Other";
+  }
 };
 
 const formatMoney = (value) =>
@@ -297,6 +332,9 @@ const AdminStores = () => {
   const detailStore = detail ? detail.store : null;
   const detailStatus = detailStore ? STATUS_LABELS[detailStore.status] || detailStore.status : "";
   const functionality = detail ? detail.functionality : null;
+  // CIPC details are only shown if the backend sends them as detail.cipc:
+  // { registeredName, registrationDate, status, registeredAddress }
+  const cipc = (detail && detail.cipc) || {};
   const detailForDialog = detailStore
     ? { id: String(detailStore.storeId), name: detailStore.storeName, status: detailStatus }
     : null;
@@ -345,10 +383,13 @@ const AdminStores = () => {
             <p className="admin-store-card-subtitle">Read-only, from CIPC</p>
             <dl className="admin-store-fields">
               <StoreField label="Registration number" value={detailStore.registrationNumber} />
-              <StoreField label="Registered name" value="" />
-              <StoreField label="Company type" value="" />
-              <StoreField label="Registered" value="" />
-              <StoreField label="Status" value="" />
+              <StoreField label="Registered name" value={cipc.registeredName} />
+              <StoreField
+                label="Company type"
+                value={getCompanyType(detailStore.registrationNumber)}
+              />
+              <StoreField label="Registered" value={formatDateOnly(cipc.registrationDate)} />
+              <StoreField label="Status" value={cipc.status} />
             </dl>
           </section>
 
@@ -359,7 +400,7 @@ const AdminStores = () => {
               <StoreField label="Trading name" value={detailStore.storeName} />
               <StoreField label="Category" value="" />
               <StoreField label="Description" value="" />
-              <StoreField label="Hours" value="" />
+              <StoreField label="Hours" value={detailStore.operatingHours} />
             </dl>
           </section>
 
@@ -432,7 +473,7 @@ const AdminStores = () => {
           <section className="admin-store-card">
             <h2>Address information</h2>
             <dl className="admin-store-fields">
-              <StoreField label="Registered" value="" />
+              <StoreField label="Registered" value={cipc.registeredAddress} />
               <StoreField label="Store address" value={detailStore.address} />
               <StoreField label="Municipality" value={detailStore.municipality} />
               <StoreField label="Province" value={detailStore.province} />
@@ -838,7 +879,7 @@ const AdminStores = () => {
 const StoreField = ({ label, value }) => (
   <div className="admin-store-field">
     <dt>{label}</dt>
-    <dd>{value || "—"}</dd>
+    <dd>{value || NOT_RECORDED}</dd>
   </div>
 );
 

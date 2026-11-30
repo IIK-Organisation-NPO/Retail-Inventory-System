@@ -1,10 +1,10 @@
-const mysql = require('mysql2/promise'); // <-- CHANGED TO PROMISE VERSION
 require('dotenv').config();
+const mysql = require('mysql2/promise');
 
-const db = mysql.createPool({ // <-- CHANGED TO POOL
+const db = mysql.createPool({
   host: process.env.DB_HOST || 'localhost',
   user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'root',
+  password: process.env.DB_PASS,
   database: process.env.DB_NAME || 'RuralDigitalRetailDB',
   waitForConnections: true,
   connectionLimit: 10,
