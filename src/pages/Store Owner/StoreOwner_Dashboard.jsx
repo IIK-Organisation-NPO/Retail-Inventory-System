@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell, LabelList } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StoreOwner_RecordSale_popup from "../../components/Store Owner/StoreOwner_RecordSale_popup";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
 import { readSavedStoreId } from "../../data/stores";
 import Logo from "../../assets/images/IIK logo.png";
@@ -11,37 +10,14 @@ import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
 
-// Sends a GET request to the backend with the login token
-const apiGet = async (path, token) => {
-  const response = await fetch(`${API}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "Request failed");
-  return data;
-};
-
-// 1842.5 -> "R1,842.50"
-const rand = (amount) =>
-  "R" + Number(amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const INITIAL_STAFF = [
+  { id: 1, name: "Sipho", surname: "Dlamini", mobile: "0820000001", gender: "male", role: "Cashier", storeId: "mseleku", status: "Active" },
+  { id: 2, name: "Nomsa", surname: "Zulu", mobile: "0820000002", gender: "female", role: "Stock clerk", storeId: "mseleku", status: "Active" },
+  { id: 3, name: "Thabo", surname: "Mkhize", mobile: "0820000003", gender: "male", role: "Cashier", storeId: "mseleku", status: "Disabled" },
+];
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const token = localStorage.getItem("token");
-
-  const [stores, setStores] = useState([]);
-  const [storeId, setStoreId] = useState(null);
-  const [dashboard, setDashboard] = useState(null);
-  
-  // NEW: State for real products fetched from the backend
-  const [realProducts, setRealProducts] = useState([]);
-  
-  // Starts as true when the user is logged in, so no effect has to set it
-  const [loading, setLoading] = useState(Boolean(token));
-  const [fetchError, setFetchError] = useState("");
-  const [updatedAt, setUpdatedAt] = useState("");
-
-  const [showRecordSale, setShowRecordSale] = useState(false);
   const [showAddStaff, setShowAddStaff] = useState(false);
   // Staff added in the popup. TEMPORARY: not saved to the database yet.
   const [addedStaff, setAddedStaff] = useState([]);
@@ -211,8 +187,8 @@ const Dashboard = () => {
           </div>
 
           <div className="header-right">
-            <span className="sync-status">Updated {updatedAt}</span>
-            <button type="button" className="btn-primary" onClick={() => setShowRecordSale(true)}>
+            <span className="sync-status">Synced 2 min ago</span>
+            <button type="button" className="btn-primary" onClick={() => navigate("/store-owner/sell")}>
               Record sale
             </button>
             <button
@@ -278,7 +254,11 @@ const Dashboard = () => {
           <div className="card chart-card">
             <div className="card-header">
               <h3>Sales, last 7 days</h3>
-              <button type="button" className="btn-outline" onClick={() => navigate("/store-owner/sales")}>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => navigate("/store-owner/sell")}
+              >
                 View sales report
               </button>
             </div>
@@ -432,14 +412,6 @@ const Dashboard = () => {
         </div>
 
       </main>
-
-      {showRecordSale && (
-        <StoreOwner_RecordSale_popup
-          products={realProducts}
-          onComplete={handleCompleteSale}
-          onClose={() => setShowRecordSale(false)}
-        />
-      )}
       {showAddStaff && (
         <StoreOwner_AddStaff_popup
           stores={stores}

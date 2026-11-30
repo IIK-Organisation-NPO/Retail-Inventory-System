@@ -69,6 +69,76 @@
   font-weight: 700;
 }
 
+.staff-sell-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.staff-sell-card-heading h2 {
+  margin: 0;
+}
+
+.staff-sell-card-heading span {
+  color: #555;
+  font-size: 12px;
+}
+
+.staff-sell-ready {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: #ececef;
+  color: #555;
+  font-size: 13px;
+}
+
+.staff-sell-ready > span {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #777;
+  box-shadow: 0 0 0 3px #777 inset;
+  border: 3px solid #ececef;
+}
+
+.staff-sell-search-label {
+  display: block;
+  margin-bottom: 6px;
+  color: #555;
+  font-size: 12px;
+}
+
+.staff-sell-search-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ececef;
+}
+
+.staff-sell-search-result > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.staff-sell-search-result > div span {
+  color: #666;
+  font-size: 11px;
+}
+
 .staff-sell-search-row {
   display: flex;
   gap: 8px;
@@ -269,10 +339,16 @@
 
 .staff-sell-total {
   display: flex;
-  justify-content: space-between;
-  margin: 12px 0;
-  font-size: 24px;
+  flex-direction: column;
+  gap: 2px;
+  margin: 14px 0 12px;
+  font-size: 12px;
   font-weight: 700;
+}
+
+.staff-sell-total strong {
+  font-size: 38px;
+  line-height: 1.1;
 }
 
 .staff-sell-payments {
@@ -297,14 +373,15 @@
   color: #fff;
 }
 
-.staff-sell-cash-fields {
+.staff-sell-tender {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 12px;
   margin: 12px 0;
 }
 
-.staff-sell-cash-fields label {
+.staff-sell-tender label {
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -313,12 +390,37 @@
   font-size: 12px;
 }
 
-.staff-sell-cash-fields output {
-  display: flex;
-  align-items: center;
-  background: #f7f7f7;
+.staff-sell-tender input {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid #bdbdbd;
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
+  font: inherit;
   font-size: 15px;
-  font-weight: 600;
+}
+
+.staff-sell-payment-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  color: #555;
+  font-size: 13px;
+}
+
+.staff-sell-payment-summary span {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.staff-sell-payment-summary strong {
+  color: #111;
 }
 
 .staff-sell-error,
@@ -377,6 +479,10 @@
 
   .staff-sell-search-row {
     flex-direction: column;
+  }
+
+  .staff-sell-tender {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .staff-sell-cart li {

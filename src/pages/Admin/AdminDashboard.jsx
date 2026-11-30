@@ -4,14 +4,10 @@ import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
 import "../../Style/Admin/AdminDashboard.css";
 
-// Change this to match how your other admin pages reach the backend.
-const API_BASE = "http://localhost:5000";
-
-// Button label -> value sent to the backend (?range=)
-const RANGES = [
-  { label: "Today", key: "today" },
-  { label: "Last 7 days", key: "7" },
-  { label: "Last 30 days", key: "30" },
+const METRICS = [
+  { label: "Stores onboarded", value: "2", note: "Target 100", progress: 2 },
+  { label: "Active users", value: "10", note: "Target 250 a month", progress: 4 },
+  { label: "Transactions today", value: "66", note: "Target 10,000 a day", progress: 1 },
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -160,10 +156,6 @@ const AdminDashboard = () => {
         {data && <p className="admin-review-notice">{reviewNotice(data.waiting)}</p>}
 
         <div className="admin-dashboard-context">
-          <p>
-            Stores, users, transactions, sync and activity are live. Uptime and page load will come
-            from Azure Monitor once it is connected.
-          </p>
           <div className="admin-period-controls" role="group" aria-label="Dashboard reporting period">
             {RANGES.map((range) => (
               <button

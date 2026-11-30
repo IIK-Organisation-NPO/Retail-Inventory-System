@@ -69,7 +69,12 @@ const StaffDashboard = () => {
 
       let todaySales = 0;
       let todayTransactions = 0;
-      const todayStr = new Date().toISOString().split('T')[0];
+      const today = new Date();
+      const todayStr = [
+        today.getFullYear(),
+        String(today.getMonth() + 1).padStart(2, "0"),
+        String(today.getDate()).padStart(2, "0"),
+      ].join("-");
       
       const formattedSales = salesData.map(s => {
         if (s.date === todayStr) {
@@ -78,6 +83,7 @@ const StaffDashboard = () => {
         }
         return {
           id: s.id,
+          date: s.date,
           time: s.time,
           items: s.itemsText,
           payment: s.payment,
@@ -174,37 +180,33 @@ const StaffDashboard = () => {
       if (!response.ok) throw new Error(data.message || "Failed to save sale");
 
       setOpenPopup(null);
-      fetchData(); // Refresh data from DB
+      fetchData(storeId);
     } catch (err) {
       alert(err.message);
     }
   };
 
-  // --- 3. HANDLE STOCK MOVEMENTS ---
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
     try {
-      const payload = { storeId, productId, type, quantityChange, details };
-
       const response = await fetch("http://localhost:5000/api/inventory/movement", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ storeId, productId, type, quantityChange, details }),
       });
-
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to update stock");
+      if (!response.ok) throw new Error(data.message || "Failed to update stock.");
 
       setOpenPopup(null);
-      fetchData(); // Refresh data from DB
+      await fetchData(storeId);
     } catch (err) {
-      alert(err.message);
+      alert(err.message || "Failed to update stock.");
     }
   };
 
-  if (loading) return <div style={{ padding: '50px' }}>Loading Dashboard...</div>;
+  if (loading) return <div style={{ padding: "50px" }}>Loading dashboard...</div>;
 
   return (
     <div className="app-layout">
@@ -309,41 +311,51 @@ const StaffDashboard = () => {
             </table>
           </div>
 
-          {/* Card 2: Recent Sales */}
-          <div className="card recent-sales-card">
-            <div className="card-header">
-              <h3>My recent sales</h3>
-              <button type="button" className="btn-outline" onClick={() => navigate("/staff/sales-history")}>
-                Sales history
-              </button>
-            </div>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Items</th>
-                  <th>Payment</th>
-                  <th>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentSales.length === 0 ? (
-                  <tr><td colSpan="4" style={{ textAlign: "center" }}>No recent sales.</td></tr>
-                ) : (
-                  recentSales.map((sale) => (
-                    <tr key={sale.id}>
-                      <td>{sale.time}</td>
-                      <td>{sale.items}</td>
-                      <td>{sale.payment}</td>
-                      <td>{sale.total}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+        <section className="card staff-recent-sales">
+          <div className="card-header">
+            <h3>My recent sales</h3>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => navigate("/staff/sales-history")}
+            >
+              Sales history
+            </button>
           </div>
-
-        </div> {/* <-- End of staff-row-2-col */}
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Sale ID</th>
+                <th>Payment</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentSales.length === 0 ? (
+                <tr><td colSpan="5" style={{ textAlign: "center" }}>No recent sales.</td></tr>
+              ) : recentSales.map((sale) => (
+                <tr key={sale.id}>
+                  <td>{sale.date}</td>
+                  <td>{sale.time}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="staff-recent-sale-id"
+                      onClick={() => navigate("/staff/sales-history")}
+                    >
+                      {sale.id}
+                    </button>
+                  </td>
+                  <td>{sale.payment}</td>
+                  <td><strong>{sale.total}</strong></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+        </div>
 
       </main>
 

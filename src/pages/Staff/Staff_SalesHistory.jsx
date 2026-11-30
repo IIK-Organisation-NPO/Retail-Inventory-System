@@ -1,142 +1,126 @@
-// src/pages/Staff/Staff_SalesHistory.jsx
-import { useCallback, useMemo, useState, useEffect } from "react";
-import "../../Style/Staff/Staff_Layout.css";
-import "../../Style/Staff/Staff_SalesHistory.css";
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
+import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
-import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import formatRand from "../../utils/formatRand";
-import {
-  formatDayMonth,
-  getPresetRange,
-  periodButtonLabel,
-  periodPhrase,
-} from "../../utils/salesPeriod";
+import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
+import { STORES, readSavedStoreId } from "../../data/stores";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import "../../Style/Store Owner/StoreOwnerInventory.css";
+import "../../Style/Store Owner/StoreOwner_Sales.css";
+import "../../Style/Staff/Staff_Sidebar.css";
 
-// Use today's actual date for filtering
-const TODAY = new Date().toISOString().split("T")[0];
+const TRANSACTIONS = [
+  { id: "SAL-016", date: "13 Nov 2026", time: "16:42", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 67.63 },
+  { id: "SAL-013", date: "13 Nov 2026", time: "15:10", staffId: "BS-002", storeId: "ST-001", payment: "Card", total: 64.03 },
+  { id: "SAL-009", date: "13 Nov 2026", time: "13:55", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 64.35 },
+  { id: "SAL-008", date: "13 Nov 2026", time: "11:20", staffId: "BS-002", storeId: "ST-001", payment: "Card", total: 60.00 },
+  { id: "SAL-005", date: "13 Nov 2026", time: "09:05", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 41.10 },
+  { id: "SAL-001", date: "13 Nov 2026", time: "09:05", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 41.10 },
+];
 
-// "Mseleku Tuckshop" -> "MT"
-const getInitials = (name) => {
-  if (!name) return "ST";
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0].toUpperCase())
-    .join("");
+for (let index = 17; index <= 47; index += 1) {
+  TRANSACTIONS.push({
+    id: `SAL-${String(index).padStart(3, "0")}`,
+    date: "13 Nov 2026",
+    time: `${String(8 + (index % 8)).padStart(2, "0")}:${index % 2 === 0 ? "30" : "15"}`,
+    staffId: index % 2 === 0 ? "BS-002" : "LN-001",
+    storeId: "ST-001",
+    payment: index % 3 === 0 ? "Card" : "Cash",
+    total: 47.88,
+  });
+}
+
+TRANSACTIONS.find((sale) => sale.id === "SAL-017").total = 47.89;
+
+const STAFF_TRANSACTIONS = TRANSACTIONS.filter((sale) => sale.staffId === "LN-001");
+const MOCK_TODAY = "2026-11-13";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const saleDateISO = (date) => {
+  const [day, month, year] = date.split(" ");
+  const monthNumber = MONTHS.indexOf(month) + 1;
+  return `${year}-${String(monthNumber).padStart(2, "0")}-${day.padStart(2, "0")}`;
 };
 
-// Today's sales show only the time; older sales also show the date
-const timeText = (t) => (t.date === TODAY ? t.time : `${formatDayMonth(t.date)}, ${t.time}`);
-
 const Staff_SalesHistory = () => {
-  // UI State
-  const [period, setPeriod] = useState(() => ({ type: "7", ...getPresetRange("7", TODAY) }));
-  const [productFilter, setProductFilter] = useState("all");
+  const navigate = useNavigate();
+  const [saleQuery, setSaleQuery] = useState("");
+  const [period, setPeriod] = useState(() => ({
+    type: "today",
+    ...getPresetRange("today", MOCK_TODAY),
+  }));
   const [showPeriodPopup, setShowPeriodPopup] = useState(false);
+  const [methodFilter, setMethodFilter] = useState("All methods");
+  const [selectedSale, setSelectedSale] = useState(null);
+  const [selectedStore, setSelectedStore] = useState(() => {
+    const savedStoreId = readSavedStoreId(STORES);
+    return STORES.find((store) => String(store.id) === savedStoreId) || STORES[0];
+  });
 
-  // Data State
-  const [transactions, setTransactions] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [storeName, setStoreName] = useState("My Store");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const transactions = useMemo(
+    () =>
+      STAFF_TRANSACTIONS.filter((sale) => {
+        const matchesSale = sale.id.toLowerCase().includes(saleQuery.trim().toLowerCase());
+        const saleDate = saleDateISO(sale.date);
+        const matchesPeriod = saleDate >= period.from && saleDate <= period.to;
+        const matchesMethod =
+          methodFilter === "All methods" || sale.payment === methodFilter;
+        return matchesSale && matchesPeriod && matchesMethod;
+      }),
+    [saleQuery, period, methodFilter]
+  );
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
-  const userName = localStorage.getItem("userName") || "Staff Member";
+  const totalSales = transactions.reduce((sum, sale) => sum + sale.total, 0);
+  const averageSale = transactions.length ? totalSales / transactions.length : 0;
 
-  const closePeriodPopup = useCallback(() => setShowPeriodPopup(false), []);
+  const handleExport = () => {
+    const header = ["Date", "Time", "Sale ID", "Payment", "Total"];
+    const rows = transactions.map((sale) => [
+      sale.date,
+      sale.time,
+      sale.id,
+      sale.payment,
+      sale.total.toFixed(2),
+    ]);
+    const csv = [header, ...rows]
+      .map((row) => row.map((value) => `"${value}"`).join(","))
+      .join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "staff-sales-history.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
-  // --- 1. FETCH REAL DATA FROM BACKEND ---
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const headers = { "Authorization": `Bearer ${token}` };
-
-        // Fetch Sales History (Backend automatically filters by StaffID)
-        const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
-        const salesData = await salesRes.json();
-        if (salesRes.ok) {
-          setTransactions(salesData);
-        }
-
-        // Fetch Products (For the dropdown filter)
-        const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
-        const prodData = await prodRes.json();
-        if (prodRes.ok) {
-          setProducts(prodData.map(p => p.Name));
-        }
-
-        // Fetch Store Name
-        const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
-        const storeData = await storeRes.json();
-        if (storeRes.ok && storeData.length > 0) {
-          const currentStore = storeData.find(s => s.StoreID === Number(storeId));
-          if (currentStore) setStoreName(currentStore.StoreName);
-        }
-
-      } catch (err) {
-        setError("Failed to load sales history.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    if (token) fetchData();
-  }, [storeId, token]);
-
-  // --- 2. FILTERING LOGIC ---
-  const filteredTransactions = useMemo(() => {
-    return transactions.filter((t) => {
-      // Date filter
-      const inDateRange = t.date >= period.from && t.date <= period.to;
-      
-      // Product filter (using the concatenated string from the DB)
-      const hasProduct = productFilter === "all" || (t.itemsText && t.itemsText.includes(productFilter));
-      
-      return inDateRange && hasProduct;
+  const openReceipt = (sale) => {
+    setSelectedSale({
+      saleId: sale.id,
+      total: sale.total,
+      payment: sale.payment,
+      cashPaid: sale.payment === "Cash" ? sale.total : 0,
+      cardPaid: sale.payment === "Card" ? sale.total : 0,
+      cashReceived: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 100 : sale.total + 5) : 0,
+      change: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 32.37 : 5) : 0,
+      cashier: sale.staffId,
+      storeName: selectedStore.name,
+      storeId: sale.storeId,
+      recordedAt: new Date(2026, 10, 13, Number(sale.time.slice(0, 2)), Number(sale.time.slice(3))),
     });
-  }, [transactions, period, productFilter]);
-
-  // --- 3. CALCULATE STATS ---
-  const totalSales = filteredTransactions.reduce((sum, t) => sum + Number(t.total), 0);
-  const averageSale = filteredTransactions.length > 0 ? totalSales / filteredTransactions.length : 0;
-  const phrase = periodPhrase(period);
-
-  const footerText =
-    productFilter === "all"
-      ? `All ${filteredTransactions.length} of your sales ${phrase}`
-      : `${filteredTransactions.length} of your sales ${phrase} included ${productFilter}`;
-
-  if (loading) return <div style={{ padding: '50px' }}>Loading history...</div>;
+  };
 
   return (
-    <div className="st-layout">
-      {/* =========================================
-          SIDEBAR
-          ========================================= */}
-      <Staff_Sidebar />
+    <div className="so-layout">
+      <Staff_Sidebar alertCount={3} />
 
-      {/* =========================================
-          MAIN CONTENT
-          ========================================= */}
-      <main className="st-main">
-        {/* Page header */}
-        <header className="st-header">
-          <h1 className="st-page-title">My sales history</h1>
-
-          <div className="st-header-actions">
-            <span className="st-sync">Synced just now</span>
-
-            <div className="st-store-chip">
-              <span className="st-avatar st-avatar-sm" aria-hidden="true">
-                {getInitials(storeName)}
-              </span>
-              <span>{storeName}</span>
-            </div>
-
+      <main className="so-main sales-history-page">
+        <header className="so-header">
+          <h1 className="so-page-title">My sales history</h1>
+          <div className="so-header-actions">
+            <span className="sales-history-sync">Synced 2 min ago</span>
+            <StoreOwner_StoreSwitcher onChange={setSelectedStore} />
             <StoreOwner_UserMenu
               name={userName}
               role="Cashier"
@@ -147,69 +131,66 @@ const Staff_SalesHistory = () => {
           </div>
         </header>
 
-        {error && (
-          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
-            {error}
-          </div>
-        )}
-
-        {/* Filters */}
-        <div className="sh-filters">
-          <div className="sh-filter-group">
-            <select
-              className="sh-select"
-              aria-label="Filter by product"
-              value={productFilter}
-              onChange={(e) => setProductFilter(e.target.value)}
-            >
-              <option value="all">All products</option>
-              {products.map((name) => (
-                <option key={name} value={name}>{name}</option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              className="sh-period-btn"
-              aria-haspopup="dialog"
-              onClick={() => setShowPeriodPopup(true)}
-            >
-              {periodButtonLabel(period)}
-              <svg width="8" height="5" viewBox="0 0 10 6" aria-hidden="true">
-                <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-
-          <span className="sh-info">You see only the sales you recorded</span>
+        <div className="sales-history-filters">
+          <input
+            type="search"
+            aria-label="Search by sale ID"
+            placeholder="search by sale ID"
+            value={saleQuery}
+            onChange={(event) => setSaleQuery(event.target.value)}
+          />
+          <button
+            type="button"
+            className="sales-history-period-button"
+            aria-haspopup="dialog"
+            onClick={() => setShowPeriodPopup(true)}
+          >
+            {periodButtonLabel(period)}
+            <svg width="8" height="5" viewBox="0 0 10 6" aria-hidden="true">
+              <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <select
+            aria-label="Filter by payment method"
+            value={methodFilter}
+            onChange={(event) => setMethodFilter(event.target.value)}
+          >
+            <option>All methods</option>
+            <option>Cash</option>
+            <option>Card</option>
+          </select>
         </div>
 
-        {/* Summary cards */}
-        <section className="sh-stats">
-          <div className="sh-stat-card">
-            <p className="sh-stat-label">{period.type === "today" ? "My sales today" : "My sales"}</p>
-            <p className="sh-stat-value">{formatRand(totalSales)}</p>
+        <section className="sales-history-stats">
+          <div className="so-stat-card">
+            <p className="so-stat-label">Sales today</p>
+            <p className="so-stat-value">{formatRand(totalSales)}</p>
           </div>
-          <div className="sh-stat-card">
-            <p className="sh-stat-label">My transactions</p>
-            <p className="sh-stat-value">{filteredTransactions.length}</p>
+          <div className="so-stat-card">
+            <p className="so-stat-label">Transactions</p>
+            <p className="so-stat-value">{transactions.length}</p>
           </div>
-          <div className="sh-stat-card">
-            <p className="sh-stat-label">Average sale</p>
-            <p className="sh-stat-value">{formatRand(averageSale)}</p>
+          <div className="so-stat-card">
+            <p className="so-stat-label">Average sale</p>
+            <p className="so-stat-value">{formatRand(averageSale)}</p>
           </div>
         </section>
 
-        {/* Transactions table */}
-        <section className="sh-card">
-          <h2 className="sh-card-title">My transactions</h2>
+        <section className="sales-history-card">
+          <div className="sales-history-card-header">
+            <h2>My transactions</h2>
+            <button type="button" className="sales-history-export" onClick={handleExport}>
+              Export
+            </button>
+          </div>
 
-          <div className="sh-table-wrapper">
-            <table className="sh-table">
+          <div className="sales-history-table-wrap">
+            <table className="sales-history-table">
               <thead>
                 <tr>
+                  <th>Date</th>
                   <th>Time</th>
-                  <th>Items</th>
+                  <th>Sale ID</th>
                   <th>Payment</th>
                   <th>Total</th>
                 </tr>
@@ -217,17 +198,24 @@ const Staff_SalesHistory = () => {
               <tbody>
                 {filteredTransactions.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="sh-empty" style={{ textAlign: "center", padding: "20px" }}>
-                      You have no sales {phrase}.
-                    </td>
+                    <td colSpan="5" className="sales-history-empty">No matching transactions.</td>
                   </tr>
                 ) : (
-                  filteredTransactions.map((t) => (
-                    <tr key={t.id}>
-                      <td>{timeText(t)}</td>
-                      <td className="sh-items">{t.itemsText}</td>
-                      <td>{t.payment}</td>
-                      <td>{formatRand(t.total)}</td>
+                  transactions.slice(0, 6).map((sale) => (
+                    <tr key={sale.id}>
+                      <td>{sale.date}</td>
+                      <td>{sale.time}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="sales-history-sale-link"
+                          onClick={() => openReceipt(sale)}
+                        >
+                          {sale.id}
+                        </button>
+                      </td>
+                      <td>{sale.payment}</td>
+                      <td>{formatRand(sale.total)}</td>
                     </tr>
                   ))
                 )}
@@ -235,17 +223,31 @@ const Staff_SalesHistory = () => {
             </table>
           </div>
 
-          {filteredTransactions.length > 0 && <p className="sh-footer">{footerText}</p>}
+          {transactions.length > 0 && (
+            <p className="sales-history-footer">
+              Showing the latest 6 of {transactions.length} transactions today. Select a Sale ID to see its receipt.
+            </p>
+          )}
         </section>
       </main>
 
-      {/* POPUP */}
+      {selectedSale && (
+        <SaleReceiptPopup
+          sale={selectedSale}
+          onClose={() => setSelectedSale(null)}
+          onUpdateSale={() => {
+            const saleId = selectedSale.saleId;
+            setSelectedSale(null);
+            navigate(`/store-owner/sales-history/${encodeURIComponent(saleId)}/update`);
+          }}
+        />
+      )}
       {showPeriodPopup && (
         <Staff_PeriodPopup
           value={period}
-          today={TODAY}
+          today={MOCK_TODAY}
           onApply={setPeriod}
-          onClose={closePeriodPopup}
+          onClose={() => setShowPeriodPopup(false)}
         />
       )}
     </div>
