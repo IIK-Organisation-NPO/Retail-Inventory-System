@@ -1,5 +1,4 @@
 const db = require('../config/db');
-const { lookupCompany } = require('../services/cipcService');
 
 const VALID_STATUSES = ['Pending', 'Approved', 'Rejected', 'Suspended'];
 
@@ -41,7 +40,6 @@ const parseStoreId = (value) => {
 
 const STORE_SELECT = `
   SELECT s.StoreID, s.OwnerID, s.StoreName, s.RegistrationNumber,
-         s.StoreCategory, s.StoreDescription, s.OperatingHours,
          s.ContactNumber, s.Email, s.Province, s.Municipality, s.Address,
          s.Status, s.CreatedAt, s.UpdatedAt,
          o.Name AS OwnerName, o.Surname AS OwnerSurname,
@@ -57,9 +55,6 @@ const mapStore = (s) => ({
   storeId:            s.StoreID,
   storeName:          s.StoreName,
   registrationNumber: s.RegistrationNumber,
-  category:           s.StoreCategory,
-  description:        s.StoreDescription,
-  operatingHours:     s.OperatingHours,
   contactNumber:      s.ContactNumber,
   email:              s.Email,
   province:           s.Province,
@@ -156,10 +151,6 @@ exports.getStore = async (req, res) => {
       return res.status(404).json({ message: 'Store not found.' });
     }
 
-    const cipcCompany = store.RegistrationNumber
-      ? await lookupCompany(store.RegistrationNumber)
-      : null;
-
     const staffRows = await safeQuery(
       'STAFF',
       `SELECT COUNT(*) AS total,
@@ -230,8 +221,8 @@ exports.getStore = async (req, res) => {
           : r.Description || '';
       return {
         title:  HISTORY_TITLES[r.Action] || r.Action,
-        detail,
         at:     r.CreatedAt,
+        detail,
       };
     });
     history.push({
@@ -242,13 +233,6 @@ exports.getStore = async (req, res) => {
 
     return res.status(200).json({
       store: mapped,
-      cipc: {
-        registeredName: cipcCompany?.companyName || null,
-        companyType: cipcCompany?.companyType || null,
-        registrationDate: cipcCompany?.registrationDate || null,
-        status: cipcCompany?.status || null,
-        registeredAddress: cipcCompany?.address || null,
-      },
       functionality: {
         staff: {
           total:  staffCount,
@@ -371,7 +355,6 @@ exports.updateStoreStatus = async (req, res) => {
     );
 
     if (store.OwnerID) {
-      // FIXED: Changed 'STORE_STATUS' to 'system' to match the ENUM type in the Notifications table
       await conn.query(
         `INSERT INTO notifications (OwnerID, StoreID, Title, Message, Type)
          VALUES (?, ?, ?, ?, ?)`,
@@ -406,5 +389,38 @@ exports.updateStoreStatus = async (req, res) => {
     });
   } finally {
     if (conn) conn.release();
+  }
+};
+
+// ==========================================
+// NEW: SIDEBAR BADGES ENDPOINT
+// ==========================================
+// GET /api/admin/stores/sidebar-badges
+exports.getSidebarBadges = async (req, res) => {
+  try {
+    // 1. Count pending stores
+    const [storeRows] = await db.query(
+      "SELECT COUNT(*) AS total FROM stores WHERE Status = 'Pending'"
+    );
+
+    // 2. Count pending suppliers (using IsEmailVerified = 0 as a proxy for 'pending')
+    // Note: If you add a 'Status' column to Suppliers later, you can change this query.
+    let pendingSuppliers = 0;
+    try {
+      const [supplierRows] = await db.query(
+        "SELECT COUNT(*) AS total FROM Supplier WHERE IsActive = 1 AND IsEmailVerified = 0"
+      );
+      pendingSuppliers = supplierRows[0].total;
+    } catch (err) {
+      console.log("Supplier badge query skipped. Table or column missing.");
+    }
+
+    res.status(200).json({
+      pendingStores: storeRows[0].total,
+      pendingSuppliers: pendingSuppliers
+    });
+  } catch (error) {
+    console.error("SIDEBAR BADGES ERROR:", error);
+    res.status(500).json({ message: "Database error" });
   }
 };

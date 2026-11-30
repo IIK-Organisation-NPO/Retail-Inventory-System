@@ -5,31 +5,12 @@ import "../Style/SaleReceiptPopup.css";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-const RECEIPT_ITEMS = {
-  "SAL-016": [
-    { productId: 1, barcode: "5449000000996", product: "Coca-Cola 500ml", qty: 2, price: 26.5 },
-    { productId: 2, barcode: "6001234500028", product: "Simba Chips Original", qty: 1, price: 14.63 },
-  ],
-  "SAL-013": [
-    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 1, price: 20.55 },
-  ],
-  "SAL-009": [
-    { productId: 6, barcode: "6001234500035", product: "Sprite 500ml", qty: 3, price: 21.45 },
-  ],
-  "SAL-008": [
-    { productId: 3, barcode: "6001234500042", product: "NikNaks Cheese", qty: 2, price: 15 },
-  ],
-  "SAL-005": [
-    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
-  ],
-  "SAL-001": [
-    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
-  ],
-};
+// REMOVED: RECEIPT_ITEMS hardcoded object (no longer needed)
 
 const formatRecordedAt = (date) => {
+  if (!date) return "Date unavailable";
   const recordedAt = date instanceof Date ? date : new Date(date);
-  if (!date || Number.isNaN(recordedAt.getTime())) return "Date unavailable";
+  if (Number.isNaN(recordedAt.getTime())) return "Date unavailable";
   const day = String(recordedAt.getDate()).padStart(2, "0");
   const month = MONTHS[recordedAt.getMonth()];
   const year = recordedAt.getFullYear();
@@ -37,38 +18,81 @@ const formatRecordedAt = (date) => {
   return `${day} ${month} ${year}, ${time}`;
 };
 
-const displaySaleId = (saleId) => String(saleId).replace(/^SAL-/, "SALE-");
 const money = (amount) => formatRand(Number(amount) || 0);
+
+// Normalize backend data into the shape the receipt UI expects
+const normalizeSale = (sale) => {
+  // Combine date + time from backend into a single Date object
+  const recordedAt =
+    sale.recordedAt ||
+    (sale.date && sale.time ? new Date(`${sale.date}T${sale.time}:00`) : null) ||
+    (sale.date ? new Date(sale.date) : new Date());
+
+  // Backend returns items as {productId, name, quantity}
+  // Receipt expects {product, qty, price}
+  const items = (sale.items || []).map((item) => ({
+    productId: item.productId,
+    barcode: item.barcode,
+    product: item.product || item.name || "Sale item",
+    qty: item.qty ?? item.quantity ?? 1,
+    price: Number(item.price) || 0,
+  }));
+
+  return {
+    saleId: sale.saleId || sale.id || "UNKNOWN",
+    recordedAt,
+    items,
+    total: Number(sale.total) || 0,
+    payment: sale.payment || "Cash",
+    cashier: sale.cashier,
+    staffRole: sale.staffRole,
+    storeId: sale.storeId,
+    storeName: sale.storeName || sale.store?.name || "Store",
+    storeAddress: sale.storeAddress,
+    storePhone: sale.storePhone,
+    storeEmail: sale.storeEmail,
+    storeRegistration: sale.storeRegistration,
+    cashPaid: Number(sale.cashPaid) || 0,
+    cardPaid: Number(sale.cardPaid) || 0,
+    cashReceived: Number(sale.cashReceived ?? sale.received) || 0,
+    change: Number(sale.change) || 0,
+    receiptNote: sale.receiptNote,
+  };
+};
+
+const displaySaleId = (saleId) => {
+  const str = String(saleId);
+  return str.startsWith("SAL-") ? str.replace(/^SAL-/, "SALE-") : `SALE-${str}`;
+};
 
 const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
   const [downloadError, setDownloadError] = useState("");
-  let items;
-  if (sale.items?.length) {
-    items = sale.items.map((item) => ({
-        ...item,
-        product: item.product || item.name || "Sale item",
-    }));
-  } else {
-    const savedItems = RECEIPT_ITEMS[sale.saleId];
-    const savedItemsTotal = savedItems?.reduce((sum, item) => sum + item.price * item.qty, 0);
-    items = savedItems && Math.abs(savedItemsTotal - Number(sale.total)) < 0.01
-      ? savedItems
-      : [{ productId: null, product: "Sale items", qty: 1, price: Number(sale.total) }];
-  }
+
+  // Normalize once — everything below uses this clean shape
+  const normalized = normalizeSale(sale);
+  const {
+    saleId, recordedAt, items, total, payment, cashier, staffRole,
+    storeId, storeName, storeAddress, storePhone, storeEmail,
+    storeRegistration, cashPaid, cardPaid, cashReceived, change, receiptNote,
+  } = normalized;
+
   const storeDetails = [
-    sale.storeAddress,
-    sale.storePhone,
-    sale.storeEmail,
-    sale.storeRegistration && `Registration: ${sale.storeRegistration}`,
+    storeAddress,
+    storePhone,
+    storeEmail,
+    storeRegistration && `Registration: ${storeRegistration}`,
   ].filter(Boolean);
-  const storeName = sale.storeName || sale.store?.name || "Store";
-  const cashReceived = Number(sale.cashReceived ?? sale.received ?? sale.cashPaid ?? 0);
-  const cardPaid = Number(sale.cardPaid ?? 0);
-  const amountPaid = sale.cashReceived != null || sale.received != null
-    ? cashReceived + cardPaid
-    : sale.cashPaid != null || sale.cardPaid != null
-      ? Number(sale.cashPaid ?? 0) + cardPaid
-      : Number(sale.total);
+
+  // If the payment was purely Cash, assume cashReceived covers total
+  // If purely Card, assume cardPaid covers total
+  const amountPaid =
+    cashReceived > 0 || cardPaid > 0
+      ? cashReceived + cardPaid
+      : payment === "Cash"
+      ? total
+      : payment === "Card"
+      ? total
+      : total;
 
   const downloadReceipt = async () => {
     setDownloadError("");
@@ -78,12 +102,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
       const margin = 12;
-      const columns = {
-        product: margin,
-        quantity: 78,
-        unitPrice: 104,
-        amount: pageWidth - margin,
-      };
+      const columns = { product: margin, quantity: 78, unitPrice: 104, amount: pageWidth - margin };
 
       const addRule = (y) => {
         pdf.setDrawColor(205, 205, 205);
@@ -111,12 +130,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
           pdf.setFont("helvetica", "normal");
           pdf.setFontSize(8);
           pdf.setTextColor(95, 95, 95);
-          pdf.text(
-            `Sale #${displaySaleId(sale.saleId)} | Page ${page} of ${pageCount}`,
-            pageWidth / 2,
-            pageHeight - 7,
-            { align: "center" }
-          );
+          pdf.text(`Sale #${displaySaleId(saleId)} | Page ${page} of ${pageCount}`, pageWidth / 2, pageHeight - 7, { align: "center" });
         }
       };
 
@@ -129,10 +143,10 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       pdf.setFontSize(8);
       pdf.text("SALES RECEIPT", pageWidth - margin, y, { align: "right" });
       y += 5;
-      if (sale.storeRegistration) {
-        y = addWrapped(`Registration: ${sale.storeRegistration}`, margin, y, pageWidth - margin * 2);
+      if (storeRegistration) {
+        y = addWrapped(`Registration: ${storeRegistration}`, margin, y, pageWidth - margin * 2);
       }
-      storeDetails.filter((detail) => !detail.startsWith("Registration:")).forEach((detail) => {
+      storeDetails.filter((d) => !d.startsWith("Registration:")).forEach((detail) => {
         y = addWrapped(detail, margin, y, pageWidth - margin * 2);
       });
 
@@ -141,9 +155,9 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       y += 7;
       pdf.setFontSize(9);
       const leftDetails = [
-        [`Receipt ID: ${displaySaleId(sale.saleId)}`, `Date: ${formatRecordedAt(sale.recordedAt)}`],
-        [`Payment: ${sale.payment}`, sale.storeId && `Store ID: ${sale.storeId}`],
-        sale.cashier && [`Recorded by: ${sale.cashier}`, sale.staffRole && `Staff role: ${sale.staffRole}`],
+        [`Receipt ID: ${displaySaleId(saleId)}`, `Date: ${formatRecordedAt(recordedAt)}`],
+        [`Payment: ${payment}`, storeId && `Store ID: ${storeId}`],
+        cashier && [`Recorded by: ${cashier}`, staffRole && `Staff role: ${staffRole}`],
       ].filter(Boolean);
       leftDetails.forEach(([left, right]) => {
         pdf.setFont("helvetica", "normal");
@@ -164,9 +178,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
           item.productId != null && `Product ID: ${item.productId}`,
           item.barcode && `Barcode: ${item.barcode}`,
         ].filter(Boolean);
-        const detailLines = detailParts.flatMap((detail) =>
-          pdf.splitTextToSize(detail, columns.quantity - columns.product - 4)
-        );
+        const detailLines = detailParts.flatMap((d) => pdf.splitTextToSize(d, columns.quantity - columns.product - 4));
         const rowHeight = Math.max(6, (productLines.length + detailLines.length) * 3.5 + 2);
         if (y + rowHeight > pageHeight - 18) {
           pdf.addPage();
@@ -198,23 +210,23 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(10);
       pdf.text("TOTAL", margin, y);
-      pdf.text(money(sale.total), pageWidth - margin, y, { align: "right" });
+      pdf.text(money(total), pageWidth - margin, y, { align: "right" });
       y += 7;
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(9);
-      if (sale.cashReceived != null || sale.received != null || sale.cashPaid != null || sale.cardPaid != null) {
+      if (cashReceived > 0 || cardPaid > 0) {
         pdf.text("Amount paid", margin, y);
         pdf.text(money(amountPaid), pageWidth - margin, y, { align: "right" });
         y += 6;
       }
-      if (sale.payment === "Cash" || Number(sale.change) > 0) {
+      if (payment === "Cash" || change > 0) {
         pdf.text("Change", margin, y);
-        pdf.text(money(sale.change), pageWidth - margin, y, { align: "right" });
+        pdf.text(money(change), pageWidth - margin, y, { align: "right" });
         y += 6;
       }
-      if (sale.cashPaid > 0 && sale.cardPaid > 0) {
+      if (cashPaid > 0 && cardPaid > 0) {
         pdf.setFontSize(8);
-        pdf.text(`Cash: ${money(sale.cashPaid)}   Card: ${money(sale.cardPaid)}`, margin, y);
+        pdf.text(`Cash: ${money(cashPaid)}   Card: ${money(cardPaid)}`, margin, y);
         y += 6;
       }
       y += 4;
@@ -226,14 +238,9 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         pdf.addPage();
         y = margin + 2;
       }
-      addWrapped(
-        sale.receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries.",
-        margin,
-        y,
-        pageWidth - margin * 2
-      );
+      addWrapped(receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries.", margin, y, pageWidth - margin * 2);
       addFooter();
-      pdf.save(`${displaySaleId(sale.saleId)}-receipt.pdf`);
+      pdf.save(`${displaySaleId(saleId)}-receipt.pdf`);
     } catch (error) {
       console.error("Receipt download failed:", error);
       setDownloadError("Unable to download the receipt. Please try again.");
@@ -246,13 +253,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       onClose={onClose}
       modalClassName="sale-receipt-modal"
       headerAction={
-        <button
-          type="button"
-          className="sale-receipt-download-icon"
-          aria-label="Download receipt"
-          title="Download receipt"
-          onClick={downloadReceipt}
-        >
+        <button type="button" className="sale-receipt-download-icon" aria-label="Download receipt" title="Download receipt" onClick={downloadReceipt}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -267,15 +268,15 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
           </div>
           <div className="sale-receipt-title">
             <span>SALES RECEIPT</span>
-            <strong>{displaySaleId(sale.saleId)}</strong>
+            <strong>{displaySaleId(saleId)}</strong>
           </div>
         </header>
         <div className="sale-receipt-meta">
-          <div><span>Date &amp; time</span><strong>{formatRecordedAt(sale.recordedAt)}</strong></div>
-          {sale.cashier && <div><span>Recorded by</span><strong>{sale.cashier}</strong></div>}
-          {sale.staffRole && <div><span>Staff role</span><strong>{sale.staffRole}</strong></div>}
-          {sale.storeId && <div><span>Store ID</span><strong>{sale.storeId}</strong></div>}
-          <div><span>Payment method</span><strong>{sale.payment}</strong></div>
+          <div><span>Date &amp; time</span><strong>{formatRecordedAt(recordedAt)}</strong></div>
+          {cashier && <div><span>Recorded by</span><strong>{cashier}</strong></div>}
+          {staffRole && <div><span>Staff role</span><strong>{staffRole}</strong></div>}
+          {storeId && <div><span>Store ID</span><strong>{storeId}</strong></div>}
+          <div><span>Payment method</span><strong>{payment}</strong></div>
         </div>
         <div className="sale-receipt-table-wrap">
           <table className="sale-receipt-table">
@@ -283,40 +284,44 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
               <tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr>
             </thead>
             <tbody>
-              {items.map((item, index) => (
-                <tr key={`${item.productId ?? item.product}-${index}`}>
-                  <td>
-                    <strong>{item.product}</strong>
-                    {(item.productId != null || item.barcode) && (
-                      <small>
-                        {item.productId != null && `Product ID: ${item.productId}`}
-                        {item.productId != null && item.barcode && " · "}
-                        {item.barcode && `Barcode: ${item.barcode}`}
-                      </small>
-                    )}
-                  </td>
-                  <td>{item.qty}</td>
-                  <td>{money(item.price)}</td>
-                  <td>{money(item.price * item.qty)}</td>
-                </tr>
-              ))}
+              {items.length === 0 ? (
+                <tr><td colSpan={4} style={{ textAlign: "center" }}>No items recorded for this sale.</td></tr>
+              ) : (
+                items.map((item, index) => (
+                  <tr key={`${item.productId ?? item.product}-${index}`}>
+                    <td>
+                      <strong>{item.product}</strong>
+                      {(item.productId != null || item.barcode) && (
+                        <small>
+                          {item.productId != null && `Product ID: ${item.productId}`}
+                          {item.productId != null && item.barcode && " · "}
+                          {item.barcode && `Barcode: ${item.barcode}`}
+                        </small>
+                      )}
+                    </td>
+                    <td>{item.qty}</td>
+                    <td>{money(item.price)}</td>
+                    <td>{money(item.price * item.qty)}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
         <div className="sale-receipt-totals">
-          <div className="sale-receipt-total"><span>Total</span><strong>{money(sale.total)}</strong></div>
-          {(sale.cashReceived != null || sale.received != null || sale.cashPaid != null || sale.cardPaid != null) && (
+          <div className="sale-receipt-total"><span>Total</span><strong>{money(total)}</strong></div>
+          {(cashReceived > 0 || cardPaid > 0) && (
             <div><span>Amount paid</span><strong>{money(amountPaid)}</strong></div>
           )}
-          {(sale.payment === "Cash" || Number(sale.change) > 0) && (
-            <div><span>Change</span><strong>{money(sale.change)}</strong></div>
+          {(payment === "Cash" || change > 0) && (
+            <div><span>Change</span><strong>{money(change)}</strong></div>
           )}
-          {sale.cashPaid > 0 && sale.cardPaid > 0 && (
-            <small>Cash {money(sale.cashPaid)} · Card {money(sale.cardPaid)}</small>
+          {cashPaid > 0 && cardPaid > 0 && (
+            <small>Cash {money(cashPaid)} · Card {money(cardPaid)}</small>
           )}
         </div>
         <p className="sale-receipt-note">
-          {sale.receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries."}
+          {receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries."}
         </p>
         {downloadError && <p className="sale-receipt-error" role="alert">{downloadError}</p>}
         <button type="button" className="sale-receipt-update" onClick={onUpdateSale}>

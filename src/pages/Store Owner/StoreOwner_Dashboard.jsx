@@ -5,35 +5,52 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
 import { readSavedStoreId } from "../../data/stores";
+import formatRand from "../../utils/formatRand";
 import Logo from "../../assets/images/IIK logo.png";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
 
-const INITIAL_STAFF = [
-  { id: 1, name: "Sipho", surname: "Dlamini", mobile: "0820000001", gender: "male", role: "Cashier", storeId: "mseleku", status: "Active" },
-  { id: 2, name: "Nomsa", surname: "Zulu", mobile: "0820000002", gender: "female", role: "Stock clerk", storeId: "mseleku", status: "Active" },
-  { id: 3, name: "Thabo", surname: "Mkhize", mobile: "0820000003", gender: "male", role: "Cashier", storeId: "mseleku", status: "Disabled" },
-];
+const apiGet = async (path, token) => {
+  const response = await fetch(`${API}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || `Request failed with status ${response.status}.`);
+  }
+  return data;
+};
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const token = localStorage.getItem("token");
+  const [stores, setStores] = useState([]);
+  const [storeId, setStoreId] = useState("");
+  const [dashboard, setDashboard] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState("");
   const [showAddStaff, setShowAddStaff] = useState(false);
   // Staff added in the popup. TEMPORARY: not saved to the database yet.
   const [addedStaff, setAddedStaff] = useState([]);
 
-  // Worked out while rendering, not stored in state
   const error = token ? fetchError : "Please log in again.";
 
   // Step 1: load the owner's real stores, then decide which one to show
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      navigate("/login/store-owner-staff", { replace: true });
+      return undefined;
+    }
     let cancelled = false;
 
     const loadStores = async () => {
       try {
         const data = await apiGet("/stores/my-stores", token);
         if (cancelled) return;
+        if (!Array.isArray(data)) {
+          throw new Error("The stores response was invalid.");
+        }
 
         const list = data.map((s) => ({ id: s.StoreID, name: s.StoreName }));
         setStores(list);
@@ -54,37 +71,20 @@ const Dashboard = () => {
 
     loadStores();
     return () => { cancelled = true; };
-  }, [token]);
+  }, [token, navigate]);
 
-  // Step 2: once we know the store, load its dashboard and real products
+  // Step 2: once we know the store, load its dashboard
   useEffect(() => {
     if (!storeId) return;
     let cancelled = false;
 
-    const loadDashboardAndProducts = async () => {
+    const loadDashboard = async () => {
       try {
-        // Fetch dashboard data and real products at the same time
-        const [dashboardData, productData] = await Promise.all([
-          apiGet(`/owner/dashboard?storeId=${storeId}`, token),
-          apiGet(`/products?storeId=${storeId}`, token)
-        ]);
+        const dashboardData = await apiGet(`/owner/dashboard?storeId=${storeId}`, token);
 
         if (cancelled) return;
-        
         setDashboard(dashboardData.dashboardData);
-        
-        // Map the real DB products to match what the RecordSale popup expects
-        const mappedProducts = productData.map((p) => ({
-          id: p.ProductID,
-          product: p.Name,
-          price: Number(p.SellingPrice) || 0,
-          onHand: Number(p.OnHand) || 0,
-          barcode: p.Barcode,
-        }));
-        
-        setRealProducts(mappedProducts);
         setFetchError("");
-        setUpdatedAt(new Date().toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" }));
       } catch (err) {
         if (!cancelled) setFetchError(err.message);
       } finally {
@@ -92,7 +92,7 @@ const Dashboard = () => {
       }
     };
 
-    loadDashboardAndProducts();
+    loadDashboard();
     return () => { cancelled = true; };
   }, [storeId, token]);
 
@@ -122,52 +122,6 @@ const Dashboard = () => {
   const isMobileTaken = (mobile) => staff.some((member) => member.mobile === mobile);
 
   // Refreshes products after a sale is recorded so stock counts update instantly
-  const refreshProducts = async () => {
-    try {
-      const productData = await apiGet(`/products?storeId=${storeId}`, token);
-      const mappedProducts = productData.map((p) => ({
-        id: p.ProductID,
-        product: p.Name,
-        price: Number(p.SellingPrice) || 0,
-        onHand: Number(p.OnHand) || 0,
-        barcode: p.Barcode,
-      }));
-      setRealProducts(mappedProducts);
-    } catch (err) {
-      console.error("Failed to refresh products", err);
-    }
-  };
-
-  // Sends the sale to the backend
-  const handleCompleteSale = async (sale) => {
-    const response = await fetch(`${API}/sales`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        storeId: Number(storeId),
-        paymentMethod: sale.payment,
-        amountPaid: sale.amountPaid,
-        items: sale.items.map((item) => ({ productId: item.productId, quantity: item.qty })),
-      }),
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const err = new Error(
-        data.message || data.error || `Could not record the sale (error ${response.status}).`
-      );
-      err.fieldErrors = data.errors;
-      err.status = response.status;
-      throw err;
-    }
-
-    // Refresh products so the stock numbers in the popup are accurate for the next sale
-    await refreshProducts();
-  };
-
   return (
     <div className="app-layout">
       <StoreOwnerSidebar />
@@ -224,17 +178,17 @@ const Dashboard = () => {
         <div className="stat-cards-grid">
           <div className="stat-card">
             <span className="stat-label">Sales today</span>
-            <h3 className="stat-value">{rand(stats.todaySales)}</h3>
+            <h3 className="stat-value">{formatRand(stats.todaySales)}</h3>
             <span className="stat-sub">Today so far</span>
           </div>
           <div className="stat-card">
             <span className="stat-label">Transactions today</span>
             <h3 className="stat-value">{stats.todayTransactions}</h3>
-            <span className="stat-sub">Avg {rand(avgSale)}</span>
+            <span className="stat-sub">Avg {formatRand(avgSale)}</span>
           </div>
           <div className="stat-card">
             <span className="stat-label">Inventory value</span>
-            <h3 className="stat-value">{rand(stats.inventoryValue)}</h3>
+            <h3 className="stat-value">{formatRand(stats.inventoryValue)}</h3>
             <span className="stat-sub">{stats.productCount} products</span>
           </div>
           <div className="stat-card">

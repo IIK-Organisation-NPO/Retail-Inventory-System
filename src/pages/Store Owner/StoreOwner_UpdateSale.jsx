@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
@@ -8,34 +8,75 @@ import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
 
-const PRODUCTS = [
-  { id: 1, product: "Coca-Cola 500ml", price: 26.5, onHand: 89, barcode: "5449000000996" },
-  { id: 2, product: "Simba Chips Original", price: 14.63, onHand: 38, barcode: "6001234500028" },
-  { id: 3, product: "NikNaks Cheese", price: 15, onHand: 66, barcode: "6001234500042" },
-  { id: 4, product: "Lay's Salt & Vinegar", price: 20.39, onHand: 24, barcode: "6001234500073" },
-  { id: 5, product: "Fanta Orange 500ml", price: 20.55, onHand: 12, barcode: "6001234500059" },
-  { id: 6, product: "Sprite 500ml", price: 21.45, onHand: 55, barcode: "6001234500035" },
-];
-
 const StoreOwner_UpdateSale = () => {
   const navigate = useNavigate();
-  const { saleId = "SAL-037" } = useParams();
-  const displaySaleId = saleId.includes("S-")
-    ? saleId
-    : `S-20261113-${saleId.replace(/\D/g, "").padStart(3, "0")}`;
-  const [cart, setCart] = useState([
-    { productId: 1, qty: 3 },
-    { productId: 2, qty: 1 },
-  ]);
+  const { saleId } = useParams();
+  const token = localStorage.getItem("token");
+
+  const [products, setProducts] = useState([]);
+  const [cart, setCart] = useState([]);
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState("Cash");
-  const [received, setReceived] = useState("100.00");
+  const [received, setReceived] = useState("");
   const [reason, setReason] = useState("Customer changed the quantity");
+  const [originalTotal, setOriginalTotal] = useState(0);
+  
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [updatedSale, setUpdatedSale] = useState(null);
+
+  // 1. Fetch products and the sale to edit
+  useEffect(() => {
+    if (!token || !saleId) return;
+
+    const fetchData = async () => {
+      try {
+        setLoading(true);
+        const headers = { Authorization: `Bearer ${token}` };
+
+        // Fetch products
+        const prodRes = await fetch("http://localhost:5000/api/products?storeId=1", { headers });
+        const prodData = await prodRes.json();
+        if (prodRes.ok) {
+          setProducts(prodData.map(p => ({
+            id: p.ProductID,
+            product: p.Name,
+            price: Number(p.SellingPrice),
+            onHand: Number(p.OnHand),
+            barcode: p.Barcode,
+          })));
+        }
+
+        // Fetch the specific sale
+        const saleRes = await fetch(`http://localhost:5000/api/sales/${saleId}`, { headers });
+        const saleData = await saleRes.json();
+        
+        if (!saleRes.ok) throw new Error(saleData.message || "Failed to load sale");
+
+        // Populate the cart
+        const loadedCart = saleData.items.map(item => ({
+          productId: item.ProductID,
+          qty: item.Quantity,
+        }));
+        setCart(loadedCart);
+        setPayment(saleData.sale.PaymentMethod);
+        setReceived(String(saleData.sale.AmountPaid));
+        setOriginalTotal(Number(saleData.sale.TotalAmount));
+
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, [saleId, token]);
 
   const total = Math.round(
     cart.reduce((sum, item) => {
-      const product = PRODUCTS.find((entry) => entry.id === item.productId);
+      const product = products.find((entry) => entry.id === item.productId);
       return sum + (product?.price ?? 0) * item.qty;
     }, 0) * 100
   ) / 100;
@@ -44,12 +85,12 @@ const StoreOwner_UpdateSale = () => {
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
     if (!search) return [];
-    return PRODUCTS.filter(
+    return products.filter(
       (product) =>
         product.product.toLowerCase().includes(search) ||
         product.barcode.includes(search)
     );
-  }, [query]);
+  }, [products, query]);
 
   const changeQuantity = (productId, amount) => {
     setCart((current) =>
@@ -70,21 +111,59 @@ const StoreOwner_UpdateSale = () => {
           )
         : [...current, { productId: product.id, qty: 1 }];
     });
+    setQuery(""); // Clear search after adding
   };
 
-  const handleUpdate = (event) => {
+  const handleUpdate = async (event) => {
     event.preventDefault();
-    setUpdatedSale({
-      saleId: displaySaleId,
-      items: cart.map((item) => {
-        const product = PRODUCTS.find((entry) => entry.id === item.productId);
-        return { ...product, qty: item.qty };
-      }),
-      total,
-      payment,
-      change: payment === "Cash" ? change : 0,
-    });
+    setError("");
+    if (!cart.length) return setError("Add at least one product to the sale.");
+
+    setSubmitting(true);
+    try {
+      const response = await fetch(`http://localhost:5000/api/sales/${saleId}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          paymentMethod: payment,
+          amountPaid: Number(received),
+          items: cart.map((item) => ({
+            productId: item.productId,
+            quantity: item.qty,
+          })),
+          reason: reason,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to update sale");
+
+      // Show success popup with the new totals
+      setUpdatedSale({
+        saleId: saleId,
+        items: cart.map((item) => {
+          const product = products.find((entry) => entry.id === item.productId);
+          return { ...product, qty: item.qty };
+        }),
+        total,
+        payment,
+        change: payment === "Cash" ? change : 0,
+        reason,
+      });
+
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  if (loading) return <div style={{ padding: "50px" }}>Loading sale details...</div>;
+
+  const displaySaleId = `S-${String(saleId).padStart(6, "0")}`;
 
   return (
     <div className="staff-sell-layout">
@@ -94,10 +173,10 @@ const StoreOwner_UpdateSale = () => {
         <header className="staff-sell-header">
           <h1>Update sale</h1>
           <div className="staff-sell-header-actions">
-            <span className="staff-sell-sync">Synced 2 min ago</span>
+            <span className="staff-sell-sync">Synced just now</span>
             <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu
-              name="Sipho Dlamini"
+              name={localStorage.getItem("userName") || "Store Owner"}
               role="Store owner"
               accountPath="/store-owner/profile"
             />
@@ -108,20 +187,17 @@ const StoreOwner_UpdateSale = () => {
           ← Back to sales history
         </Link>
 
-        <div className="update-sale-notice">
-          You are editing sale {displaySaleId}, made on 13 Nov 2026 at 16:42 by Lindiwe Ngcobo.
-        </div>
+        {error && (
+          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
+            <strong>Error:</strong> {error}
+          </div>
+        )}
 
         <form className="staff-sell-grid" onSubmit={handleUpdate}>
           <section className="staff-sell-card staff-sell-products">
             <div className="staff-sell-card-heading">
               <h2>Sale items</h2>
               <span>{cart.reduce((sum, item) => sum + item.qty, 0)} items</span>
-            </div>
-
-            <div className="staff-sell-ready">
-              <span aria-hidden="true"></span>
-              Ready to scan. Scan a product to add it to this sale.
             </div>
 
             <label className="staff-sell-search-label" htmlFor="update-sale-search">
@@ -138,7 +214,7 @@ const StoreOwner_UpdateSale = () => {
 
             {visibleProducts.slice(0, 1).map((product) => (
               <div className="update-sale-add-result" key={product.id}>
-                <span>{product.product}</span>
+                <span>{product.product} - {formatRand(product.price)}</span>
                 <button type="button" onClick={() => addProduct(product)}>Add</button>
               </div>
             ))}
@@ -156,29 +232,34 @@ const StoreOwner_UpdateSale = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {cart.map((item) => {
-                    const product = PRODUCTS.find((entry) => entry.id === item.productId);
-                    return (
-                      <tr key={item.productId}>
-                        <td><strong>{product.product}</strong></td>
-                        <td>{product.barcode}</td>
-                        <td>
-                          <div className="staff-sell-quantity">
-                            <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => changeQuantity(product.id, -1)}>−</button>
-                            <span>{item.qty}</span>
-                            <button type="button" aria-label={`Add one ${product.product}`} onClick={() => changeQuantity(product.id, 1)}>+</button>
-                          </div>
-                        </td>
-                        <td>{formatRand(product.price)}</td>
-                        <td><strong>{formatRand(product.price * item.qty)}</strong></td>
-                        <td>
-                          <button type="button" className="staff-sell-remove" onClick={() => changeQuantity(product.id, -item.qty)}>
-                            Remove
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {cart.length === 0 ? (
+                    <tr><td colSpan={6} style={{textAlign: 'center'}}>No items in this sale.</td></tr>
+                  ) : (
+                    cart.map((item) => {
+                      const product = products.find((entry) => entry.id === item.productId);
+                      if (!product) return null;
+                      return (
+                        <tr key={item.productId}>
+                          <td><strong>{product.product}</strong></td>
+                          <td>{product.barcode}</td>
+                          <td>
+                            <div className="staff-sell-quantity">
+                              <button type="button" onClick={() => changeQuantity(product.id, -1)}>−</button>
+                              <span>{item.qty}</span>
+                              <button type="button" onClick={() => changeQuantity(product.id, 1)}>+</button>
+                            </div>
+                          </td>
+                          <td>{formatRand(product.price)}</td>
+                          <td><strong>{formatRand(product.price * item.qty)}</strong></td>
+                          <td>
+                            <button type="button" className="staff-sell-remove" onClick={() => changeQuantity(product.id, -item.qty)}>
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -189,7 +270,7 @@ const StoreOwner_UpdateSale = () => {
             <div className="update-sale-new-total">
               <span>New total</span>
               <strong>{formatRand(total)}</strong>
-              <small>Was R67.63</small>
+              <small>Was {formatRand(originalTotal)}</small>
             </div>
 
             <div className="staff-sell-payments">
@@ -218,10 +299,10 @@ const StoreOwner_UpdateSale = () => {
               </select>
             </label>
 
-            <p className="update-sale-note">Saving creates a new receipt. The original stays in the history.</p>
+            <p className="update-sale-note">Saving updates the sale and adjusts stock levels automatically.</p>
 
-            <button type="submit" className="staff-sell-button staff-sell-complete update-sale-submit" disabled={!reason || !cart.length}>
-              Update sale
+            <button type="submit" className="staff-sell-button staff-sell-complete update-sale-submit" disabled={submitting || !cart.length}>
+              {submitting ? "Updating..." : "Update sale"}
             </button>
             <button type="button" className="staff-sell-button staff-sell-clear" onClick={() => navigate("/store-owner/sales-history")}>
               Cancel
@@ -231,17 +312,14 @@ const StoreOwner_UpdateSale = () => {
       </main>
 
       {updatedSale && (
-        <PopupShell
-          title="Sale updated"
-          onClose={() => navigate("/store-owner/sales-history")}
-        >
+        <PopupShell title="Sale updated" onClose={() => navigate("/store-owner/sales-history")}>
           <div className="sale-updated-receipt">
             <div className="sale-updated-row">
               <span>Sale ID</span>
-              <strong>{updatedSale.saleId}</strong>
+              <strong>{displaySaleId}</strong>
             </div>
             <div className="sale-updated-products">
-              <span>Products sold</span>
+              <span>New products sold</span>
               <div>
                 {updatedSale.items.map((item) => (
                   <div className="sale-updated-product" key={item.id}>
@@ -253,7 +331,7 @@ const StoreOwner_UpdateSale = () => {
               </div>
             </div>
             <div className="sale-updated-row">
-              <span>Total</span>
+              <span>New total</span>
               <strong>{formatRand(updatedSale.total)}</strong>
             </div>
             <div className="sale-updated-row">
@@ -267,25 +345,11 @@ const StoreOwner_UpdateSale = () => {
               </div>
             )}
             <div className="sale-updated-row">
-              <span>Cashier</span>
-              <strong>LN-001</strong>
+              <span>Reason for update</span>
+              <strong>{updatedSale.reason}</strong>
             </div>
-            <div className="sale-updated-row">
-              <span>Sold</span>
-              <strong>13 Nov 2026, 16:42</strong>
-            </div>
-            <div className="sale-updated-row">
-              <span>Updated</span>
-              <strong>13 Nov 2026, 17:05</strong>
-            </div>
-            {updatedSale.payment === "Cash" && (
-              <p className="sale-updated-note">Change shows only for cash sales.</p>
-            )}
-            <button
-              type="button"
-              className="sale-updated-back"
-              onClick={() => navigate("/store-owner/sales-history")}
-            >
+            <p className="sale-updated-note">Stock levels and totals have been updated successfully.</p>
+            <button type="button" className="sale-updated-back" onClick={() => navigate("/store-owner/sales-history")}>
               Back to sales history
             </button>
           </div>

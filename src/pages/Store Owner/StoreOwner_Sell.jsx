@@ -1,29 +1,22 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMemo, useState, useEffect } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
-import { STAFF_STORE } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
-const INITIAL_PRODUCTS = [
-  { id: 1, product: "Coca-Cola 500ml", price: 26.5, onHand: 89, barcode: "5449000000996" },
-  { id: 2, product: "Simba Chips Original", price: 14.63, onHand: 38, barcode: "6001234500028" },
-  { id: 3, product: "NikNaks Cheese", price: 15, onHand: 66, barcode: "6001234500042" },
-  { id: 4, product: "Lay's Salt & Vinegar", price: 20.39, onHand: 24, barcode: "6001234500073" },
-  { id: 5, product: "Fanta Orange 500ml", price: 20.55, onHand: 12, barcode: "6001234500059" },
-  { id: 6, product: "Sprite 500ml", price: 21.45, onHand: 55, barcode: "6001234500035" },
-];
-
 const StoreOwner_Sell = () => {
-  const navigate = useNavigate();
-  const [products, setProducts] = useState(INITIAL_PRODUCTS);
-  const [cart, setCart] = useState([
-    { productId: 1, qty: 2 },
-    { productId: 2, qty: 1 },
-  ]);
+  const token = localStorage.getItem("token");
+
+  // Data State
+  const [products, setProducts] = useState([]);
+  const [storeName, setStoreName] = useState("My Store");
+  const [loading, setLoading] = useState(Boolean(token));
+  const [globalError, setGlobalError] = useState(token ? "" : "Please log in again.");
+
+  // Sale State
+  const [cart, setCart] = useState([]);
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState("Cash");
   const [received, setReceived] = useState("");
@@ -35,22 +28,74 @@ const StoreOwner_Sell = () => {
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
 
+  const storeId = localStorage.getItem("activeStoreId") || 1;
+  const userName = localStorage.getItem("userName") || "Store Owner";
+
+  // --- 1. FETCH REAL PRODUCTS FROM DB ---
+  const fetchProducts = async () => {
+    try {
+      const headers = { "Authorization": `Bearer ${token}` };
+      
+      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const data = await prodRes.json();
+      
+      if (prodRes.ok) {
+        setProducts(data.map(p => ({
+          id: p.ProductID,
+          product: p.Name, // Note: Backend alias for ProductName
+          price: Number(p.SellingPrice),
+          onHand: p.OnHand,
+          barcode: p.Barcode
+        })));
+      } else {
+        setGlobalError(data.message || "Failed to load products");
+      }
+
+      // Fetch store name
+      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
+      const storeData = await storeRes.json();
+      if (storeRes.ok && storeData.length > 0) {
+        const currentStore = storeData.find(s => s.StoreID === Number(storeId));
+        if (currentStore) setStoreName(currentStore.StoreName);
+      }
+
+    } catch (err) {
+      setGlobalError("Failed to connect to the server.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token) fetchProducts();
+  }, [storeId, token]);
+
+  // Clear the notice message after 3 seconds
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // --- UI HELPERS ---
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
     if (!search) return products;
     return products.filter(
       (product) =>
         product.product.toLowerCase().includes(search) ||
-        product.barcode.includes(search)
+        (product.barcode && product.barcode.includes(search))
     );
   }, [products, query]);
 
   const total = Math.round(
     cart.reduce((sum, item) => {
       const product = products.find((entry) => entry.id === item.productId);
-      return sum + (product?.price ?? 0) * item.qty;
+      const priceToUse = item.price ?? product?.price ?? 0;
+      return sum + priceToUse * item.qty;
     }, 0) * 100
   ) / 100;
+
   const totalCents = Math.round(total * 100);
   const remainingCents = Math.max(totalCents - cashPaid - cardPaid, 0);
   const remaining = remainingCents / 100;
@@ -68,9 +113,7 @@ const StoreOwner_Sell = () => {
     setCart((current) =>
       current
         .map((item) =>
-          item.productId === productId
-            ? { ...item, qty: item.qty + changeBy }
-            : item
+          item.productId === productId ? { ...item, qty: item.qty + changeBy } : item
         )
         .filter((item) => item.qty > 0)
     );
@@ -94,13 +137,14 @@ const StoreOwner_Sell = () => {
         ? current.map((item) =>
             item.productId === product.id ? { ...item, qty: item.qty + 1 } : item
           )
-        : [...current, { productId: product.id, qty: 1 }];
+        : [...current, { productId: product.id, qty: 1, price: product.price }];
     });
     setError("");
     setNotice(`${product.product} added to current sale.`);
   };
 
-  const handleCompleteSale = (event) => {
+  // --- 2. COMPLETE SALE TO DB ---
+  const handleCompleteSale = async (event) => {
     event.preventDefault();
     if (!cart.length) {
       setError("Add at least one product to the sale.");
@@ -114,43 +158,72 @@ const StoreOwner_Sell = () => {
     const paymentMethods = [
       cashPaid > 0 ? "Cash" : null,
       cardPaid > 0 ? "Card" : null,
-    ].filter(Boolean);
-    const stockUpdated = cart.map((item) => {
-      const product = products.find((entry) => entry.id === item.productId);
-      return {
-        product: product.product,
-        onHand: product.onHand - item.qty,
-      };
-    });
-    setProducts((current) =>
-      current.map((product) => {
-        const soldItem = cart.find((item) => item.productId === product.id);
-        return soldItem ? { ...product, onHand: product.onHand - soldItem.qty } : product;
-      })
-    );
-    setCompletedSale({
-      saleId: "SAL-001",
-      items: cart.map((item) => {
-        const product = products.find((entry) => entry.id === item.productId);
-        return { productId: item.productId, qty: item.qty, product: product.product, price: product.price };
-      }),
-      total,
-      payment: paymentMethods.join(" + "),
-      cashPaid: cashPaid / 100,
-      cardPaid: cardPaid / 100,
-      cashReceived: (cashPaid + cashChange) / 100,
-      change: cashChange / 100,
-      stockUpdated,
-      recordedAt: new Date(),
-    });
-    setCart([]);
-    setReceived("");
-    setCardAmount("");
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
+    ].filter(Boolean).join(" + ");
+
     setError("");
-    setNotice("");
+
+    try {
+      const payload = {
+        storeId: Number(storeId),
+        paymentMethod: paymentMethods || payment,
+        items: cart.map(item => ({
+          productId: item.productId,
+          price: item.price,
+          quantity: item.qty
+        }))
+      };
+
+      const response = await fetch("http://localhost:5000/api/sales", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to record sale");
+
+      // Calculate updated stock for the success popup
+      const updatedStockList = cart.map((item) => {
+        const product = products.find((p) => p.id === item.productId);
+        return {
+          product: product.product,
+          onHand: product.onHand - item.qty
+        };
+      });
+
+      setCompletedSale({
+        saleId: data.saleId ? `SAL-${data.saleId}` : "Recorded",
+        items: cart.map((item) => {
+          const product = products.find((entry) => entry.id === item.productId);
+          return { productId: item.productId, qty: item.qty, product: product.product, price: item.price };
+        }),
+        total,
+        payment: paymentMethods || payment,
+        cashPaid: cashPaid / 100,
+        cardPaid: cardPaid / 100,
+        cashReceived: (cashPaid + cashChange) / 100,
+        change: cashChange / 100,
+        stockUpdated: updatedStockList,
+        recordedAt: new Date(),
+      });
+
+      // Reset cart
+      setCart([]);
+      setReceived("");
+      setCardAmount("");
+      setCashPaid(0);
+      setCardPaid(0);
+      setCashChange(0);
+      
+      // Refresh products to show updated stock
+      fetchProducts();
+
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
   const clearSale = () => {
@@ -164,25 +237,33 @@ const StoreOwner_Sell = () => {
     setNotice("");
   };
 
-  return (
-    <div className="staff-sell-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+  if (loading) return <div style={{ padding: '50px' }}>Loading POS...</div>;
 
-      <main className="staff-sell-main">
+  return (
+    <div className="so-layout">
+      <StoreOwnerSidebar />
+
+      <main className="so-main staff-sell-main">
         <header className="staff-sell-header">
           <h1>New sale</h1>
           <div className="staff-sell-header-actions">
-            <span className="staff-sell-sync">Synced 2 min ago</span>
-            <StoreOwner_StoreSwitcher stores={[STAFF_STORE]} readOnly />
+            <span className="staff-sell-sync">Synced just now</span>
+            <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
-              name="Sipho Dlamini"
-              role="Store owner"
+              name={userName}
+              role="Store Owner"
               accountPath="/store-owner/profile"
-              accountLabel="My account"
-              showSettings={false}
+              accountLabel="My profile"
+              showSettings
             />
           </div>
         </header>
+
+        {globalError && (
+          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
+            {globalError}
+          </div>
+        )}
 
         <div className="staff-sell-grid">
           <section className="staff-sell-card staff-sell-products">
@@ -253,11 +334,7 @@ const StoreOwner_Sell = () => {
                       <td>{formatRand(product.price)}</td>
                       <td><strong>{formatRand(product.price * item.qty)}</strong></td>
                       <td>
-                        <button
-                          type="button"
-                          className="staff-sell-remove"
-                          onClick={() => changeQuantity(product.id, -item.qty)}
-                        >
+                        <button type="button" className="staff-sell-remove" onClick={() => changeQuantity(product.id, -item.qty)}>
                           Remove
                         </button>
                       </td>
@@ -406,8 +483,17 @@ const StoreOwner_Sell = () => {
                 return soldItem ? { ...product, onHand: product.onHand + soldItem.qty } : product;
               })
             );
+            setCart(completedSale.items.map((item) => ({
+              productId: item.productId,
+              qty: item.qty,
+            })));
+            setReceived("");
+            setCardAmount("");
+            setCashPaid(0);
+            setCardPaid(0);
+            setCashChange(0);
+            setPayment("Cash");
             setCompletedSale(null);
-            navigate(`/store-owner/sales-history/${encodeURIComponent(completedSale.saleId)}/update`);
           }}
           onNewSale={() => {
             setCompletedSale(null);

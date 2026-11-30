@@ -42,4 +42,6 @@ router.get(
     saleController.getTodaySales
 );
 
+router.get('/:saleId', verifyToken, authorizeRole('OWNER', 'STAFF'), saleController.getSaleById);
+router.put('/:saleId', verifyToken, authorizeRole('OWNER', 'STAFF'), saleController.updateSale);
 module.exports = router;

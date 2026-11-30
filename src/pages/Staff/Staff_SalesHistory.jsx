@@ -46,6 +46,7 @@ const saleDateISO = (date) => {
 
 const Staff_SalesHistory = () => {
   const navigate = useNavigate();
+  const userName = localStorage.getItem("userName") || "Staff Member";
   const [saleQuery, setSaleQuery] = useState("");
   const [period, setPeriod] = useState(() => ({
     type: "today",
@@ -196,7 +197,7 @@ const Staff_SalesHistory = () => {
                 </tr>
               </thead>
               <tbody>
-                {filteredTransactions.length === 0 ? (
+                {transactions.length === 0 ? (
                   <tr>
                     <td colSpan="5" className="sales-history-empty">No matching transactions.</td>
                   </tr>

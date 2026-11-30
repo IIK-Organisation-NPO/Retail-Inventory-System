@@ -1,4 +1,6 @@
-import { useMemo, useState, useEffect } from "react";
+// src/pages/Staff/StaffSell.jsx
+import { useEffect, useMemo, useState, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
@@ -7,12 +9,19 @@ import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
 const StaffSell = () => {
-  const [products, setProducts] = useState(INITIAL_PRODUCTS);
-  const [cart, setCart] = useState([
-    { productId: 1, qty: 2 },
-    { productId: 2, qty: 1 },
-  ]);
-  const [query, setQuery] = useState("lay");
+  const navigate = useNavigate();
+  const storeId = localStorage.getItem("activeStoreId") || 1;
+  const token = localStorage.getItem("token");
+  const userName = localStorage.getItem("userName") || "Staff Member";
+
+  // Live state from the backend
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  // Cart & payment state (your existing logic)
+  const [cart, setCart] = useState([]);
+  const [query, setQuery] = useState("");
   const [payment, setPayment] = useState("Cash");
   const [received, setReceived] = useState("");
   const [cardAmount, setCardAmount] = useState("");
@@ -22,72 +31,55 @@ const StaffSell = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
-  const userName = localStorage.getItem("userName") || "Staff Member";
-
-  // --- 1. FETCH REAL PRODUCTS FROM DB ---
-  const fetchProducts = async () => {
+  // --- 1. FETCH REAL PRODUCTS FROM BACKEND ---
+  const fetchProducts = useCallback(async () => {
     try {
-      const headers = { "Authorization": `Bearer ${token}` };
-      
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
-      const data = await prodRes.json();
-      
-      if (prodRes.ok) {
-        setProducts(data.map(p => ({
-          id: p.ProductID,
-          product: p.Name,
-          price: Number(p.SellingPrice),
-          onHand: p.OnHand,
-          barcode: p.Barcode
-        })));
-      }
+      setLoading(true);
+      setLoadError("");
+      const response = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to load products");
 
-      // Fetch store name
-      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
-      const storeData = await storeRes.json();
-      if (storeRes.ok && storeData.length > 0) {
-        const currentStore = storeData.find(s => s.StoreID === Number(storeId));
-        if (currentStore) setStoreName(currentStore.StoreName);
-      }
-
+      const formatted = data.map((p) => ({
+        id: p.ProductID,
+        product: p.Name,
+        price: Number(p.SellingPrice),
+        onHand: Number(p.OnHand),
+        barcode: p.Barcode || "",
+      }));
+      setProducts(formatted);
     } catch (err) {
-      setGlobalError("Failed to load products.");
+      setLoadError(err.message);
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    if (token) fetchProducts();
   }, [storeId, token]);
 
-  // Clear the notice message after 3 seconds
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), 3000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+    if (!token) return;
+    fetchProducts();
+  }, [fetchProducts, token]);
 
-  // --- UI HELPERS ---
+  // --- 2. SEARCH FILTER ---
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
     if (!search) return products;
     return products.filter(
-      (product) =>
-        product.product.toLowerCase().includes(search) ||
-        (product.barcode && product.barcode.includes(search))
+      (p) =>
+        p.product.toLowerCase().includes(search) ||
+        p.barcode.includes(search)
     );
   }, [products, query]);
 
+  // --- 3. CART MATH (your logic, unchanged) ---
   const total = Math.round(
     cart.reduce((sum, item) => {
       const product = products.find((entry) => entry.id === item.productId);
-      // Use the snapshot price from the cart, fallback to current product price
-      const priceToUse = item.price ?? product?.price ?? 0;
-      return sum + priceToUse * item.qty;
+      return sum + (product?.price ?? 0) * item.qty;
     }, 0) * 100
   ) / 100;
   const totalCents = Math.round(total * 100);
@@ -98,12 +90,16 @@ const StaffSell = () => {
   const quantityInCart = (productId) =>
     cart.find((item) => item.productId === productId)?.qty ?? 0;
 
-  const changeQuantity = (productId, changeBy) => {
+  const resetTender = () => {
     setCashPaid(0);
     setCardPaid(0);
     setCashChange(0);
     setReceived("");
     setCardAmount("");
+  };
+
+  const changeQuantity = (productId, changeBy) => {
+    resetTender();
     setCart((current) =>
       current
         .map((item) =>
@@ -116,152 +112,143 @@ const StaffSell = () => {
     setError("");
   };
 
-  // FIX 1: Save the price to the cart when adding the item
   const addProductToSale = (product) => {
     if (quantityInCart(product.id) >= product.onHand) {
       setError(`No more ${product.product} in stock.`);
       return;
     }
-
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
-    setReceived("");
-    setCardAmount("");
+    resetTender();
     setCart((current) => {
       const existing = current.find((item) => item.productId === product.id);
       return existing
         ? current.map((item) =>
             item.productId === product.id ? { ...item, qty: item.qty + 1 } : item
           )
-        : [...current, { productId: product.id, qty: 1, price: product.price }];
+        : [...current, { productId: product.id, qty: 1 }];
     });
     setError("");
     setNotice(`${product.product} added to current sale.`);
   };
 
-  // --- 2. COMPLETE SALE TO DB ---
+  // --- 4. COMPLETE SALE (SAVES TO DATABASE) ---
   const handleCompleteSale = async (event) => {
     event.preventDefault();
-    if (!cart.length) {
-      setError("Add at least one product to the sale.");
-      return;
-    }
-    if (remainingCents > 0) {
-      setError(`Collect the remaining ${formatRand(remaining)} before completing the sale.`);
-      return;
-    }
-
-    const paymentMethods = [
-      cashPaid > 0 ? "Cash" : null,
-      cardPaid > 0 ? "Card" : null,
-    ].filter(Boolean);
-    const stockUpdated = cart.map((item) => {
-      const product = products.find((entry) => entry.id === item.productId);
-      return {
-        product: product.product,
-        onHand: product.onHand - item.qty,
-      };
-    });
-    setProducts((current) =>
-      current.map((product) => {
-        const soldItem = cart.find((item) => item.productId === product.id);
-        return soldItem ? { ...product, onHand: product.onHand - soldItem.qty } : product;
-      })
-    );
-    setCompletedSale({
-      saleId: "SAL-001",
-      items: cart.map((item) => {
-        const product = products.find((entry) => entry.id === item.productId);
-        return { productId: item.productId, qty: item.qty, product: product.product, price: product.price };
-      }),
-      total,
-      payment: paymentMethods.join(" + "),
-      cashPaid: cashPaid / 100,
-      cardPaid: cardPaid / 100,
-      cashReceived: (cashPaid + cashChange) / 100,
-      change: cashChange / 100,
-      stockUpdated,
-      recordedAt: new Date(),
-    });
-    setCart([]);
-    setReceived("");
-    setCardAmount("");
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
     setError("");
 
-    try {
-      const payload = {
-        storeId: storeId,
-        paymentMethod: payment,
-        items: cart.map(item => {
-          return {
-            productId: item.productId,
-            price: item.price, // Use the snapshot price
-            quantity: item.qty
-          };
-        })
-      };
+    if (!cart.length) {
+      return setError("Add at least one product to the sale.");
+    }
+    if (remainingCents > 0) {
+      return setError(`Collect the remaining ${formatRand(remaining)} before completing the sale.`);
+    }
 
+    // Build the payload the backend expects (see saleController.recordSale)
+    const paymentMethod = cashPaid > 0 && cardPaid > 0 ? "Mixed" : cashPaid > 0 ? "Cash" : "Card";
+    const amountPaidCents = cashPaid + cardPaid;
+
+    setSubmitting(true);
+    try {
       const response = await fetch("http://localhost:5000/api/sales", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          storeId: Number(storeId),
+          paymentMethod,
+          amountPaid: amountPaidCents / 100,
+          items: cart.map((item) => ({
+            productId: item.productId,
+            quantity: item.qty,
+          })),
+        }),
       });
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to record sale");
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to record sale");
+      }
 
-      // Calculate updated stock for the success popup
-      const updatedStockList = cart.map((item) => {
-        const product = products.find((p) => p.id === item.productId);
-        return {
-          product: product.product,
-          onHand: product.onHand - item.qty
-        };
+      // Build the confirmation popup from real backend data
+      const stockUpdated = cart.map((item) => {
+        const product = products.find((entry) => entry.id === item.productId);
+        return { product: product.product, onHand: product.onHand - item.qty };
       });
 
-      // Success! Show the success popup with receipt details
       setCompletedSale({
+        saleId: data.saleId,           // real ID from MySQL
+        items: cart.map((item) => {
+          const product = products.find((entry) => entry.id === item.productId);
+          return {
+            productId: item.productId,
+            qty: item.qty,
+            product: product.product,
+            price: product.price,
+          };
+        }),
         total,
-        payment,
-        received: payment === "Cash" ? Number(received) : total,
-        change: payment === "Cash" ? change : 0,
-        stockUpdated: updatedStockList, 
-        recordedAt: new Date()
+        payment: paymentMethod,
+        cashPaid: cashPaid / 100,
+        cardPaid: cardPaid / 100,
+        cashReceived: (cashPaid + cashChange) / 100,
+        change: cashChange / 100,
+        stockUpdated,
+        recordedAt: new Date(),
       });
 
-      // Reset cart
+      // Clear the cart
       setCart([]);
-      setReceived("");
-      
-      // Refresh products to show updated stock
-      fetchProducts();
+      resetTender();
+      setNotice("");
 
+      // Refresh products so stock numbers are accurate
+      await fetchProducts();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const clearSale = () => {
     setCart([]);
-    setReceived("");
-    setCardAmount("");
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
+    resetTender();
     setError("");
     setNotice("");
   };
 
+  // --- 5. LOADING / ERROR STATES ---
+  if (!token) {
+    navigate("/login/store-owner-staff");
+    return null;
+  }
+
+  if (loading) {
+    return (
+      <div className="app-layout">
+        <Staff_Sidebar />
+        <main className="main-content" style={{ padding: "50px" }}>
+          <p>Loading products...</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="app-layout">
+        <Staff_Sidebar />
+        <main className="main-content" style={{ padding: "50px" }}>
+          <div className="alert alert-danger">Error: {loadError}</div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="staff-sell-layout">
-      <Staff_Sidebar />
+      <Staff_Sidebar notificationCount={0} />
 
       <main className="staff-sell-main">
         <header className="staff-sell-header">
@@ -271,19 +258,13 @@ const StaffSell = () => {
             <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
               name={userName}
-              role="Cashier"
+              role="Staff"
               accountPath="/staff/account"
               accountLabel="My account"
               showSettings={false}
             />
           </div>
         </header>
-
-        {globalError && (
-          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
-            {globalError}
-          </div>
-        )}
 
         <div className="staff-sell-grid">
           <section className="staff-sell-card staff-sell-products">
@@ -295,13 +276,14 @@ const StaffSell = () => {
               <span aria-hidden="true"></span>
               Search for products by name or barcode to add them to the sale.
             </div>
-            <label className="staff-sell-search-label" htmlFor="staff-sell-search">Search by product name, or type the barcode</label>
+            <label className="staff-sell-search-label" htmlFor="staff-sell-search">
+              Search by product name, or type the barcode
+            </label>
             <div className="staff-sell-search-row">
               <input
                 id="staff-sell-search"
                 type="search"
                 aria-label="Search products by name or barcode"
-                placeholder=""
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -311,7 +293,10 @@ const StaffSell = () => {
               <div className="staff-sell-search-result">
                 <div>
                   <strong>{visibleProducts[0].product}</strong>
-                  <span>Barcode {visibleProducts[0].barcode} · {formatRand(visibleProducts[0].price)} · {visibleProducts[0].onHand - quantityInCart(visibleProducts[0].id)} in stock</span>
+                  <span>
+                    Barcode {visibleProducts[0].barcode} · {formatRand(visibleProducts[0].price)} ·{" "}
+                    {visibleProducts[0].onHand - quantityInCart(visibleProducts[0].id)} in stock
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -337,34 +322,49 @@ const StaffSell = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {cart.map((item) => {
-                    const product = products.find((entry) => entry.id === item.productId);
-                    if (!product) return null;
-                    return (
-                    <tr key={item.productId}>
-                      <td><strong>{product.product}</strong></td>
-                      <td>{product.barcode}</td>
-                      <td>
-                        <div className="staff-sell-quantity">
-                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => changeQuantity(product.id, -1)}>−</button>
-                          <span>{item.qty}</span>
-                          <button type="button" aria-label={`Add one ${product.product}`} disabled={item.qty >= product.onHand} onClick={() => changeQuantity(product.id, 1)}>+</button>
-                        </div>
-                      </td>
-                      <td>{formatRand(product.price)}</td>
-                      <td><strong>{formatRand(product.price * item.qty)}</strong></td>
-                      <td>
-                        <button
-                          type="button"
-                          className="staff-sell-remove"
-                          onClick={() => changeQuantity(product.id, -item.qty)}
-                        >
-                          Remove
-                        </button>
+                  {cart.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: "center" }}>
+                        Cart is empty. Search for a product above.
                       </td>
                     </tr>
-                    );
-                  })}
+                  ) : (
+                    cart.map((item) => {
+                      const product = products.find((entry) => entry.id === item.productId);
+                      if (!product) return null;
+                      return (
+                        <tr key={item.productId}>
+                          <td><strong>{product.product}</strong></td>
+                          <td>{product.barcode}</td>
+                          <td>
+                            <div className="staff-sell-quantity">
+                              <button
+                                type="button"
+                                aria-label={`Remove one ${product.product}`}
+                                onClick={() => changeQuantity(product.id, -1)}
+                              >−</button>
+                              <span>{item.qty}</span>
+                              <button
+                                type="button"
+                                aria-label={`Add one ${product.product}`}
+                                disabled={item.qty >= product.onHand}
+                                onClick={() => changeQuantity(product.id, 1)}
+                              >+</button>
+                            </div>
+                          </td>
+                          <td>{formatRand(product.price)}</td>
+                          <td><strong>{formatRand(product.price * item.qty)}</strong></td>
+                          <td>
+                            <button
+                              type="button"
+                              className="staff-sell-remove"
+                              onClick={() => changeQuantity(product.id, -item.qty)}
+                            >Remove</button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -386,9 +386,7 @@ const StaffSell = () => {
                   aria-pressed={payment === method}
                   onClick={() => {
                     setPayment(method);
-                    if (method === "Card") {
-                      setCardAmount(remaining.toFixed(2));
-                    }
+                    if (method === "Card") setCardAmount(remaining.toFixed(2));
                     setError("");
                   }}
                 >
@@ -420,8 +418,7 @@ const StaffSell = () => {
                   onClick={() => {
                     const tenderedCents = centsFromInput(received);
                     if (!Number.isFinite(tenderedCents) || tenderedCents <= 0) {
-                      setError("Enter a cash amount greater than zero.");
-                      return;
+                      return setError("Enter a cash amount greater than zero.");
                     }
                     const appliedCents = Math.min(tenderedCents, remainingCents);
                     setCashPaid((current) => current + appliedCents);
@@ -459,8 +456,7 @@ const StaffSell = () => {
                   onClick={() => {
                     const amountCents = centsFromInput(cardAmount);
                     if (!Number.isFinite(amountCents) || amountCents <= 0 || amountCents > remainingCents) {
-                      setError(`Enter a card payment up to ${formatRand(remaining)}.`);
-                      return;
+                      return setError(`Enter a card payment up to ${formatRand(remaining)}.`);
                     }
                     setCardPaid((current) => current + amountCents);
                     setCardAmount(
@@ -486,8 +482,12 @@ const StaffSell = () => {
             {error && <p className="staff-sell-error" role="alert">{error}</p>}
             {notice && <p className="staff-sell-success" role="status">{notice}</p>}
 
-            <button type="submit" className="staff-sell-button staff-sell-complete" disabled={!cart.length || remainingCents > 0}>
-              Complete sale
+            <button
+              type="submit"
+              className="staff-sell-button staff-sell-complete"
+              disabled={!cart.length || remainingCents > 0 || submitting}
+            >
+              {submitting ? "Saving sale..." : "Complete sale"}
             </button>
             <button type="button" className="staff-sell-button staff-sell-clear" onClick={clearSale}>
               Clear sale
@@ -501,28 +501,11 @@ const StaffSell = () => {
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
           onUpdateSale={() => {
-            setProducts((current) =>
-              current.map((product) => {
-                const soldItem = completedSale.items.find((item) => item.productId === product.id);
-                return soldItem ? { ...product, onHand: product.onHand + soldItem.qty } : product;
-              })
-            );
-            setCart(completedSale.items.map((item) => ({
-              productId: item.productId,
-              qty: item.qty,
-            })));
-            setReceived("");
-            setCardAmount("");
-            setCashPaid(0);
-            setCardPaid(0);
-            setCashChange(0);
-            setPayment("Cash");
             setCompletedSale(null);
+            navigate("/staff/sales-history");
           }}
           onNewSale={() => {
             setCompletedSale(null);
-            setReceived("");
-            setCardAmount("");
             setError("");
             setNotice("");
           }}

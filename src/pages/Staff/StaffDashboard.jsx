@@ -12,86 +12,73 @@ import {
   StockOutPopup,
 } from "../../components/Store Owner/StoreOwner_StockIn_popup";
 
-// Styles
 import "../../Style/Staff/StaffDashboard.css";
 
 const StaffDashboard = () => {
   const navigate = useNavigate();
+  const userName = localStorage.getItem("userName") || "Staff Member";
+  const storeId = localStorage.getItem("activeStoreId") || 1;
+  const token = localStorage.getItem("token");
   
   // State
   const [products, setProducts] = useState([]);
   const [recentSales, setRecentSales] = useState([]);
   const [stats, setStats] = useState({ salesToday: 0, transactionsToday: 0, lowStock: 0 });
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [openPopup, setOpenPopup] = useState(null);
-  const [storeId, setStoreId] = useState("");
 
-  const token = localStorage.getItem("token");
-  const userName = localStorage.getItem("userName") || "Staff Member";
-
-  // --- 1. FETCH DATA ON LOAD ---
-  const fetchData = useCallback(async (requestedStoreId) => {
+  // --- 1. FETCH DATA (Products + Sales) ---
+  const fetchData = useCallback(async () => {
+    if (!token) return;
+    
     try {
-      setLoading(true);
       setError("");
-      const headers = { "Authorization": `Bearer ${token}` };
+      const headers = { Authorization: `Bearer ${token}` };
 
       // Fetch Products
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${requestedStoreId}`, { headers });
+      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
       const prodData = await prodRes.json();
-      
-      if (!prodRes.ok) {
-        throw new Error(prodData.message || `Failed to load products (Status: ${prodRes.status})`);
-      }
+      if (!prodRes.ok) throw new Error(prodData.message || "Failed to load products");
 
-      let lowCount = 0;
-      const formattedProds = prodData.map(p => {
-        if (p.OnHand <= p.ReorderLevel) lowCount++;
-        return {
-          id: p.ProductID,
-          product: p.Name,
-          price: Number(p.SellingPrice),
-          onHand: p.OnHand,
-          reorder: p.ReorderLevel,
-          barcode: p.Barcode
-        };
-      });
-      setProducts(formattedProds);
+      const formattedProducts = prodData.map((product) => ({
+        id: product.ProductID,
+        product: product.Name,
+        price: Number(product.SellingPrice),
+        onHand: product.OnHand,
+        reorder: product.ReorderLevel,
+        barcode: product.Barcode,
+      }));
+      setProducts(formattedProducts);
+
+      let lowCount = formattedProducts.filter((p) => p.onHand <= p.reorder).length;
 
       // Fetch Sales History
-      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${requestedStoreId}`, { headers });
+      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
       const salesData = await salesRes.json();
       
-      if (!salesRes.ok) {
-        throw new Error(salesData.message || `Failed to load sales (Status: ${salesRes.status})`);
-      }
-
       let todaySales = 0;
       let todayTransactions = 0;
-      const today = new Date();
-      const todayStr = [
-        today.getFullYear(),
-        String(today.getMonth() + 1).padStart(2, "0"),
-        String(today.getDate()).padStart(2, "0"),
-      ].join("-");
       
-      const formattedSales = salesData.map(s => {
-        if (s.date === todayStr) {
-          todaySales += Number(s.total);
-          todayTransactions++;
-        }
-        return {
-          id: s.id,
-          date: s.date,
-          time: s.time,
-          items: s.itemsText,
-          payment: s.payment,
-          total: `R${Number(s.total).toFixed(2)}`
-        };
-      });
+      if (salesRes.ok) {
+        const todayStr = new Date().toISOString().split('T')[0];
+        
+        const formattedSales = salesData.map((s) => {
+          if (s.date === todayStr) {
+            todaySales += Number(s.total);
+            todayTransactions++;
+          }
+          return {
+            id: s.id,
+            date: s.date,
+            time: s.time,
+            items: s.itemsText,
+            payment: s.payment,
+            total: `R${Number(s.total).toFixed(2)}`
+          };
+        });
 
-      setRecentSales(formattedSales.slice(0, 5)); // Show only the last 5
+        setRecentSales(formattedSales.slice(0, 5)); // Show last 5
+      }
 
       setStats({
         salesToday: todaySales,
@@ -100,117 +87,62 @@ const StaffDashboard = () => {
       });
 
     } catch (err) {
-      console.error("Dashboard Error:", err);
-      setError(err.message || "Failed to load dashboard data.");
-    } finally {
-      setLoading(false); // This will always run, stopping the infinite loader
+      setError(err.message);
     }
-  }, [token]);
+  }, [storeId, token]);
 
   useEffect(() => {
-    // If no token exists, stop loading and redirect to login immediately
-    if (!token || token === "undefined" || token === "null") {
-      navigate("/login/store-owner-staff");
-      return;
-    }
-
-    let cancelled = false;
-    const initializeDashboard = async () => {
-      try {
-        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        const stores = await response.json();
-        if (cancelled) return;
-        if (!response.ok) throw new Error(stores.message || "Failed to load assigned stores.");
-        if (!Array.isArray(stores)) throw new Error("The assigned stores response was invalid.");
-
-        const formattedStores = stores.map((store) => ({ id: String(store.StoreID) }));
-        const savedStoreId = localStorage.getItem("activeStoreId");
-        const selectedStore = formattedStores.find((store) => store.id === savedStoreId)
-          || formattedStores[0];
-
-        if (!selectedStore) {
-          localStorage.removeItem("activeStoreId");
-          setError("No active store is assigned to this staff account.");
-          setLoading(false);
-          return;
-        }
-
-        localStorage.setItem("activeStoreId", selectedStore.id);
-        setStoreId(selectedStore.id);
-        await fetchData(selectedStore.id);
-      } catch (err) {
-        if (!cancelled) {
-          setError(err.message || "Failed to load dashboard data.");
-          setLoading(false);
-        }
-      }
-    };
-
-    initializeDashboard();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, navigate, fetchData]);
+    fetchData();
+  }, [fetchData]);
 
   // --- 2. HANDLE RECORD SALE ---
   const handleRecordSale = async (sale) => {
-    try {
-      const payload = {
-        storeId: storeId,
+    const response = await fetch("http://localhost:5000/api/sales", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        storeId,
         paymentMethod: sale.payment,
-        items: sale.items.map(item => ({
+        amountPaid: sale.amountPaid, // CRITICAL: Backend requires this
+        items: sale.items.map((item) => ({
           productId: item.productId,
           price: item.price,
-          quantity: item.qty
-        }))
-      };
-
-      const response = await fetch("http://localhost:5000/api/sales", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to save sale");
-
-      setOpenPopup(null);
-      fetchData(storeId);
-    } catch (err) {
-      alert(err.message);
-    }
+          quantity: item.qty,
+        })),
+      }),
+    });
+    
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || "Failed to record sale");
+    
+    setOpenPopup(null);
+    fetchData(); // Refresh stock levels and sales table instantly
   };
 
+  // --- 3. HANDLE STOCK MOVEMENTS ---
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
-    try {
-      const response = await fetch("http://localhost:5000/api/inventory/movement", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ storeId, productId, type, quantityChange, details }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to update stock.");
-
-      setOpenPopup(null);
-      await fetchData(storeId);
-    } catch (err) {
-      alert(err.message || "Failed to update stock.");
-    }
+    const response = await fetch("http://localhost:5000/api/inventory/movement", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ storeId, productId, type, quantityChange, details }),
+    });
+    
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || "Failed to update stock");
+    
+    setOpenPopup(null);
+    fetchData(); // Refresh stock levels instantly
   };
-
-  if (loading) return <div style={{ padding: "50px" }}>Loading dashboard...</div>;
 
   return (
     <div className="app-layout">
-      <Staff_Sidebar />
+      <Staff_Sidebar alertCount={stats.lowStock} />
 
       <main className="main-content">
         
@@ -271,9 +203,9 @@ const StaffDashboard = () => {
           </div>
         </div>
 
-        {/* Middle Row: Low Stock & Recent Sales (Side by Side) */}
+        {/* Middle Row: Low Stock & Recent Sales (Now perfectly side-by-side) */}
         <div className="staff-row-2-col">
-
+          
           {/* Card 1: Low Stock */}
           <div className="card">
             <div className="card-header">
@@ -311,50 +243,40 @@ const StaffDashboard = () => {
             </table>
           </div>
 
-        <section className="card staff-recent-sales">
-          <div className="card-header">
-            <h3>My recent sales</h3>
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => navigate("/staff/sales-history")}
-            >
-              Sales history
-            </button>
-          </div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Time</th>
-                <th>Sale ID</th>
-                <th>Payment</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recentSales.length === 0 ? (
-                <tr><td colSpan="5" style={{ textAlign: "center" }}>No recent sales.</td></tr>
-              ) : recentSales.map((sale) => (
-                <tr key={sale.id}>
-                  <td>{sale.date}</td>
-                  <td>{sale.time}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="staff-recent-sale-id"
-                      onClick={() => navigate("/staff/sales-history")}
-                    >
-                      {sale.id}
-                    </button>
-                  </td>
-                  <td>{sale.payment}</td>
-                  <td><strong>{sale.total}</strong></td>
+          {/* Card 2: Recent Sales */}
+          <div className="card">
+            <div className="card-header">
+              <h3>My recent sales</h3>
+              <button type="button" className="btn-outline" onClick={() => navigate("/staff/sales-history")}>
+                Sales history
+              </button>
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Items</th>
+                  <th>Payment</th>
+                  <th>Total</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+              </thead>
+              <tbody>
+                {recentSales.length === 0 ? (
+                  <tr><td colSpan="4" style={{ textAlign: "center" }}>No recent sales.</td></tr>
+                ) : (
+                  recentSales.map((sale) => (
+                    <tr key={sale.id}>
+                      <td>{sale.time}</td>
+                      <td>{sale.items}</td>
+                      <td>{sale.payment}</td>
+                      <td>{sale.total}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
         </div>
 
       </main>
