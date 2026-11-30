@@ -46,8 +46,6 @@ const saleDateISO = (date) => {
 const Staff_SalesHistory = () => {
   const navigate = useNavigate();
   const [saleQuery, setSaleQuery] = useState("");
-  const [staffQuery, setStaffQuery] = useState("");
-  const [storeFilter, setStoreFilter] = useState("all");
   const [period, setPeriod] = useState(() => ({
     type: "today",
     ...getPresetRange("today", MOCK_TODAY),
@@ -60,28 +58,24 @@ const Staff_SalesHistory = () => {
     () =>
       STAFF_TRANSACTIONS.filter((sale) => {
         const matchesSale = sale.id.toLowerCase().includes(saleQuery.trim().toLowerCase());
-        const matchesStaff = sale.staffId.toLowerCase().includes(staffQuery.trim().toLowerCase());
-        const matchesStore = storeFilter === "all" || sale.storeId === storeFilter;
         const saleDate = saleDateISO(sale.date);
         const matchesPeriod = saleDate >= period.from && saleDate <= period.to;
         const matchesMethod =
           methodFilter === "All methods" || sale.payment === methodFilter;
-        return matchesSale && matchesStaff && matchesStore && matchesPeriod && matchesMethod;
+        return matchesSale && matchesPeriod && matchesMethod;
       }),
-    [saleQuery, staffQuery, storeFilter, period, methodFilter]
+    [saleQuery, period, methodFilter]
   );
 
   const totalSales = transactions.reduce((sum, sale) => sum + sale.total, 0);
   const averageSale = transactions.length ? totalSales / transactions.length : 0;
 
   const handleExport = () => {
-    const header = ["Date", "Time", "Sale ID", "Staff ID", "Store ID", "Payment", "Total"];
+    const header = ["Date", "Time", "Sale ID", "Payment", "Total"];
     const rows = transactions.map((sale) => [
       sale.date,
       sale.time,
       sale.id,
-      sale.staffId,
-      sale.storeId,
       sale.payment,
       sale.total.toFixed(2),
     ]);
@@ -143,21 +137,6 @@ const Staff_SalesHistory = () => {
             value={saleQuery}
             onChange={(event) => setSaleQuery(event.target.value)}
           />
-          <input
-            type="search"
-            aria-label="Search by staff ID"
-            placeholder="search by staff ID"
-            value={staffQuery}
-            onChange={(event) => setStaffQuery(event.target.value)}
-          />
-          <select
-            aria-label="Filter by store"
-            value={storeFilter}
-            onChange={(event) => setStoreFilter(event.target.value)}
-          >
-            <option value="all">All stores</option>
-            <option value="ST-001">ST-001</option>
-          </select>
           <button
             type="button"
             className="sales-history-period-button"
@@ -210,8 +189,6 @@ const Staff_SalesHistory = () => {
                   <th>Date</th>
                   <th>Time</th>
                   <th>Sale ID</th>
-                  <th>Staff ID</th>
-                  <th>Store ID</th>
                   <th>Payment</th>
                   <th>Total</th>
                 </tr>
@@ -219,7 +196,7 @@ const Staff_SalesHistory = () => {
               <tbody>
                 {transactions.length === 0 ? (
                   <tr>
-                    <td colSpan="7" className="sales-history-empty">No matching transactions.</td>
+                    <td colSpan="5" className="sales-history-empty">No matching transactions.</td>
                   </tr>
                 ) : (
                   transactions.slice(0, 6).map((sale) => (
@@ -235,8 +212,6 @@ const Staff_SalesHistory = () => {
                           {sale.id}
                         </button>
                       </td>
-                      <td>{sale.staffId}</td>
-                      <td>{sale.storeId}</td>
                       <td>{sale.payment}</td>
                       <td>{formatRand(sale.total)}</td>
                     </tr>
