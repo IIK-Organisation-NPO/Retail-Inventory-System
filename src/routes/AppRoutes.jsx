@@ -9,7 +9,6 @@ import AdminSuppliers from '../pages/Admin/AdminSuppliers';
 import AdminUsers from '../pages/Admin/AdminUsers';
 import AdminReports from '../pages/Admin/AdminReports';
 import AuditLog from '../pages/Admin/AuditLog';
-import SystemHealth from '../pages/Admin/SystemHealth';
 import AdminAnnouncements from '../pages/Admin/AdminAnnouncements';
 import AdminProfile from '../pages/Admin/AdminProfile';
 import AdminSettings from '../pages/Admin/AdminSettings';
@@ -67,7 +66,6 @@ const AppRoutes = () => {
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/reports" element={<AdminReports />} />
         <Route path="/admin/audit-log" element={<AuditLog />} />
-        <Route path="/admin/system-health" element={<SystemHealth />} />
         <Route path="/admin/announcements" element={<AdminAnnouncements />} />
         <Route path="/admin/profile" element={<AdminProfile />} />
         <Route path="/admin/settings" element={<AdminSettings />} />

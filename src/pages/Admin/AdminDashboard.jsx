@@ -8,9 +8,6 @@ const METRICS = [
   { label: "Stores onboarded", value: "2", note: "Target 100", progress: 2 },
   { label: "Active users", value: "10", note: "Target 250 a month", progress: 4 },
   { label: "Transactions today", value: "66", note: "Target 10,000 a day", progress: 1 },
-  { label: "System uptime", value: "99.9%", note: "Target 99% · Updated 5 min ago", progress: 99.9 },
-  { label: "Sync success", value: "97.5%", note: "Target 95% · Updated 5 min ago", progress: 97.5 },
-  { label: "Average page load", value: "1.8 s", note: "Target under 3 s · Updated 5 min ago", progress: 60 },
 ];
 
 const ACTIVITY = [
@@ -75,7 +72,6 @@ const AdminDashboard = () => {
         </p>
 
         <div className="admin-dashboard-context">
-          <p>Uptime, sync and page-load come from Azure Monitor and cover the period you choose. Sample values here.</p>
           <div className="admin-period-controls" role="group" aria-label="Dashboard reporting period">
             {Object.keys(CHART_DATA).map((range) => (
               <button

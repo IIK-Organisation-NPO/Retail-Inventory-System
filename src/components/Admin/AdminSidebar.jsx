@@ -9,7 +9,6 @@ const ADMIN_NAV_ITEMS = [
   { label: "Procurement", to: "/admin/procurement" },
   { label: "Reports", to: "/admin/reports" },
   { label: "Audit log", to: "/admin/audit-log" },
-  { label: "System health", to: "/admin/system-health" },
   { label: "Announcements", to: "/admin/announcements" },
 ];
 

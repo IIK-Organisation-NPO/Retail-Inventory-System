@@ -36,13 +36,12 @@ const StaffDashboard = () => {
     );
   };
 
-  // Dummy data for recent sales
   const recentSales = [
-    { time: "16:42", items: "Coca-Cola 500ml ×2, Simba Chips Original ×1", payment: "Cash", total: "R67.63" },
-    { time: "14:20", items: "Fanta Orange 500ml ×1", payment: "Card", total: "R20.55" },
-    { time: "13:55", items: "Sprite 500ml ×3", payment: "Cash", total: "R64.35" },
-    { time: "11:40", items: "NikNaks Cheese ×2", payment: "Cash", total: "R30.00" },
-    { time: "09:05", items: "Fanta Orange 500ml ×2", payment: "Cash", total: "R41.10" },
+    { date: "13 Nov 2026", time: "16:42", id: "SAL-016", payment: "Cash", total: "R67.63" },
+    { date: "13 Nov 2026", time: "14:20", id: "SAL-013", payment: "Card", total: "R20.55" },
+    { date: "13 Nov 2026", time: "13:55", id: "SAL-009", payment: "Cash", total: "R64.35" },
+    { date: "13 Nov 2026", time: "11:40", id: "SAL-008", payment: "Cash", total: "R30.00" },
+    { date: "13 Nov 2026", time: "09:05", id: "SAL-001", payment: "Cash", total: "R41.10" },
   ];
 
   return (
@@ -164,35 +163,48 @@ const StaffDashboard = () => {
           </div>
         </div>
 
-        {/* Bottom Row: Recent Sales */}
-        <div className="card recent-sales-card">
+        <section className="card staff-recent-sales">
           <div className="card-header">
             <h3>My recent sales</h3>
-            <button type="button" className="btn-outline" onClick={() => navigate("/staff/sales-history")}>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => navigate("/staff/sales-history")}
+            >
               Sales history
             </button>
           </div>
           <table className="data-table">
             <thead>
               <tr>
+                <th>Date</th>
                 <th>Time</th>
-                <th>Items</th>
+                <th>Sale ID</th>
                 <th>Payment</th>
                 <th>Total</th>
               </tr>
             </thead>
             <tbody>
-              {recentSales.map((sale, index) => (
-                <tr key={index}>
+              {recentSales.map((sale) => (
+                <tr key={sale.id}>
+                  <td>{sale.date}</td>
                   <td>{sale.time}</td>
-                  <td>{sale.items}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="staff-recent-sale-id"
+                      onClick={() => navigate("/staff/sales-history")}
+                    >
+                      {sale.id}
+                    </button>
+                  </td>
                   <td>{sale.payment}</td>
-                  <td>{sale.total}</td>
+                  <td><strong>{sale.total}</strong></td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
 
       </main>
       {openPopup === "sale" && (

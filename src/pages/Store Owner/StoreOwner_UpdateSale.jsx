@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { PopupShell } from "../../components/Store Owner/StoreOwner_StockIn_popup";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
@@ -30,6 +31,7 @@ const StoreOwner_UpdateSale = () => {
   const [payment, setPayment] = useState("Cash");
   const [received, setReceived] = useState("100.00");
   const [reason, setReason] = useState("Customer changed the quantity");
+  const [updatedSale, setUpdatedSale] = useState(null);
 
   const total = Math.round(
     cart.reduce((sum, item) => {
@@ -72,7 +74,16 @@ const StoreOwner_UpdateSale = () => {
 
   const handleUpdate = (event) => {
     event.preventDefault();
-    navigate("/store-owner/sales-history");
+    setUpdatedSale({
+      saleId: displaySaleId,
+      items: cart.map((item) => {
+        const product = PRODUCTS.find((entry) => entry.id === item.productId);
+        return { ...product, qty: item.qty };
+      }),
+      total,
+      payment,
+      change: payment === "Cash" ? change : 0,
+    });
   };
 
   return (
@@ -218,6 +229,68 @@ const StoreOwner_UpdateSale = () => {
           </section>
         </form>
       </main>
+
+      {updatedSale && (
+        <PopupShell
+          title="Sale updated"
+          onClose={() => navigate("/store-owner/sales-history")}
+        >
+          <div className="sale-updated-receipt">
+            <div className="sale-updated-row">
+              <span>Sale ID</span>
+              <strong>{updatedSale.saleId}</strong>
+            </div>
+            <div className="sale-updated-products">
+              <span>Products sold</span>
+              <div>
+                {updatedSale.items.map((item) => (
+                  <div className="sale-updated-product" key={item.id}>
+                    <strong>{item.product}</strong>
+                    <strong>{formatRand(item.price * item.qty)}</strong>
+                    <small>{item.qty} × {formatRand(item.price)}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="sale-updated-row">
+              <span>Total</span>
+              <strong>{formatRand(updatedSale.total)}</strong>
+            </div>
+            <div className="sale-updated-row">
+              <span>Payment method</span>
+              <strong>{updatedSale.payment}</strong>
+            </div>
+            {updatedSale.payment === "Cash" && (
+              <div className="sale-updated-row">
+                <span>Change</span>
+                <strong>{formatRand(updatedSale.change)}</strong>
+              </div>
+            )}
+            <div className="sale-updated-row">
+              <span>Cashier</span>
+              <strong>LN-001</strong>
+            </div>
+            <div className="sale-updated-row">
+              <span>Sold</span>
+              <strong>13 Nov 2026, 16:42</strong>
+            </div>
+            <div className="sale-updated-row">
+              <span>Updated</span>
+              <strong>13 Nov 2026, 17:05</strong>
+            </div>
+            {updatedSale.payment === "Cash" && (
+              <p className="sale-updated-note">Change shows only for cash sales.</p>
+            )}
+            <button
+              type="button"
+              className="sale-updated-back"
+              onClick={() => navigate("/store-owner/sales-history")}
+            >
+              Back to sales history
+            </button>
+          </div>
+        </PopupShell>
+      )}
     </div>
   );
 };

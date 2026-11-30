@@ -3,10 +3,14 @@ import { useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
+import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
 import formatRand from "../../utils/formatRand";
+import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
 import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
+import "../../Style/Staff/Staff_Sidebar.css";
 
 const TRANSACTIONS = [
   { id: "SAL-016", date: "13 Nov 2026", time: "16:42", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 87.63 },
@@ -31,11 +35,25 @@ for (let index = 17; index <= 47; index += 1) {
 
 TRANSACTIONS.find((sale) => sale.id === "SAL-017").total = 47.89;
 
-const StoreOwner_SalesHistory = () => {
+const MOCK_TODAY = "2026-11-13";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const saleDateISO = (date) => {
+  const [day, month, year] = date.split(" ");
+  const monthNumber = MONTHS.indexOf(month) + 1;
+  return `${year}-${String(monthNumber).padStart(2, "0")}-${day.padStart(2, "0")}`;
+};
+
+const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const navigate = useNavigate();
+  const isStaff = variant === "staff";
   const [saleQuery, setSaleQuery] = useState("");
+  const [staffQuery, setStaffQuery] = useState("");
   const [storeFilter, setStoreFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState("Today");
+  const [period, setPeriod] = useState(() => ({
+    type: "today",
+    ...getPresetRange("today", MOCK_TODAY),
+  }));
+  const [showPeriodPopup, setShowPeriodPopup] = useState(false);
   const [methodFilter, setMethodFilter] = useState("All methods");
   const [selectedSale, setSelectedSale] = useState(null);
 
@@ -43,12 +61,16 @@ const StoreOwner_SalesHistory = () => {
     () =>
       TRANSACTIONS.filter((sale) => {
         const matchesSale = sale.id.toLowerCase().includes(saleQuery.trim().toLowerCase());
+        const matchesStaff = sale.staffId.toLowerCase().includes(staffQuery.trim().toLowerCase());
         const matchesStore = storeFilter === "all" || sale.storeId === storeFilter;
+        const saleDate = saleDateISO(sale.date);
+        const matchesPeriod = saleDate >= period.from && saleDate <= period.to;
         const matchesMethod =
           methodFilter === "All methods" || sale.payment === methodFilter;
-        return matchesSale && matchesStore && matchesMethod;
+        const isVisibleToStaff = !isStaff || sale.staffId === "LN-001";
+        return matchesSale && matchesStaff && matchesStore && matchesPeriod && matchesMethod && isVisibleToStaff;
       }),
-    [saleQuery, storeFilter, methodFilter]
+    [saleQuery, staffQuery, storeFilter, period, methodFilter, isStaff]
   );
 
   const totalSales = transactions.reduce((sum, sale) => sum + sale.total, 0);
@@ -97,7 +119,7 @@ const StoreOwner_SalesHistory = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      {isStaff ? <Staff_Sidebar alertCount={3} /> : <StoreOwnerSidebar notificationCount={3} />}
 
       <main className="so-main sales-history-page">
         <header className="so-header">
@@ -105,7 +127,13 @@ const StoreOwner_SalesHistory = () => {
           <div className="so-header-actions">
             <span className="sales-history-sync">Synced 2 min ago</span>
             <StoreOwner_StoreSwitcher />
-            <StoreOwner_UserMenu />
+            <StoreOwner_UserMenu
+              name={isStaff ? "Lindiwe Ngcobo" : "Sipho Dlamini"}
+              role={isStaff ? "Cashier" : "Store Owner"}
+              accountPath={isStaff ? "/staff/account" : "/store-owner/profile"}
+              accountLabel="My account"
+              showSettings={!isStaff}
+            />
           </div>
         </header>
 
@@ -117,6 +145,13 @@ const StoreOwner_SalesHistory = () => {
             value={saleQuery}
             onChange={(event) => setSaleQuery(event.target.value)}
           />
+          <input
+            type="search"
+            aria-label="Search by staff ID"
+            placeholder="search by staff ID"
+            value={staffQuery}
+            onChange={(event) => setStaffQuery(event.target.value)}
+          />
           <select
             aria-label="Filter by store"
             value={storeFilter}
@@ -125,15 +160,17 @@ const StoreOwner_SalesHistory = () => {
             <option value="all">All stores</option>
             <option value="ST-001">ST-001</option>
           </select>
-          <select
-            aria-label="Filter by period"
-            value={periodFilter}
-            onChange={(event) => setPeriodFilter(event.target.value)}
+          <button
+            type="button"
+            className="sales-history-period-button"
+            aria-haspopup="dialog"
+            onClick={() => setShowPeriodPopup(true)}
           >
-            <option>Today</option>
-            <option>Last 7 days</option>
-            <option>Last 30 days</option>
-          </select>
+            {periodButtonLabel(period)}
+            <svg width="8" height="5" viewBox="0 0 10 6" aria-hidden="true">
+              <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
           <select
             aria-label="Filter by payment method"
             value={methodFilter}
@@ -232,6 +269,14 @@ const StoreOwner_SalesHistory = () => {
             setSelectedSale(null);
             navigate(`/store-owner/sales-history/${encodeURIComponent(saleId)}/update`);
           }}
+        />
+      )}
+      {showPeriodPopup && (
+        <Staff_PeriodPopup
+          value={period}
+          today={MOCK_TODAY}
+          onApply={setPeriod}
+          onClose={() => setShowPeriodPopup(false)}
         />
       )}
     </div>
