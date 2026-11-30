@@ -130,7 +130,7 @@ const Dashboard = () => {
               <button
                 type="button"
                 className="btn-outline"
-                onClick={() => navigate("/store-owner/sales")}
+                onClick={() => navigate("/store-owner/sell")}
               >
                 View sales report
               </button>
