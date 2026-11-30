@@ -36,7 +36,7 @@ const findProduct = (products, productId) =>
    SHARED: POPUP SHELL
    Backdrop, card, header and close button used by all three
    ========================================================= */
-export const PopupShell = ({ title, onClose, children }) => {
+export const PopupShell = ({ title, onClose, children, headerAction }) => {
   // Close on Escape and stop the page behind the popup from scrolling
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -60,6 +60,7 @@ export const PopupShell = ({ title, onClose, children }) => {
       <div className="sp-modal" role="dialog" aria-modal="true" aria-labelledby="sp-title">
         <div className="sp-header">
           <h2 id="sp-title" className="sp-title">{title}</h2>
+          {headerAction}
           <button type="button" className="sp-close" aria-label="Close" onClick={onClose}>
             ×
           </button>

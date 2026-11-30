@@ -1,0 +1,94 @@
+.sale-receipt {
+  display: flex;
+  flex-direction: column;
+}
+
+.sale-receipt-row,
+.sale-receipt-products {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid #e8e8e8;
+  font-size: 14px;
+}
+
+.sale-receipt-row span,
+.sale-receipt-products > span {
+  color: #666;
+}
+
+.sale-receipt-row strong {
+  text-align: right;
+}
+
+.sale-receipt-products > div {
+  min-width: 190px;
+}
+
+.sale-receipt-product {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  margin-bottom: 8px;
+}
+
+.sale-receipt-product strong:nth-child(2) {
+  text-align: right;
+}
+
+.sale-receipt-product small {
+  grid-column: 1 / -1;
+  color: #666;
+  font-size: 12px;
+}
+
+.sale-receipt-note,
+.sale-receipt-error {
+  margin: 8px 0 12px;
+  color: #666;
+  font-size: 12px;
+}
+
+.sale-receipt-error {
+  color: #b42318;
+}
+
+.sale-receipt-download-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 30px;
+  margin-left: auto;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+}
+
+.sale-receipt-download-icon:hover {
+  background: #f2f2f2;
+}
+
+.sale-receipt-update,
+.sale-receipt-close {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 10px;
+  border: 1px solid #111;
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sale-receipt-update {
+  background: #090909;
+  color: #fff;
+}

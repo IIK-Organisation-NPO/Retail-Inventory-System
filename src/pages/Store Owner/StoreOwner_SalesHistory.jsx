@@ -7,13 +7,13 @@ import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
 import "../../Style/Staff/Staff_Sidebar.css";
 
 const TRANSACTIONS = [
-  { id: "SAL-016", date: "13 Nov 2026", time: "16:42", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 87.63 },
+  { id: "SAL-016", date: "13 Nov 2026", time: "16:42", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 67.63 },
   { id: "SAL-013", date: "13 Nov 2026", time: "15:10", staffId: "BS-002", storeId: "ST-001", payment: "Card", total: 64.03 },
   { id: "SAL-009", date: "13 Nov 2026", time: "13:55", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 64.35 },
   { id: "SAL-008", date: "13 Nov 2026", time: "11:20", staffId: "BS-002", storeId: "ST-001", payment: "Card", total: 60.00 },
@@ -101,18 +101,13 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const openReceipt = (sale) => {
     setSelectedSale({
       saleId: sale.id,
-      items: [
-        { productId: 1, qty: 2, product: "Coca-Cola 500ml", price: 26.5 },
-        ...(sale.total > 60
-          ? [{ productId: 2, qty: 1, product: "Simba Chips Original", price: 14.63 }]
-          : []),
-      ],
       total: sale.total,
       payment: sale.payment,
       cashPaid: sale.payment === "Cash" ? sale.total : 0,
       cardPaid: sale.payment === "Card" ? sale.total : 0,
-      cashReceived: sale.payment === "Cash" ? sale.total + 5 : 0,
-      change: sale.payment === "Cash" ? 5 : 0,
+      cashReceived: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 100 : sale.total + 5) : 0,
+      change: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 32.37 : 5) : 0,
+      cashier: sale.staffId,
       recordedAt: new Date(2026, 10, 13, Number(sale.time.slice(0, 2)), Number(sale.time.slice(3))),
     });
   };
@@ -257,13 +252,9 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
       </main>
 
       {selectedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={selectedSale}
           onClose={() => setSelectedSale(null)}
-          onNewSale={() => {
-            setSelectedSale(null);
-            navigate("/store-owner/sell");
-          }}
           onUpdateSale={() => {
             const saleId = selectedSale.saleId;
             setSelectedSale(null);
