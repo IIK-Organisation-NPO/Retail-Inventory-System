@@ -7,79 +7,232 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 const RECEIPT_ITEMS = {
   "SAL-016": [
-    { productId: 1, product: "Coca-Cola 500ml", qty: 2, price: 26.5 },
-    { productId: 2, product: "Simba Chips Original", qty: 1, price: 14.63 },
+    { productId: 1, barcode: "5449000000996", product: "Coca-Cola 500ml", qty: 2, price: 26.5 },
+    { productId: 2, barcode: "6001234500028", product: "Simba Chips Original", qty: 1, price: 14.63 },
   ],
   "SAL-013": [
-    { productId: 5, product: "Fanta Orange 500ml", qty: 1, price: 20.55 },
+    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 1, price: 20.55 },
   ],
   "SAL-009": [
-    { productId: 6, product: "Sprite 500ml", qty: 3, price: 21.45 },
+    { productId: 6, barcode: "6001234500035", product: "Sprite 500ml", qty: 3, price: 21.45 },
   ],
   "SAL-008": [
-    { productId: 3, product: "NikNaks Cheese", qty: 2, price: 15 },
+    { productId: 3, barcode: "6001234500042", product: "NikNaks Cheese", qty: 2, price: 15 },
   ],
   "SAL-005": [
-    { productId: 5, product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
+    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
   ],
   "SAL-001": [
-    { productId: 5, product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
+    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
   ],
 };
 
 const formatRecordedAt = (date) => {
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = MONTHS[date.getMonth()];
-  const year = date.getFullYear();
-  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const recordedAt = date instanceof Date ? date : new Date(date);
+  if (!date || Number.isNaN(recordedAt.getTime())) return "Date unavailable";
+  const day = String(recordedAt.getDate()).padStart(2, "0");
+  const month = MONTHS[recordedAt.getMonth()];
+  const year = recordedAt.getFullYear();
+  const time = `${String(recordedAt.getHours()).padStart(2, "0")}:${String(recordedAt.getMinutes()).padStart(2, "0")}`;
   return `${day} ${month} ${year}, ${time}`;
 };
 
-const displaySaleId = (saleId) => saleId.replace(/^SAL-/, "SALE-");
+const displaySaleId = (saleId) => String(saleId).replace(/^SAL-/, "SALE-");
+const money = (amount) => formatRand(Number(amount) || 0);
 
 const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
   const [downloadError, setDownloadError] = useState("");
-  const items = RECEIPT_ITEMS[sale.saleId] || [
-    { productId: sale.saleId, product: "Sale items", qty: 1, price: sale.total },
-  ];
+  let items;
+  if (sale.items?.length) {
+    items = sale.items.map((item) => ({
+        ...item,
+        product: item.product || item.name || "Sale item",
+    }));
+  } else {
+    const savedItems = RECEIPT_ITEMS[sale.saleId];
+    const savedItemsTotal = savedItems?.reduce((sum, item) => sum + item.price * item.qty, 0);
+    items = savedItems && Math.abs(savedItemsTotal - Number(sale.total)) < 0.01
+      ? savedItems
+      : [{ productId: null, product: "Sale items", qty: 1, price: Number(sale.total) }];
+  }
+  const storeDetails = [
+    sale.storeAddress,
+    sale.storePhone,
+    sale.storeEmail,
+    sale.storeRegistration && `Registration: ${sale.storeRegistration}`,
+  ].filter(Boolean);
+  const storeName = sale.storeName || sale.store?.name || "Store";
+  const cashReceived = Number(sale.cashReceived ?? sale.received ?? sale.cashPaid ?? 0);
+  const cardPaid = Number(sale.cardPaid ?? 0);
+  const amountPaid = sale.cashReceived != null || sale.received != null
+    ? cashReceived + cardPaid
+    : sale.cashPaid != null || sale.cardPaid != null
+      ? Number(sale.cashPaid ?? 0) + cardPaid
+      : Number(sale.total);
 
   const downloadReceipt = async () => {
     setDownloadError("");
     try {
       const { jsPDF } = await import("jspdf");
-      const pdf = new jsPDF({ unit: "mm", format: "a5" });
-      let y = 18;
-      const addText = (text, x, positionY, options) => {
-        pdf.text(String(text), x, positionY, options);
+      const pdf = new jsPDF({ unit: "mm", format: "a5", orientation: "portrait" });
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 12;
+      const columns = {
+        product: margin,
+        quantity: 78,
+        unitPrice: 104,
+        amount: pageWidth - margin,
       };
 
-      addText("SpazaNet Receipt", 14, y);
-      y += 10;
-      addText(`Sale ID: ${displaySaleId(sale.saleId)}`, 14, y);
-      y += 8;
-      addText("Products sold", 14, y);
-      y += 7;
+      const addRule = (y) => {
+        pdf.setDrawColor(205, 205, 205);
+        pdf.line(margin, y, pageWidth - margin, y);
+      };
+      const addWrapped = (text, x, y, width, lineHeight = 4) => {
+        const lines = pdf.splitTextToSize(String(text), width);
+        pdf.text(lines, x, y);
+        return y + lines.length * lineHeight;
+      };
+      const addTableHeader = (y) => {
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(8);
+        pdf.text("PRODUCT", columns.product, y);
+        pdf.text("QTY", columns.quantity, y, { align: "right" });
+        pdf.text("UNIT PRICE", columns.unitPrice, y, { align: "right" });
+        pdf.text("AMOUNT", columns.amount, y, { align: "right" });
+        addRule(y + 2);
+        return y + 8;
+      };
+      const addFooter = () => {
+        const pageCount = pdf.internal.getNumberOfPages();
+        for (let page = 1; page <= pageCount; page += 1) {
+          pdf.setPage(page);
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(8);
+          pdf.setTextColor(95, 95, 95);
+          pdf.text(
+            `Sale #${displaySaleId(sale.saleId)} | Page ${page} of ${pageCount}`,
+            pageWidth / 2,
+            pageHeight - 7,
+            { align: "center" }
+          );
+        }
+      };
 
-      items.forEach((item) => {
-        addText(item.product, 14, y);
-        addText(formatRand(item.price * item.qty), 130, y, { align: "right" });
-        y += 6;
-        addText(`${item.qty} x ${formatRand(item.price)}`, 14, y);
-        y += 8;
+      let y = 17;
+      pdf.setTextColor(20, 20, 20);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(17);
+      pdf.text(storeName, margin, y);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8);
+      pdf.text("SALES RECEIPT", pageWidth - margin, y, { align: "right" });
+      y += 5;
+      if (sale.storeRegistration) {
+        y = addWrapped(`Registration: ${sale.storeRegistration}`, margin, y, pageWidth - margin * 2);
+      }
+      storeDetails.filter((detail) => !detail.startsWith("Registration:")).forEach((detail) => {
+        y = addWrapped(detail, margin, y, pageWidth - margin * 2);
+      });
+
+      y += 3;
+      addRule(y);
+      y += 7;
+      pdf.setFontSize(9);
+      const leftDetails = [
+        [`Receipt ID: ${displaySaleId(sale.saleId)}`, `Date: ${formatRecordedAt(sale.recordedAt)}`],
+        [`Payment: ${sale.payment}`, sale.storeId && `Store ID: ${sale.storeId}`],
+        sale.cashier && [`Recorded by: ${sale.cashier}`, sale.staffRole && `Staff role: ${sale.staffRole}`],
+      ].filter(Boolean);
+      leftDetails.forEach(([left, right]) => {
+        pdf.setFont("helvetica", "normal");
+        pdf.text(left, margin, y);
+        if (right) pdf.text(right, pageWidth - margin, y, { align: "right" });
+        y += 5;
       });
 
       y += 2;
-      addText(`Total: ${formatRand(sale.total)}`, 14, y);
-      y += 8;
-      addText(`Payment method: ${sale.payment}`, 14, y);
-      y += 8;
-      if (sale.payment === "Cash") {
-        addText(`Change: ${formatRand(sale.change)}`, 14, y);
-        y += 8;
+      addRule(y);
+      y += 7;
+      y = addTableHeader(y);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8);
+      items.forEach((item) => {
+        const productLines = pdf.splitTextToSize(item.product, columns.quantity - columns.product - 4);
+        const detailParts = [
+          item.productId != null && `Product ID: ${item.productId}`,
+          item.barcode && `Barcode: ${item.barcode}`,
+        ].filter(Boolean);
+        const detailLines = detailParts.flatMap((detail) =>
+          pdf.splitTextToSize(detail, columns.quantity - columns.product - 4)
+        );
+        const rowHeight = Math.max(6, (productLines.length + detailLines.length) * 3.5 + 2);
+        if (y + rowHeight > pageHeight - 18) {
+          pdf.addPage();
+          y = addTableHeader(margin + 2);
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(8);
+        }
+        pdf.setTextColor(35, 35, 35);
+        pdf.text(productLines, columns.product, y);
+        pdf.text(String(item.qty), columns.quantity, y, { align: "right" });
+        pdf.text(money(item.price), columns.unitPrice, y, { align: "right" });
+        pdf.text(money(item.price * item.qty), columns.amount, y, { align: "right" });
+        if (detailLines.length) {
+          pdf.setTextColor(105, 105, 105);
+          pdf.setFontSize(7);
+          pdf.text(detailLines, columns.product, y + productLines.length * 3.5);
+          pdf.setFontSize(8);
+        }
+        y += rowHeight;
+      });
+
+      y += 1;
+      if (y + 45 > pageHeight - 18) {
+        pdf.addPage();
+        y = margin + 2;
       }
-      addText(`Cashier: ${sale.cashier || "LN-001"}`, 14, y);
-      y += 8;
-      addText(`Date and time: ${formatRecordedAt(sale.recordedAt)}`, 14, y);
+      addRule(y);
+      y += 7;
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(10);
+      pdf.text("TOTAL", margin, y);
+      pdf.text(money(sale.total), pageWidth - margin, y, { align: "right" });
+      y += 7;
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(9);
+      if (sale.cashReceived != null || sale.received != null || sale.cashPaid != null || sale.cardPaid != null) {
+        pdf.text("Amount paid", margin, y);
+        pdf.text(money(amountPaid), pageWidth - margin, y, { align: "right" });
+        y += 6;
+      }
+      if (sale.payment === "Cash" || Number(sale.change) > 0) {
+        pdf.text("Change", margin, y);
+        pdf.text(money(sale.change), pageWidth - margin, y, { align: "right" });
+        y += 6;
+      }
+      if (sale.cashPaid > 0 && sale.cardPaid > 0) {
+        pdf.setFontSize(8);
+        pdf.text(`Cash: ${money(sale.cashPaid)}   Card: ${money(sale.cardPaid)}`, margin, y);
+        y += 6;
+      }
+      y += 4;
+      addRule(y);
+      y += 7;
+      pdf.setFontSize(8);
+      pdf.setTextColor(75, 75, 75);
+      if (y + 10 > pageHeight - 18) {
+        pdf.addPage();
+        y = margin + 2;
+      }
+      addWrapped(
+        sale.receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries.",
+        margin,
+        y,
+        pageWidth - margin * 2
+      );
+      addFooter();
       pdf.save(`${displaySaleId(sale.saleId)}-receipt.pdf`);
     } catch (error) {
       console.error("Receipt download failed:", error);
@@ -89,8 +242,9 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
 
   return (
     <PopupShell
-      title="Receipt"
+      title="Sales receipt"
       onClose={onClose}
+      modalClassName="sale-receipt-modal"
       headerAction={
         <button
           type="button"
@@ -106,47 +260,64 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       }
     >
       <div className="sale-receipt">
-        <div className="sale-receipt-row">
-          <span>Sale ID</span>
-          <strong>{displaySaleId(sale.saleId)}</strong>
-        </div>
-        <div className="sale-receipt-products">
-          <span>Products sold</span>
-          <div>
-            {items.map((item) => (
-              <div className="sale-receipt-product" key={item.productId}>
-                <strong>{item.product}</strong>
-                <strong>{formatRand(item.price * item.qty)}</strong>
-                <small>{item.qty} × {formatRand(item.price)}</small>
-              </div>
-            ))}
+        <header className="sale-receipt-header">
+          <div className="sale-receipt-brand">
+            <strong>{storeName}</strong>
+            {storeDetails.map((detail) => <span key={detail}>{detail}</span>)}
           </div>
-        </div>
-        <div className="sale-receipt-row">
-          <span>Total</span>
-          <strong>{formatRand(sale.total)}</strong>
-        </div>
-        <div className="sale-receipt-row">
-          <span>Payment method</span>
-          <strong>{sale.payment}</strong>
-        </div>
-        {sale.payment === "Cash" && (
-          <div className="sale-receipt-row">
-            <span>Change</span>
-            <strong>{formatRand(sale.change)}</strong>
+          <div className="sale-receipt-title">
+            <span>SALES RECEIPT</span>
+            <strong>{displaySaleId(sale.saleId)}</strong>
           </div>
-        )}
-        <div className="sale-receipt-row">
-          <span>Cashier</span>
-          <strong>{sale.cashier || "LN-001"}</strong>
+        </header>
+        <div className="sale-receipt-meta">
+          <div><span>Date &amp; time</span><strong>{formatRecordedAt(sale.recordedAt)}</strong></div>
+          {sale.cashier && <div><span>Recorded by</span><strong>{sale.cashier}</strong></div>}
+          {sale.staffRole && <div><span>Staff role</span><strong>{sale.staffRole}</strong></div>}
+          {sale.storeId && <div><span>Store ID</span><strong>{sale.storeId}</strong></div>}
+          <div><span>Payment method</span><strong>{sale.payment}</strong></div>
         </div>
-        <div className="sale-receipt-row">
-          <span>Date and time</span>
-          <strong>{formatRecordedAt(sale.recordedAt)}</strong>
+        <div className="sale-receipt-table-wrap">
+          <table className="sale-receipt-table">
+            <thead>
+              <tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr>
+            </thead>
+            <tbody>
+              {items.map((item, index) => (
+                <tr key={`${item.productId ?? item.product}-${index}`}>
+                  <td>
+                    <strong>{item.product}</strong>
+                    {(item.productId != null || item.barcode) && (
+                      <small>
+                        {item.productId != null && `Product ID: ${item.productId}`}
+                        {item.productId != null && item.barcode && " · "}
+                        {item.barcode && `Barcode: ${item.barcode}`}
+                      </small>
+                    )}
+                  </td>
+                  <td>{item.qty}</td>
+                  <td>{money(item.price)}</td>
+                  <td>{money(item.price * item.qty)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        {sale.payment === "Cash" && (
-          <p className="sale-receipt-note">Change shows only for cash sales.</p>
-        )}
+        <div className="sale-receipt-totals">
+          <div className="sale-receipt-total"><span>Total</span><strong>{money(sale.total)}</strong></div>
+          {(sale.cashReceived != null || sale.received != null || sale.cashPaid != null || sale.cardPaid != null) && (
+            <div><span>Amount paid</span><strong>{money(amountPaid)}</strong></div>
+          )}
+          {(sale.payment === "Cash" || Number(sale.change) > 0) && (
+            <div><span>Change</span><strong>{money(sale.change)}</strong></div>
+          )}
+          {sale.cashPaid > 0 && sale.cardPaid > 0 && (
+            <small>Cash {money(sale.cashPaid)} · Card {money(sale.cardPaid)}</small>
+          )}
+        </div>
+        <p className="sale-receipt-note">
+          {sale.receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries."}
+        </p>
         {downloadError && <p className="sale-receipt-error" role="alert">{downloadError}</p>}
         <button type="button" className="sale-receipt-update" onClick={onUpdateSale}>
           Update sale

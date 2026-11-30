@@ -6,6 +6,7 @@ import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
+import { STORES, readSavedStoreId } from "../../data/stores";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
@@ -53,6 +54,10 @@ const Staff_SalesHistory = () => {
   const [showPeriodPopup, setShowPeriodPopup] = useState(false);
   const [methodFilter, setMethodFilter] = useState("All methods");
   const [selectedSale, setSelectedSale] = useState(null);
+  const [selectedStore, setSelectedStore] = useState(() => {
+    const savedStoreId = readSavedStoreId(STORES);
+    return STORES.find((store) => String(store.id) === savedStoreId) || STORES[0];
+  });
 
   const transactions = useMemo(
     () =>
@@ -100,6 +105,8 @@ const Staff_SalesHistory = () => {
       cashReceived: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 100 : sale.total + 5) : 0,
       change: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 32.37 : 5) : 0,
       cashier: sale.staffId,
+      storeName: selectedStore.name,
+      storeId: sale.storeId,
       recordedAt: new Date(2026, 10, 13, Number(sale.time.slice(0, 2)), Number(sale.time.slice(3))),
     });
   };
@@ -113,7 +120,7 @@ const Staff_SalesHistory = () => {
           <h1 className="so-page-title">My sales history</h1>
           <div className="so-header-actions">
             <span className="sales-history-sync">Synced 2 min ago</span>
-            <StoreOwner_StoreSwitcher />
+            <StoreOwner_StoreSwitcher onChange={setSelectedStore} />
             <StoreOwner_UserMenu
               name="Lindiwe Ngcobo"
               role="Cashier"
