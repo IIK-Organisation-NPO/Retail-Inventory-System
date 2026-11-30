@@ -9,7 +9,6 @@ import AdminSuppliers from '../pages/Admin/AdminSuppliers';
 import AdminUsers from '../pages/Admin/AdminUsers';
 import AdminReports from '../pages/Admin/AdminReports';
 import AuditLog from '../pages/Admin/AuditLog';
-import SystemHealth from '../pages/Admin/SystemHealth';
 import AdminAnnouncements from '../pages/Admin/AdminAnnouncements';
 import AdminProfile from '../pages/Admin/AdminProfile';
 import AdminSettings from '../pages/Admin/AdminSettings';
@@ -30,7 +29,9 @@ import Reports from "../pages/Store Owner/Reports";
 // Store Owner pages
 import StoreOwnerInventory from '../pages/Store Owner/StoreOwnerInventory';
 import StoreOwner_MovementHistory from '../pages/Store Owner/StoreOwner_MovementHistory';
-import StoreOwner_Sales from '../pages/Store Owner/StoreOwner_Sales';
+import StoreOwner_Sell from '../pages/Store Owner/StoreOwner_Sell';
+import StoreOwner_SalesHistory from '../pages/Store Owner/StoreOwner_SalesHistory';
+import StoreOwner_UpdateSale from '../pages/Store Owner/StoreOwner_UpdateSale';
 import StoreOwner_Staff from '../pages/Store Owner/StoreOwner_Staff';
 import StoreOwner_Profile from '../pages/Store Owner/StoreOwner_Profile';
 import StoreOwner_Settings from '../pages/Store Owner/StoreOwner_Settings';
@@ -74,7 +75,6 @@ const AppRoutes = () => {
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/reports" element={<AdminReports />} />
         <Route path="/admin/audit-log" element={<AuditLog />} />
-        <Route path="/admin/system-health" element={<SystemHealth />} />
         <Route path="/admin/announcements" element={<AdminAnnouncements />} />
         <Route path="/admin/profile" element={<AdminProfile />} />
         <Route path="/admin/settings" element={<AdminSettings />} />
@@ -103,7 +103,9 @@ const AppRoutes = () => {
         <Route path="/store-owner/stores/register/store-profile" element={<StoreProfile />} />
         <Route path="/store-owner/stores/register/review" element={<ReviewStore />} />
         <Route path="/store-owner/stores/edit/:storeId" element={<EditStore />} />
-        <Route path="/store-owner/sales" element={<StoreOwner_Sales />} />
+        <Route path="/store-owner/sell" element={<StoreOwner_Sell />} />
+        <Route path="/store-owner/sales-history" element={<StoreOwner_SalesHistory />} />
+        <Route path="/store-owner/sales-history/:saleId/update" element={<StoreOwner_UpdateSale />} />
         <Route path="/store-owner/staff" element={<StoreOwner_Staff />} />
         <Route path="/store-owner/profile" element={<StoreOwner_Profile />} />
         <Route path="/store-owner/settings" element={<StoreOwner_Settings />} />

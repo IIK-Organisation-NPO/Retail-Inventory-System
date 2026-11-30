@@ -1,3 +1,4 @@
+// Backend/controllers/saleController.js
 const db = require("../config/db");
 
 class SaleError extends Error {
@@ -91,8 +92,13 @@ exports.recordSale = async (req, res) => {
           `Not enough stock for ${product.Name}. Only ${stock.Quantity} left.`
         );
 
-      totalCents += toCents(product.SellingPrice) * item.quantity;
-      lines.push({ ...item, inventoryId: stock.InventoryID });
+      const unitCents = toCents(product.SellingPrice);
+      totalCents += unitCents * item.quantity;
+      lines.push({
+        ...item,
+        inventoryId: stock.InventoryID,
+        unitPrice: unitCents / 100,
+      });
     }
 
     if (totalCents <= 0) throw new SaleError(400, "The sale total must be more than R0.00");
@@ -106,7 +112,7 @@ exports.recordSale = async (req, res) => {
       throw new SaleError(400, msg, { amountPaid: msg });
     }
 
-    // Insert into Sales (recording either OwnerID or StaffID)
+    // Insert into Sales
     const [saleResult] = await conn.query(
       `INSERT INTO Sales (StoreID, OwnerID, StaffID, TotalAmount, PaymentMethod, AmountPaid)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -114,10 +120,19 @@ exports.recordSale = async (req, res) => {
     );
     const saleId = saleResult.insertId;
 
-    // Insert into SalesItem
-    await conn.query("INSERT INTO SalesItem (SaleID, ProductID, Quantity) VALUES ?", [
-      lines.map((l) => [saleId, l.productId, l.quantity]),
-    ]);
+    // Insert into saleitems (plural — matches the actual table name)
+    await conn.query(
+      "INSERT INTO saleitems (SaleID, ProductID, Quantity, UnitPrice, Subtotal) VALUES ?",
+      [
+        lines.map((l) => [
+          saleId,
+          l.productId,
+          l.quantity,
+          l.unitPrice,
+          l.unitPrice * l.quantity,
+        ]),
+      ]
+    );
 
     // Reduce stock and log movement
     for (const line of lines) {
@@ -129,7 +144,14 @@ exports.recordSale = async (req, res) => {
         `INSERT INTO InventoryMovement
            (StoreID, ProductID, OwnerID, StaffID, MovementType, Quantity, Reason)
          VALUES (?, ?, ?, ?, 'Sale', ?, ?)`,
-        [storeId, line.productId, ownerId, staffId, -line.quantity, `Sale #${saleId} (${paymentMethod})`]
+        [
+          storeId,
+          line.productId,
+          ownerId,
+          staffId,
+          -line.quantity,
+          `Sale #${saleId} (${paymentMethod})`,
+        ]
       );
     }
 
@@ -183,7 +205,7 @@ exports.getSalesHistory = async (req, res) => {
 
     const [itemRows] = await db.query(
       `SELECT si.SaleID, si.ProductID, p.ProductName, si.Quantity
-       FROM SalesItem si
+       FROM saleitems si
        JOIN Products p ON p.ProductID = si.ProductID
        WHERE si.SaleID IN (?)`,
       [sales.map((s) => s.id)]

@@ -278,7 +278,11 @@ const Dashboard = () => {
           <div className="card chart-card">
             <div className="card-header">
               <h3>Sales, last 7 days</h3>
-              <button type="button" className="btn-outline" onClick={() => navigate("/store-owner/sales")}>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => navigate("/store-owner/sell")}
+              >
                 View sales report
               </button>
             </div>

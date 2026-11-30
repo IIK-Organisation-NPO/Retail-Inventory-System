@@ -17,6 +17,9 @@ const RANGES = [
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n) => String(n).padStart(2, "0");
 
+// Shown on a card when the backend has no value for it.
+const NOT_RECORDED = "Not recorded";
+
 const formatDate = (value) => {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
@@ -36,11 +39,14 @@ const percentOf = (value, target) => {
 };
 
 // Builds the six cards from the backend's metrics object.
+// A card with no value gets notRecorded: true, so it shows "Not recorded".
 const buildMetrics = (m) => {
   const storesValue = m.storesOnboarded.value;
   const usersValue = m.activeUsers.value;
   const transactionsValue = m.transactionsToday.value;
+  const uptimeValue = m.uptime ? m.uptime.value : null;
   const syncValue = m.syncSuccess.value;
+  const pageLoadValue = m.pageLoad ? m.pageLoad.value : null;
 
   return [
     {
@@ -63,13 +69,21 @@ const buildMetrics = (m) => {
     },
     {
       label: "System uptime",
-      value: "—",
-      note: "Not connected yet · Azure Monitor",
-      progress: 0,
+      value: uptimeValue === null || uptimeValue === undefined ? NOT_RECORDED : `${uptimeValue}%`,
+      notRecorded: uptimeValue === null || uptimeValue === undefined,
+      note:
+        uptimeValue === null || uptimeValue === undefined
+          ? "Not connected yet · Azure Monitor"
+          : `Target ${m.uptime.target}%`,
+      progress:
+        uptimeValue === null || uptimeValue === undefined
+          ? 0
+          : percentOf(uptimeValue, m.uptime.target),
     },
     {
       label: "Sync success",
-      value: syncValue === null ? "—" : `${syncValue}%`,
+      value: syncValue === null ? NOT_RECORDED : `${syncValue}%`,
+      notRecorded: syncValue === null,
       note:
         syncValue === null
           ? "No sync records for this period"
@@ -78,9 +92,17 @@ const buildMetrics = (m) => {
     },
     {
       label: "Average page load",
-      value: "—",
-      note: "Not connected yet · Azure Monitor",
-      progress: 0,
+      value:
+        pageLoadValue === null || pageLoadValue === undefined ? NOT_RECORDED : `${pageLoadValue}s`,
+      notRecorded: pageLoadValue === null || pageLoadValue === undefined,
+      note:
+        pageLoadValue === null || pageLoadValue === undefined
+          ? "Not connected yet · Azure Monitor"
+          : `Target under ${m.pageLoad.target}s`,
+      progress:
+        pageLoadValue === null || pageLoadValue === undefined
+          ? 0
+          : percentOf(m.pageLoad.target, pageLoadValue),
     },
   ];
 };
@@ -160,10 +182,6 @@ const AdminDashboard = () => {
         {data && <p className="admin-review-notice">{reviewNotice(data.waiting)}</p>}
 
         <div className="admin-dashboard-context">
-          <p>
-            Stores, users, transactions, sync and activity are live. Uptime and page load will come
-            from Azure Monitor once it is connected.
-          </p>
           <div className="admin-period-controls" role="group" aria-label="Dashboard reporting period">
             {RANGES.map((range) => (
               <button
@@ -187,7 +205,16 @@ const AdminDashboard = () => {
               {metrics.map((metric) => (
                 <article className="admin-metric-card" key={metric.label}>
                   <span className="admin-metric-label">{metric.label}</span>
-                  <strong className="admin-metric-value">{metric.value}</strong>
+                  <strong
+                    className="admin-metric-value"
+                    style={
+                      metric.notRecorded
+                        ? { fontSize: "1.1rem", fontWeight: 500, color: "#6b7280" }
+                        : undefined
+                    }
+                  >
+                    {metric.value}
+                  </strong>
                   <div
                     className="admin-metric-progress"
                     role="progressbar"

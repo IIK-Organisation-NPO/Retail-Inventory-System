@@ -1,6 +1,6 @@
 // src/pages/Staff/StaffDashboard.jsx
-import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { useNavigate, Navigate } from "react-router-dom";
 
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
@@ -17,7 +17,7 @@ import "../../Style/Staff/StaffDashboard.css";
 
 const StaffDashboard = () => {
   const navigate = useNavigate();
-  
+
   // State
   const [products, setProducts] = useState([]);
   const [recentSales, setRecentSales] = useState([]);
@@ -25,92 +25,103 @@ const StaffDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [openPopup, setOpenPopup] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0); // bump this to re-fetch
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Staff Member";
 
-  // --- 1. FETCH DATA ON LOAD ---
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError("");
-      const headers = { "Authorization": `Bearer ${token}` };
+  // Treat missing / placeholder tokens as "not logged in"
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
 
-      // Fetch Products
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
-      const prodData = await prodRes.json();
-      
-      if (!prodRes.ok) {
-        throw new Error(prodData.message || `Failed to load products (Status: ${prodRes.status})`);
-      }
-
-      let lowCount = 0;
-      const formattedProds = prodData.map(p => {
-        if (p.OnHand <= p.ReorderLevel) lowCount++;
-        return {
-          id: p.ProductID,
-          product: p.Name,
-          price: Number(p.SellingPrice),
-          onHand: p.OnHand,
-          reorder: p.ReorderLevel,
-          barcode: p.Barcode
-        };
-      });
-      setProducts(formattedProds);
-
-      // Fetch Sales History
-      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
-      const salesData = await salesRes.json();
-      
-      if (!salesRes.ok) {
-        throw new Error(salesData.message || `Failed to load sales (Status: ${salesRes.status})`);
-      }
-
-      let todaySales = 0;
-      let todayTransactions = 0;
-      const todayStr = new Date().toISOString().split('T')[0];
-      
-      const formattedSales = salesData.map(s => {
-        if (s.date === todayStr) {
-          todaySales += Number(s.total);
-          todayTransactions++;
-        }
-        return {
-          id: s.id,
-          time: s.time,
-          items: s.itemsText,
-          payment: s.payment,
-          total: `R${Number(s.total).toFixed(2)}`
-        };
-      });
-
-      setRecentSales(formattedSales.slice(0, 5)); // Show only the last 5
-
-      setStats({
-        salesToday: todaySales,
-        transactionsToday: todayTransactions,
-        lowStock: lowCount
-      });
-
-    } catch (err) {
-      console.error("Dashboard Error:", err);
-      setError(err.message || "Failed to load dashboard data.");
-    } finally {
-      setLoading(false); // This will always run, stopping the infinite loader
-    }
-  }, [storeId, token]);
-
+  // --- 1. FETCH DATA ON LOAD (and on refreshKey change) ---
   useEffect(() => {
-    // If no token exists, stop loading and redirect to login immediately
-    if (!token || token === "undefined" || token === "null") {
-      setLoading(false);
-      navigate("/login/store-owner-staff");
-      return;
-    }
-    
-    fetchData();
-  }, [token, navigate, fetchData]);
+    if (!hasToken) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
+
+        // Fetch Products
+        const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+        const prodData = await prodRes.json();
+
+        if (!prodRes.ok) {
+          throw new Error(prodData.message || `Failed to load products (Status: ${prodRes.status})`);
+        }
+
+        if (cancelled) return;
+        setError("");
+
+        let lowCount = 0;
+        const formattedProds = prodData.map((p) => {
+          if (p.OnHand <= p.ReorderLevel) lowCount++;
+          return {
+            id: p.ProductID,
+            product: p.Name,
+            price: Number(p.SellingPrice),
+            onHand: p.OnHand,
+            reorder: p.ReorderLevel,
+            barcode: p.Barcode,
+          };
+        });
+        setProducts(formattedProds);
+
+        // Fetch Sales History
+        const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
+        const salesData = await salesRes.json();
+
+        if (!salesRes.ok) {
+          throw new Error(salesData.message || `Failed to load sales (Status: ${salesRes.status})`);
+        }
+
+        if (cancelled) return;
+
+        let todaySales = 0;
+        let todayTransactions = 0;
+        const todayStr = new Date().toISOString().split("T")[0];
+
+        const formattedSales = salesData.map((s) => {
+          if (s.date === todayStr) {
+            todaySales += Number(s.total);
+            todayTransactions++;
+          }
+          return {
+            id: s.id,
+            date: s.date,
+            time: s.time,
+            items: s.itemsText,
+            payment: s.payment,
+            total: `R${Number(s.total).toFixed(2)}`,
+          };
+        });
+
+        setRecentSales(formattedSales.slice(0, 5));
+
+        setStats({
+          salesToday: todaySales,
+          transactionsToday: todayTransactions,
+          lowStock: lowCount,
+        });
+      } catch (err) {
+        if (cancelled) return;
+        console.error("Dashboard Error:", err);
+        setError(err.message || "Failed to load dashboard data.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, storeId, token, refreshKey]);
+
+  const refresh = () => setRefreshKey((k) => k + 1);
 
   // --- 2. HANDLE RECORD SALE ---
   const handleRecordSale = async (sale) => {
@@ -118,27 +129,27 @@ const StaffDashboard = () => {
       const payload = {
         storeId: storeId,
         paymentMethod: sale.payment,
-        items: sale.items.map(item => ({
+        items: sale.items.map((item) => ({
           productId: item.productId,
           price: item.price,
-          quantity: item.qty
-        }))
+          quantity: item.qty,
+        })),
       };
 
       const response = await fetch("http://localhost:5000/api/sales", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
 
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Failed to save sale");
 
       setOpenPopup(null);
-      fetchData(); // Refresh data from DB
+      refresh();
     } catch (err) {
       alert(err.message);
     }
@@ -153,35 +164,39 @@ const StaffDashboard = () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
 
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Failed to update stock");
 
       setOpenPopup(null);
-      fetchData(); // Refresh data from DB
+      refresh();
     } catch (err) {
       alert(err.message);
     }
   };
 
-  if (loading) return <div style={{ padding: '50px' }}>Loading Dashboard...</div>;
+  // Redirect declaratively — no setState in effect, no cascading render
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (loading) return <div style={{ padding: "50px" }}>Loading Dashboard...</div>;
 
   return (
     <div className="app-layout">
       <Staff_Sidebar alertCount={stats.lowStock} />
 
       <main className="main-content">
-        
         {/* Page Header */}
         <header className="page-header">
           <div>
             <h1 className="page-title">Home</h1>
           </div>
-          
+
           <div className="header-actions">
             <span className="sync-status">Synced just now</span>
             <StoreOwner_StoreSwitcher readOnly />
@@ -197,17 +212,33 @@ const StaffDashboard = () => {
 
         {/* Error Message Display */}
         {error && (
-          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+          >
             <strong>Error:</strong> {error}
           </div>
         )}
 
         {/* Action Buttons Row */}
         <div className="staff-action-buttons">
-          <button type="button" className="btn-primary" onClick={() => setOpenPopup("sale")}>Record sale</button>
-          <button type="button" className="btn-outline" onClick={() => setOpenPopup("in")}>Stock in</button>
-          <button type="button" className="btn-outline" onClick={() => setOpenPopup("out")}>Stock out</button>
-          <button type="button" className="btn-outline" onClick={() => setOpenPopup("adjust")}>Adjust stock</button>
+          <button type="button" className="btn-primary" onClick={() => setOpenPopup("sale")}>
+            Record sale
+          </button>
+          <button type="button" className="btn-outline" onClick={() => setOpenPopup("in")}>
+            Stock in
+          </button>
+          <button type="button" className="btn-outline" onClick={() => setOpenPopup("out")}>
+            Stock out
+          </button>
+          <button type="button" className="btn-outline" onClick={() => setOpenPopup("adjust")}>
+            Adjust stock
+          </button>
         </div>
 
         {/* Alert Banner */}
@@ -252,28 +283,34 @@ const StaffDashboard = () => {
                 </tr>
               </thead>
               <tbody>
-                {products.filter(p => p.onHand <= p.reorder).slice(0, 5).map((p) => (
-                  <tr key={p.id}>
-                    <td>{p.product}</td>
-                    <td>{p.onHand}</td>
-                    <td>{p.reorder}</td>
-                    <td>
-                      <span className={`status-pill ${p.onHand === 0 ? 'status-danger' : 'status-warning'}`}>
-                        {p.onHand === 0 ? "Out of stock" : "Low"}
-                      </span>
+                {products
+                  .filter((p) => p.onHand <= p.reorder)
+                  .slice(0, 5)
+                  .map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.product}</td>
+                      <td>{p.onHand}</td>
+                      <td>{p.reorder}</td>
+                      <td>
+                        <span className={`status-pill ${p.onHand === 0 ? "status-danger" : "status-warning"}`}>
+                          {p.onHand === 0 ? "Out of stock" : "Low"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                {products.filter((p) => p.onHand <= p.reorder).length === 0 && (
+                  <tr>
+                    <td colSpan="4" style={{ textAlign: "center" }}>
+                      All stock is healthy!
                     </td>
                   </tr>
-                ))}
-                {products.filter(p => p.onHand <= p.reorder).length === 0 && (
-                  <tr><td colSpan="4" style={{ textAlign: "center" }}>All stock is healthy!</td></tr>
                 )}
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* Bottom Row: Recent Sales */}
-        <div className="card recent-sales-card">
+        <section className="card staff-recent-sales">
           <div className="card-header">
             <h3>My recent sales</h3>
             <button type="button" className="btn-outline" onClick={() => navigate("/staff/sales-history")}>
@@ -283,29 +320,44 @@ const StaffDashboard = () => {
           <table className="data-table">
             <thead>
               <tr>
+                <th>Date</th>
                 <th>Time</th>
-                <th>Items</th>
+                <th>Sale ID</th>
                 <th>Payment</th>
                 <th>Total</th>
               </tr>
             </thead>
             <tbody>
               {recentSales.length === 0 ? (
-                <tr><td colSpan="4" style={{ textAlign: "center" }}>No recent sales.</td></tr>
+                <tr>
+                  <td colSpan="5" style={{ textAlign: "center" }}>
+                    No sales recorded yet.
+                  </td>
+                </tr>
               ) : (
                 recentSales.map((sale) => (
                   <tr key={sale.id}>
+                    <td>{sale.date}</td>
                     <td>{sale.time}</td>
-                    <td>{sale.items}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="staff-recent-sale-id"
+                        onClick={() => navigate("/staff/sales-history")}
+                      >
+                        {sale.id}
+                      </button>
+                    </td>
                     <td>{sale.payment}</td>
-                    <td>{sale.total}</td>
+                    <td>
+                      <strong>{sale.total}</strong>
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
-        </div>
-
+        </section>
       </main>
 
       {/* --- POPUPS --- */}
@@ -319,14 +371,18 @@ const StaffDashboard = () => {
       {openPopup === "in" && (
         <StockInPopup
           products={products}
-          onSave={({ productId, quantity, supplier }) => handleSaveMovement(productId, quantity, "Stock in", supplier)}
+          onSave={({ productId, quantity, supplier }) =>
+            handleSaveMovement(productId, quantity, "Stock in", supplier)
+          }
           onClose={() => setOpenPopup(null)}
         />
       )}
       {openPopup === "out" && (
         <StockOutPopup
           products={products}
-          onSave={({ productId, quantity, reason }) => handleSaveMovement(productId, -quantity, "Stock out", reason)}
+          onSave={({ productId, quantity, reason }) =>
+            handleSaveMovement(productId, -quantity, "Stock out", reason)
+          }
           onClose={() => setOpenPopup(null)}
         />
       )}

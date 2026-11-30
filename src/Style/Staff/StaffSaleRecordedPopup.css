@@ -1,8 +1,14 @@
+.staff-sale-recorded {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
 .staff-sale-recorded-check {
   display: grid;
-  width: 56px;
-  height: 56px;
-  margin: 0 0 12px;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 18px;
   place-items: center;
   border-radius: 50%;
   background: #090909;
@@ -46,6 +52,39 @@
   color: #111;
 }
 
+.staff-sale-recorded-products {
+  align-items: flex-start;
+}
+
+.staff-sale-recorded-products > div {
+  min-width: 150px;
+  text-align: right;
+}
+
+.staff-sale-recorded-product {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+.staff-sale-recorded-product strong:nth-child(2) {
+  text-align: right;
+}
+
+.staff-sale-recorded-product span {
+  grid-column: 1 / -1;
+  color: #666;
+  font-size: 12px;
+}
+
+.staff-sale-recorded-note {
+  margin: 8px 0 14px;
+  color: #666;
+  font-size: 12px;
+}
+
 .staff-sale-recorded-stock {
   margin: 16px 0;
   padding: 12px;
@@ -63,6 +102,19 @@
   border-radius: 8px;
   background: #090909;
   color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.staff-sale-recorded-update {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 10px;
+  border: 1px solid #111;
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
