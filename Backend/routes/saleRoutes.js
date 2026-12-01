@@ -1,45 +1,50 @@
-const express = require('express');
+// Backend/routes/saleRoutes.js
+const express = require("express");
 const router = express.Router();
-const saleController = require('../controllers/saleController');
+const saleController = require("../controllers/saleController");
 
-// --- IMPORT MIDDLEWARE ---
-const { verifyToken, authorizeRole } = require('../middleware/authMiddleware');
-const checkStoreOwnership = require('../middleware/checkStoreOwnership'); // Use this instead of requireActiveStore
-const validateSale = require('../middleware/validateSale');
+const { verifyToken, authorizeRole } = require("../middleware/authMiddleware");
+const checkStoreOwnership = require("../middleware/checkStoreOwnership");
+const validateSale = require("../middleware/validateSale");
 
-// Optional: Log exports to ensure the controller loaded correctly
 console.log("sale controller exports:", Object.keys(saleController));
 
-// ==========================================
-// SALES ROUTES
-// ==========================================
-
-// 1. Record a Sale (ALLOW STAFF, OWNER, ADMIN)
+// 1. Record a Sale
 router.post(
-    '/', 
-    verifyToken, 
-    authorizeRole('STAFF', 'OWNER', 'ADMIN'), 
-    checkStoreOwnership, 
-    validateSale, 
-    saleController.recordSale
+  "/",
+  verifyToken,
+  authorizeRole("STAFF", "OWNER", "ADMIN"),
+  checkStoreOwnership,
+  validateSale,
+  saleController.recordSale
 );
 
-// 2. Get Sales History (ALLOW STAFF, OWNER, ADMIN)
+// 2. Get Sales History
 router.get(
-    '/history', 
-    verifyToken, 
-    authorizeRole('STAFF', 'OWNER', 'ADMIN'), 
-    checkStoreOwnership, 
-    saleController.getSalesHistory
+  "/history",
+  verifyToken,
+  authorizeRole("STAFF", "OWNER", "ADMIN"),
+  checkStoreOwnership,
+  saleController.getSalesHistory
 );
 
-// 3. Get Today's Sales (ALLOW STAFF, OWNER, ADMIN)
+// 3. Get Today's Sales
 router.get(
-    '/today', 
-    verifyToken, 
-    authorizeRole('STAFF', 'OWNER', 'ADMIN'), 
-    checkStoreOwnership, 
-    saleController.getTodaySales
+  "/today",
+  verifyToken,
+  authorizeRole("STAFF", "OWNER", "ADMIN"),
+  checkStoreOwnership,
+  saleController.getTodaySales
+);
+
+// 4. Update an existing sale (correction)
+// Note: no validateSale here — updateSale validates its own body (items, reason, etc.)
+router.put(
+  "/:id",
+  verifyToken,
+  authorizeRole("STAFF", "OWNER", "ADMIN"),
+  checkStoreOwnership,
+  saleController.updateSale
 );
 
 module.exports = router;

@@ -17,31 +17,97 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
 const USER_SOURCES = [
-  { type: 'admin',    table: 'admin',    idColumn: 'AdminID',    auditColumn: 'Admin_id' },
-  { type: 'owner',    table: 'owner',    idColumn: 'OwnerID',    auditColumn: 'Owner_id' },
-  { type: 'staff',    table: 'staff',    idColumn: 'StaffID',    auditColumn: 'Staff_id' },
-  { type: 'supplier', table: 'supplier', idColumn: 'SupplierID', auditColumn: 'Supplier_id' },
+  { type: 'admin',    table: 'admin',    idColumn: 'AdminID',    alias: 'a'  },
+  { type: 'owner',    table: 'owner',    idColumn: 'OwnerID',    alias: 'o'  },
+  { type: 'staff',    table: 'staff',    idColumn: 'StaffID',    alias: 'sf' },
+  { type: 'supplier', table: 'supplier', idColumn: 'SupplierID', alias: 'sp' },
 ];
 
-const FROM_SQL = `
-  FROM auditlog al
-  LEFT JOIN admin    a  ON a.AdminID     = al.Admin_id
-  LEFT JOIN owner    o  ON o.OwnerID     = al.Owner_id
-  LEFT JOIN staff    sf ON sf.StaffID    = al.Staff_id
-  LEFT JOIN supplier sp ON sp.SupplierID = al.Supplier_id`;
+const ROLE_LABELS = {
+  admin:    'Admin',
+  owner:    'Store Owner',
+  staff:    'Store Staff',
+  supplier: 'Supplier',
+};
 
-const ACTOR_NAME_SQL = `COALESCE(
-    CONCAT(a.Name, ' ', a.Surname),
-    CONCAT(o.Name, ' ', o.Surname),
-    CONCAT(sf.Name, ' ', sf.Surname),
-    CONCAT(sp.Name, ' ', sp.Surname))`;
+// ---------------------------------------------------------------------------
+// auditlog column discovery
+// The real column names are read from the database once, so this file keeps
+// working whether they are called AdminID, Admin_id, etc.
+// ---------------------------------------------------------------------------
+const normalize = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+const SAFE_NAME = /^[A-Za-z0-9_]+$/;
+
+let contextCache = null;
+
+const buildContext = (byKey) => {
+  const c = {
+    id:          byKey.auditlogid || 'AuditLogID',
+    action:      byKey.action      || 'Action',
+    description: byKey.description || null,
+    createdAt:   byKey.createdat   || 'CreatedAt',
+    admin:       byKey.adminid    || null,
+    owner:       byKey.ownerid    || null,
+    staff:       byKey.staffid    || null,
+    supplier:    byKey.supplierid || null,
+  };
+
+  // Only the user tables that have a matching auditlog column are used.
+  const sources = USER_SOURCES
+    .map((s) => ({ ...s, auditColumn: c[s.type] }))
+    .filter((s) => s.auditColumn);
+
+  const fromSql = `
+  FROM auditlog al
+  ${sources
+    .map((s) => `LEFT JOIN ${s.table} ${s.alias} ON ${s.alias}.${s.idColumn} = al.${s.auditColumn}`)
+    .join('\n  ')}`;
+
+  const actorNameSql = sources.length
+    ? `COALESCE(${sources.map((s) => `CONCAT(${s.alias}.Name, ' ', ${s.alias}.Surname)`).join(', ')})`
+    : 'NULL';
+
+  const actorRoleSql = sources.length
+    ? `CASE ${sources
+        .map((s) => `WHEN al.${s.auditColumn} IS NOT NULL THEN '${ROLE_LABELS[s.type]}'`)
+        .join(' ')} ELSE NULL END`
+    : 'NULL';
+
+  const actorIdSelect = USER_SOURCES
+    .map((s) => (c[s.type] ? `al.${c[s.type]} AS ${s.type}_actor_id` : `NULL AS ${s.type}_actor_id`))
+    .join(',\n              ');
+
+  return {
+    c,
+    sources,
+    fromSql,
+    actorNameSql,
+    actorRoleSql,
+    actorIdSelect,
+    descriptionSql: c.description ? `al.${c.description}` : 'NULL',
+  };
+};
+
+const getContext = async () => {
+  if (contextCache) return contextCache;
+
+  const [rows] = await db.query('SHOW COLUMNS FROM auditlog');
+  const byKey = {};
+  rows.forEach((r) => {
+    if (SAFE_NAME.test(r.Field)) byKey[normalize(r.Field)] = r.Field;
+  });
+
+  contextCache = buildContext(byKey);
+  console.log('audit log columns resolved:', contextCache.c);
+  return contextCache;
+};
 
 const prettyAction = (code) =>
   ACTION_LABELS[code] ||
   String(code || '')
     .toLowerCase()
     .replace(/_/g, ' ')
-    .replace(/^./, (c) => c.toUpperCase());
+    .replace(/^./, (ch) => ch.toUpperCase());
 
 // Turns the stored description into something readable.
 //   Store rows: "Store #4 (Name) | Approved | reason"
@@ -77,24 +143,30 @@ const parseUserKey = (value) => {
   return id > 0 ? { type: match[1], id } : null;
 };
 
-const buildWhere = ({ search, action, userKey, days }) => {
+const buildWhere = (ctx, { search, action, userKey, days }) => {
+  const { c } = ctx;
   const where = [];
   const params = [];
 
   if (days !== null) {
-    where.push('al.CreatedAt >= DATE_SUB(CURDATE(), INTERVAL ? DAY)');
+    where.push(`al.${c.createdAt} >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`);
     params.push(days - 1);
   }
 
   if (action) {
-    where.push('al.Action = ?');
+    where.push(`al.${c.action} = ?`);
     params.push(action);
   }
 
   if (userKey) {
-    const source = USER_SOURCES.find((s) => s.type === userKey.type);
-    where.push(`al.${source.auditColumn} = ?`);
-    params.push(userKey.id);
+    const source = ctx.sources.find((s) => s.type === userKey.type);
+    if (source) {
+      where.push(`al.${source.auditColumn} = ?`);
+      params.push(userKey.id);
+    } else {
+      // That kind of user cannot appear in this log, so nothing matches.
+      where.push('1 = 0');
+    }
   }
 
   if (search) {
@@ -104,14 +176,25 @@ const buildWhere = ({ search, action, userKey, days }) => {
       ACTION_LABELS[code].toLowerCase().includes(lower)
     );
 
-    let clause = `(al.Description LIKE ? OR al.Action LIKE ? OR ${ACTOR_NAME_SQL} LIKE ?`;
-    params.push(like, like, like);
+    const pieces = [`al.${c.action} LIKE ?`];
+    params.push(like);
+
+    if (c.description) {
+      pieces.unshift(`al.${c.description} LIKE ?`);
+      params.unshift(like);
+    }
+
+    if (ctx.sources.length > 0) {
+      pieces.push(`${ctx.actorNameSql} LIKE ?`);
+      params.push(like);
+    }
+
     if (matchingCodes.length > 0) {
-      clause += ' OR al.Action IN (?)';
+      pieces.push(`al.${c.action} IN (?)`);
       params.push(matchingCodes);
     }
-    clause += ')';
-    where.push(clause);
+
+    where.push(`(${pieces.join(' OR ')})`);
   }
 
   return {
@@ -121,16 +204,18 @@ const buildWhere = ({ search, action, userKey, days }) => {
 };
 
 // Options for the Action and User dropdowns: only things that exist in the log.
-const loadFilterOptions = async () => {
+const loadFilterOptions = async (ctx) => {
+  const { c } = ctx;
+
   const [actionRows] = await db.query(
-    'SELECT DISTINCT Action FROM auditlog WHERE Action IS NOT NULL'
+    `SELECT DISTINCT ${c.action} AS Action FROM auditlog WHERE ${c.action} IS NOT NULL`
   );
   const actions = actionRows
     .map((r) => ({ value: r.Action, label: prettyAction(r.Action) }))
     .sort((x, y) => x.label.localeCompare(y.label));
 
   const userResults = await Promise.all(
-    USER_SOURCES.map((s) =>
+    ctx.sources.map((s) =>
       db.query(
         `SELECT x.${s.idColumn} AS id, CONCAT(x.Name, ' ', x.Surname) AS name
            FROM ${s.table} x
@@ -144,7 +229,7 @@ const loadFilterOptions = async () => {
   const users = [];
   userResults.forEach(([rows], index) => {
     rows.forEach((r) =>
-      users.push({ value: `${USER_SOURCES[index].type}-${r.id}`, label: r.name })
+      users.push({ value: `${ctx.sources[index].type}-${r.id}`, label: r.name })
     );
   });
   users.sort((x, y) => x.label.localeCompare(y.label));
@@ -189,7 +274,10 @@ exports.listAuditLog = async (req, res) => {
     const page = isExport ? 1 : Math.max(parseInt(req.query.page, 10) || 1, 1);
     const offset = (page - 1) * limit;
 
-    const { whereSql, params } = buildWhere({
+    const ctx = await getContext();
+    const { c } = ctx;
+
+    const { whereSql, params } = buildWhere(ctx, {
       search,
       action,
       userKey,
@@ -197,29 +285,29 @@ exports.listAuditLog = async (req, res) => {
     });
 
     const [[countRow]] = await db.query(
-      `SELECT COUNT(*) AS total ${FROM_SQL} ${whereSql}`,
+      `SELECT COUNT(*) AS total ${ctx.fromSql} ${whereSql}`,
       params
     );
     const [[allRow]] = await db.query('SELECT COUNT(*) AS total FROM auditlog');
 
     const [rows] = await db.query(
-      `SELECT al.AuditLogID, al.Action, al.Description, al.CreatedAt,
-              al.Admin_id, al.Owner_id, al.Staff_id, al.Supplier_id,
-              CASE WHEN al.Admin_id    IS NOT NULL THEN 'Admin'
-                   WHEN al.Owner_id    IS NOT NULL THEN 'Store Owner'
-                   WHEN al.Staff_id    IS NOT NULL THEN 'Store Staff'
-                   WHEN al.Supplier_id IS NOT NULL THEN 'Supplier'
-                   ELSE NULL END AS actorRole,
-              ${ACTOR_NAME_SQL} AS actorName
-         ${FROM_SQL}
+      `SELECT al.${c.id} AS AuditLogID,
+              al.${c.action} AS Action,
+              ${ctx.descriptionSql} AS Description,
+              al.${c.createdAt} AS CreatedAt,
+              ${ctx.actorIdSelect},
+              ${ctx.actorRoleSql} AS actorRole,
+              ${ctx.actorNameSql} AS actorName
+         ${ctx.fromSql}
          ${whereSql}
-        ORDER BY al.CreatedAt DESC, al.AuditLogID DESC
+        ORDER BY al.${c.createdAt} DESC, al.${c.id} DESC
         LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
 
     const events = rows.map((r) => {
-      const actorId = r.Admin_id || r.Owner_id || r.Staff_id || r.Supplier_id;
+      const actorId =
+        r.admin_actor_id || r.owner_actor_id || r.staff_actor_id || r.supplier_actor_id;
       let user = r.actorName ? String(r.actorName).trim() : '';
       if (!user) user = r.actorRole ? `${r.actorRole} #${actorId}` : 'System';
 
@@ -243,7 +331,7 @@ exports.listAuditLog = async (req, res) => {
       page,
       limit,
       totalPages: Math.max(1, Math.ceil(total / limit)),
-      filters: await loadFilterOptions(),
+      filters: await loadFilterOptions(ctx),
     });
   } catch (err) {
     console.error('ADMIN AUDIT LOG ERROR:', err);

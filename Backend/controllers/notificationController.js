@@ -1,70 +1,102 @@
+// Backend/controllers/notificationController.js
 const db = require('../config/db');
+const {
+  getNotificationColumns,
+  syncLowStockNotifications,
+} = require('../services/ownerNotificationService');
+
+// Works whether config/db exports a callback pool or a promise pool
+const pool = typeof db.promise === 'function' ? db.promise() : db;
+
+// Saved notification settings are stored as hidden rows. Never show or count them.
+const NOT_A_SETTING = "(NotificationType IS NULL OR NotificationType NOT LIKE 'SETTING:%')";
+
+const roleOf = (user) => String(user?.role || '').trim().toUpperCase();
+
+// Which column of the notifications table holds this user's id (owner, staff, admin or supplier)
+const getUserColumn = async (user) => {
+  const { roleColumns } = await getNotificationColumns();
+  return roleColumns[roleOf(user)] || null;
+};
 
 // --- GET NOTIFICATIONS ---
 exports.getNotifications = async (req, res) => {
-  const { storeId } = req.query;
-  const userRole = req.user.role; 
-  const userId = req.user.id;
-
   try {
-    let query = 'SELECT * FROM Notifications WHERE 1=1';
-    const params = [];
-
-    // If staff, show all store alerts (e.g., "Low stock"). If owner, show their alerts.
-    if (userRole === 'STAFF') {
-      if (!storeId) return res.status(400).json({ message: "Store ID is required for staff" });
-      query += ' AND StoreID = ?';
-      params.push(storeId);
-    } else {
-      query += ' AND OwnerID = ?';
-      params.push(userId);
+    const userColumn = await getUserColumn(req.user);
+    if (!userColumn) {
+      return res.status(403).json({ message: 'Notifications are not available for this account.' });
     }
 
-    query += ' ORDER BY CreatedAt DESC';
+    // Owners: first add notifications for products that are already low (once per product)
+    if (roleOf(req.user) === 'OWNER') {
+      try {
+        await syncLowStockNotifications(req.user.id);
+      } catch (err) {
+        console.error('LOW STOCK SYNC ERROR:', err.message);
+      }
+    }
 
-    const [notifications] = await db.query(query, params);
+    const { idColumn } = await getNotificationColumns();
+    const [notifications] = await pool.query(
+      `SELECT *, \`${idColumn}\` AS NotificationID
+         FROM notifications
+        WHERE \`${userColumn}\` = ? AND ${NOT_A_SETTING}
+        ORDER BY CreatedAt DESC, \`${idColumn}\` DESC`,
+      [req.user.id]
+    );
     res.status(200).json(notifications);
   } catch (error) {
-    console.error("GET NOTIFICATIONS ERROR:", error);
-    res.status(500).json({ message: "Database error" });
+    console.error('GET NOTIFICATIONS ERROR:', error);
+    res.status(500).json({ message: 'Could not load notifications.' });
   }
 };
 
 // --- MARK ONE AS READ ---
 exports.markAsRead = async (req, res) => {
-  const { notificationId } = req.params;
+  const notificationId = Number(req.params.notificationId);
+  if (!Number.isInteger(notificationId) || notificationId <= 0) {
+    return res.status(400).json({ message: 'A valid notification id is required.' });
+  }
+
   try {
-    await db.query('UPDATE Notifications SET IsRead = TRUE WHERE NotificationID = ?', [notificationId]);
-    res.status(200).json({ message: "Notification marked as read" });
+    const userColumn = await getUserColumn(req.user);
+    if (!userColumn) {
+      return res.status(403).json({ message: 'Notifications are not available for this account.' });
+    }
+
+    const { idColumn } = await getNotificationColumns();
+    const [result] = await pool.query(
+      `UPDATE notifications SET IsRead = 1
+        WHERE \`${idColumn}\` = ? AND \`${userColumn}\` = ?`,
+      [notificationId, req.user.id]
+    );
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: 'Notification not found.' });
+    }
+    res.status(200).json({ message: 'Notification marked as read' });
   } catch (error) {
-    console.error("MARK ONE READ ERROR:", error);
-    res.status(500).json({ message: "Database error" });
+    console.error('MARK ONE READ ERROR:', error);
+    res.status(500).json({ message: 'Could not update the notification.' });
   }
 };
 
 // --- MARK ALL AS READ ---
 exports.markAllAsRead = async (req, res) => {
-  const { storeId } = req.query;
-  const userRole = req.user.role;
-  const userId = req.user.id;
-
   try {
-    if (userRole === 'STAFF') {
-      if (!storeId) return res.status(400).json({ message: "Store ID is required for staff" });
-      await db.query(
-        'UPDATE Notifications SET IsRead = TRUE WHERE StoreID = ? AND IsRead = FALSE', 
-        [storeId]
-      );
-    } else {
-      await db.query(
-        'UPDATE Notifications SET IsRead = TRUE WHERE OwnerID = ? AND IsRead = FALSE', 
-        [userId]
-      );
+    const userColumn = await getUserColumn(req.user);
+    if (!userColumn) {
+      return res.status(403).json({ message: 'Notifications are not available for this account.' });
     }
-    
-    res.status(200).json({ message: "All notifications marked as read" });
+
+    await pool.query(
+      `UPDATE notifications SET IsRead = 1
+        WHERE \`${userColumn}\` = ? AND IsRead = 0 AND ${NOT_A_SETTING}`,
+      [req.user.id]
+    );
+    res.status(200).json({ message: 'All notifications marked as read' });
   } catch (error) {
-    console.error("MARK ALL READ ERROR:", error);
-    res.status(500).json({ message: "Database error" });
+    console.error('MARK ALL READ ERROR:', error);
+    res.status(500).json({ message: 'Could not update the notifications.' });
   }
 };

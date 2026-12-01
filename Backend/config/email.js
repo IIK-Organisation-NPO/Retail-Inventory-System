@@ -8,6 +8,13 @@ const transporter = nodemailer.createTransport({
   }
 });
 
+const escapeHtml = (value) =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
 const sendOTPEmail = async (email, otp) => {
   const mailOptions = {
     from: `"SpazaNet" <${process.env.EMAIL_USER}>`,
@@ -30,4 +37,28 @@ const sendOTPEmail = async (email, otp) => {
   }
 };
 
+// General notification email (used for the owner's notification preferences)
+const sendEmail = async (to, subject, message) => {
+  const mailOptions = {
+    from: `"SpazaNet" <${process.env.EMAIL_USER}>`,
+    to,
+    subject: `SpazaNet: ${subject}`,
+    text: message,
+    html: `
+      <h2>${escapeHtml(subject)}</h2>
+      <p>${escapeHtml(message).replace(/\n/g, '<br>')}</p>
+      <p style="color:#777;font-size:12px;">You can change how you receive notifications under Settings in SpazaNet.</p>
+    `
+  };
+
+  try {
+    await transporter.sendMail(mailOptions);
+    console.log(`📧 Notification email sent to ${to}`);
+  } catch (error) {
+    console.error("Error sending notification email:", error);
+    throw new Error("Failed to send email. Check backend server logs.");
+  }
+};
+
 module.exports = sendOTPEmail;
+module.exports.sendEmail = sendEmail;

@@ -65,7 +65,7 @@ const useSubmit = (onSave, onClose) => {
 /* =========================================================
    SHARED: POPUP SHELL
    ========================================================= */
-export const PopupShell = ({ title, onClose, children }) => {
+export const PopupShell = ({ title, onClose, children, headerAction, modalClassName = "" }) => {
   // Close on Escape and stop the page behind the popup from scrolling
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -85,9 +85,15 @@ export const PopupShell = ({ title, onClose, children }) => {
       className="sp-backdrop"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="sp-modal" role="dialog" aria-modal="true" aria-labelledby="sp-title">
+      <div
+        className={`sp-modal ${modalClassName}`.trim()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sp-title"
+      >
         <div className="sp-header">
           <h2 id="sp-title" className="sp-title">{title}</h2>
+          {headerAction}
           <button type="button" className="sp-close" aria-label="Close" onClick={onClose}>
             ×
           </button>

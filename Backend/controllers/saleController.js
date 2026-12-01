@@ -1,5 +1,6 @@
 // Backend/controllers/saleController.js
 const db = require("../config/db");
+const { notifyLowStockCrossings } = require("../services/ownerNotificationService");
 
 class SaleError extends Error {
   constructor(status, message, errors) {
@@ -60,14 +61,12 @@ exports.recordSale = async (req, res) => {
 
     const productIds = items.map((i) => i.productId).sort((a, b) => a - b);
 
-    // Lock stock rows
     const [stockRows] = await conn.query(
       `SELECT InventoryID, ProductID, Quantity FROM Inventory
        WHERE StoreID = ? AND ProductID IN (?) ORDER BY ProductID FOR UPDATE`,
       [storeId, productIds]
     );
 
-    // Get product prices
     const [productRows] = await conn.query(
       "SELECT ProductID, ProductName AS Name, SellingPrice FROM Products WHERE ProductID IN (?)",
       [productIds]
@@ -112,7 +111,6 @@ exports.recordSale = async (req, res) => {
       throw new SaleError(400, msg, { amountPaid: msg });
     }
 
-    // Insert into Sales
     const [saleResult] = await conn.query(
       `INSERT INTO Sales (StoreID, OwnerID, StaffID, TotalAmount, PaymentMethod, AmountPaid)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -120,7 +118,6 @@ exports.recordSale = async (req, res) => {
     );
     const saleId = saleResult.insertId;
 
-    // Insert into saleitems (plural — matches the actual table name)
     await conn.query(
       "INSERT INTO saleitems (SaleID, ProductID, Quantity, UnitPrice, Subtotal) VALUES ?",
       [
@@ -134,7 +131,6 @@ exports.recordSale = async (req, res) => {
       ]
     );
 
-    // Reduce stock and log movement
     for (const line of lines) {
       await conn.query(
         "UPDATE Inventory SET Quantity = Quantity - ?, UpdatedAt = NOW() WHERE InventoryID = ?",
@@ -156,6 +152,17 @@ exports.recordSale = async (req, res) => {
     }
 
     await conn.commit();
+
+    // Tell the store owner if this sale took any product down to its reorder level.
+    // This never blocks or breaks the response.
+    notifyLowStockCrossings(
+      storeId,
+      lines.map((l) => ({
+        productId: l.productId,
+        before: stockOf.get(l.productId).Quantity,
+      }))
+    ).catch((err) => console.error("LOW STOCK NOTIFY ERROR:", err.message));
+
     res.status(201).json({
       message: "Sale recorded successfully",
       saleId,
@@ -169,6 +176,172 @@ exports.recordSale = async (req, res) => {
     }
     console.error("RECORD SALE ERROR:", error);
     res.status(500).json({ message: "Failed to record sale. Nothing was saved." });
+  } finally {
+    conn.release();
+  }
+};
+
+// --- UPDATE AN EXISTING SALE (correction) ---
+exports.updateSale = async (req, res) => {
+  const saleId = Number(req.params.id);
+  const storeId = Number(req.body.storeId);
+  const { paymentMethod, amountPaid, items: rawItems, reason } = req.body;
+
+  if (!Number.isInteger(saleId) || saleId <= 0)
+    return res.status(400).json({ message: "Valid sale id is required" });
+  if (!Number.isInteger(storeId) || storeId <= 0)
+    return res.status(400).json({ message: "Valid storeId is required" });
+  if (!Array.isArray(rawItems) || rawItems.length === 0)
+    return res.status(400).json({ message: "At least one item is required" });
+  if (!["Cash", "Card", "Cash + Card"].includes(paymentMethod))
+    return res.status(400).json({ message: "Payment method must be Cash, Card, or Cash + Card" });
+  if (typeof amountPaid !== "number" || amountPaid < 0)
+    return res.status(400).json({ message: "Valid amountPaid is required" });
+  if (!reason || String(reason).trim().length === 0)
+    return res.status(400).json({ message: "A reason for the update is required" });
+
+  const role = String(req.user.role || "").trim().toUpperCase();
+  const ownerId = role === "OWNER" ? req.user.id : null;
+  const staffId = role === "STAFF" ? req.user.id : null;
+
+  const conn = await db.getConnection();
+  try {
+    const store = await getAuthorizedStore(conn, storeId, req.user);
+    if (!store) throw new SaleError(403, "You do not have access to this store");
+
+    await conn.beginTransaction();
+
+    const [existingRows] = await conn.query(
+      "SELECT SaleID, StoreID, TotalAmount, PaymentMethod, AmountPaid FROM Sales WHERE SaleID = ? AND StoreID = ? FOR UPDATE",
+      [saleId, storeId]
+    );
+    if (existingRows.length === 0)
+      throw new SaleError(404, "Sale not found in this store");
+    const existing = existingRows[0];
+
+    const [oldItems] = await conn.query(
+      "SELECT SaleItemID, ProductID, Quantity FROM saleitems WHERE SaleID = ? FOR UPDATE",
+      [saleId]
+    );
+
+    for (const old of oldItems) {
+      await conn.query(
+        "UPDATE Inventory SET Quantity = Quantity + ?, UpdatedAt = NOW() WHERE StoreID = ? AND ProductID = ?",
+        [old.Quantity, storeId, old.ProductID]
+      );
+    }
+
+    await conn.query("DELETE FROM saleitems WHERE SaleID = ?", [saleId]);
+
+    const productIds = rawItems
+      .map((i) => Number(i.productId))
+      .sort((a, b) => a - b);
+
+    const [productRows] = await conn.query(
+      "SELECT ProductID, ProductName AS Name, SellingPrice FROM Products WHERE ProductID IN (?)",
+      [productIds]
+    );
+    const productOf = new Map(productRows.map((r) => [r.ProductID, r]));
+
+    const [stockRows] = await conn.query(
+      "SELECT InventoryID, ProductID, Quantity FROM Inventory WHERE StoreID = ? AND ProductID IN (?) FOR UPDATE",
+      [storeId, productIds]
+    );
+    const stockOf = new Map(stockRows.map((r) => [r.ProductID, r]));
+
+    let totalCents = 0;
+    const lines = [];
+
+    for (const item of rawItems) {
+      const pid = Number(item.productId);
+      const qty = Number(item.quantity);
+      if (!Number.isInteger(pid) || pid <= 0)
+        throw new SaleError(400, "Invalid productId in items");
+      if (!Number.isInteger(qty) || qty <= 0)
+        throw new SaleError(400, "Invalid quantity in items");
+
+      const product = productOf.get(pid);
+      const stock = stockOf.get(pid);
+      if (!product || !stock)
+        throw new SaleError(404, `Product ${pid} is not stocked in this store`);
+      if (qty > stock.Quantity)
+        throw new SaleError(
+          409,
+          `Not enough stock for ${product.Name}. Only ${stock.Quantity} left.`
+        );
+
+      const unitCents = toCents(product.SellingPrice);
+      totalCents += unitCents * qty;
+      lines.push({
+        productId: pid,
+        quantity: qty,
+        inventoryId: stock.InventoryID,
+        unitPrice: unitCents / 100,
+      });
+    }
+
+    if (totalCents <= 0)
+      throw new SaleError(400, "The sale total must be more than R0.00");
+
+    const amountPaidCents = toCents(amountPaid);
+    if (paymentMethod === "Cash" && amountPaidCents < totalCents)
+      throw new SaleError(400, `Amount received must be at least ${rand(totalCents)}.`);
+    if (paymentMethod === "Card" && amountPaidCents !== totalCents)
+      throw new SaleError(400, `The card amount must match the sale total of ${rand(totalCents)}.`);
+
+    await conn.query(
+      "INSERT INTO saleitems (SaleID, ProductID, Quantity, UnitPrice, Subtotal) VALUES ?",
+      [
+        lines.map((l) => [
+          saleId,
+          l.productId,
+          l.quantity,
+          l.unitPrice,
+          l.unitPrice * l.quantity,
+        ]),
+      ]
+    );
+
+    for (const line of lines) {
+      await conn.query(
+        "UPDATE Inventory SET Quantity = Quantity - ?, UpdatedAt = NOW() WHERE InventoryID = ?",
+        [line.quantity, line.inventoryId]
+      );
+      await conn.query(
+        `INSERT INTO InventoryMovement
+           (StoreID, ProductID, OwnerID, StaffID, MovementType, Quantity, Reason)
+         VALUES (?, ?, ?, ?, 'Sale correction', ?, ?)`,
+        [
+          storeId,
+          line.productId,
+          ownerId,
+          staffId,
+          -line.quantity,
+          `Correction on sale #${saleId}: ${reason}`,
+        ]
+      );
+    }
+
+    await conn.query(
+      "UPDATE Sales SET TotalAmount = ?, PaymentMethod = ?, AmountPaid = ? WHERE SaleID = ?",
+      [totalCents / 100, paymentMethod, amountPaidCents / 100, saleId]
+    );
+
+    await conn.commit();
+    res.status(200).json({
+      message: "Sale updated successfully",
+      saleId,
+      total: totalCents / 100,
+      change: paymentMethod === "Cash" ? (amountPaidCents - totalCents) / 100 : 0,
+      originalTotal: Number(existing.TotalAmount),
+    });
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    if (error instanceof SaleError) {
+      return res.status(error.status).json({ message: error.message, errors: error.errors });
+    }
+    console.error("UPDATE SALE ERROR:", error);
+    res.status(500).json({ message: "Failed to update sale. Nothing was saved." });
   } finally {
     conn.release();
   }
@@ -204,7 +377,7 @@ exports.getSalesHistory = async (req, res) => {
     if (sales.length === 0) return res.status(200).json([]);
 
     const [itemRows] = await db.query(
-      `SELECT si.SaleID, si.ProductID, p.ProductName, si.Quantity
+      `SELECT si.SaleID, si.ProductID, p.ProductName, si.Quantity, si.UnitPrice
        FROM saleitems si
        JOIN Products p ON p.ProductID = si.ProductID
        WHERE si.SaleID IN (?)`,
@@ -218,6 +391,7 @@ exports.getSalesHistory = async (req, res) => {
         productId: row.ProductID,
         name: row.ProductName,
         quantity: row.Quantity,
+        price: Number(row.UnitPrice),
       });
     }
 

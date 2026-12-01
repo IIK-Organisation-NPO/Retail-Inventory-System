@@ -6,9 +6,10 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
+import { STORES, readSavedStoreId } from "../../data/stores";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
 import "../../Style/Staff/Staff_Sidebar.css";
@@ -25,7 +26,8 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
-  const userName = localStorage.getItem("userName") || (isStaff ? "Staff Member" : "Store Owner");
+  const userName =
+    localStorage.getItem("userName") || (isStaff ? "Staff Member" : "Store Owner");
   const hasToken = Boolean(token && token !== "undefined" && token !== "null");
 
   const [sales, setSales] = useState([]);
@@ -40,6 +42,12 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const [showPeriodPopup, setShowPeriodPopup] = useState(false);
   const [methodFilter, setMethodFilter] = useState("All methods");
   const [selectedSale, setSelectedSale] = useState(null);
+  const [selectedStore, setSelectedStore] = useState(() => {
+    const savedStoreId = readSavedStoreId(STORES);
+    return (
+      STORES.find((store) => String(store.id) === String(savedStoreId)) || STORES[0] || null
+    );
+  });
 
   // --- 1. LOAD REAL SALES FROM DB ---
   const fetchSales = useCallback(async () => {
@@ -51,7 +59,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to load sales");
 
-      // Backend row shape: { id, date, time, payment, total, cashier, items, itemsText }
+      // Backend row: { id, date, time, payment, total, cashier, items, itemsText }
       setSales(
         data.map((s) => ({
           id: String(s.id),
@@ -64,7 +72,8 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
             productId: it.productId,
             product: it.name,
             qty: it.quantity,
-            price: 0, // not returned by history endpoint — filled on receipt open if needed
+            // UnitPrice may be absent until the backend returns it
+            price: Number(it.price ?? it.UnitPrice ?? 0),
           })),
           itemsText: s.itemsText || "",
         }))
@@ -95,8 +104,8 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
       const matchesSale = !q || sale.id.toLowerCase().includes(q);
       const matchesStaff = !staffQ || sale.cashier.toLowerCase().includes(staffQ);
       const matchesPeriod = sale.date >= period.from && sale.date <= period.to;
-      const matchesMethod = methodFilter === "All methods" || sale.payment === methodFilter;
-      // Backend already scopes by store; for staff, show only their own sales
+      const matchesMethod =
+        methodFilter === "All methods" || sale.payment === methodFilter;
       const visibleToStaff = !isStaff || sale.cashier === userName;
       return matchesSale && matchesStaff && matchesPeriod && matchesMethod && visibleToStaff;
     });
@@ -131,17 +140,25 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   // --- 4. OPEN REAL RECEIPT ---
   const openReceipt = (sale) => {
     const recordedAt = new Date(`${sale.date}T${sale.time || "00:00"}:00`);
+    const hasCash = sale.payment === "Cash" || sale.payment.includes("Cash");
+    const hasCard = sale.payment === "Card" || sale.payment.includes("Card");
+
+    // We don't get the split between cash/card back from the history endpoint,
+    // so attribute the whole total to whichever method was used (or cash if both).
+    const cashPaid = hasCash ? sale.total : 0;
+    const cardPaid = !hasCash && hasCard ? sale.total : 0;
+
     setSelectedSale({
       saleId: sale.id,
       items: sale.items,
       total: sale.total,
       payment: sale.payment,
-      // history endpoint doesn't return these splits — infer from payment method
-      cashPaid: sale.payment === "Cash" ? sale.total : 0,
-      cardPaid: sale.payment === "Card" ? sale.total : 0,
-      cashReceived: sale.payment === "Cash" ? sale.total : 0,
+      cashPaid,
+      cardPaid,
+      cashReceived: cashPaid, // no change stored in history; show exact tender
       change: 0,
-      stockUpdated: [], // not available from history
+      cashier: sale.cashier,
+      storeName: selectedStore?.name ?? "",
       recordedAt,
     });
   };
@@ -161,7 +178,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
           <h1 className="so-page-title">{isStaff ? "My sales history" : "Sales history"}</h1>
           <div className="so-header-actions">
             <span className="sales-history-sync">Live</span>
-            <StoreOwner_StoreSwitcher readOnly />
+            <StoreOwner_StoreSwitcher onChange={setSelectedStore} />
             <StoreOwner_UserMenu
               name={userName}
               role={isStaff ? "Cashier" : "Store Owner"}
@@ -308,7 +325,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
       </main>
 
       {selectedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={selectedSale}
           onClose={() => setSelectedSale(null)}
           onNewSale={() => {

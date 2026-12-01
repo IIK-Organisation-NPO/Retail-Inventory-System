@@ -12,25 +12,68 @@ const TYPES = {
 
 const ROLE_ORDER = ['admin', 'owner', 'staff', 'supplier'];
 
+// ---------------------------------------------------------------------------
+// auditlog column discovery
+// The auditlog column names are read from the database once, so this file does
+// not break if they are called Admin_id, AdminID, etc.
+// ---------------------------------------------------------------------------
+const normalize = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+const SAFE_NAME = /^[A-Za-z0-9_]+$/;
+
+let auditColumnsCache = null;
+
+const getAuditColumns = async () => {
+  if (auditColumnsCache) return auditColumnsCache;
+
+  try {
+    const [rows] = await db.query('SHOW COLUMNS FROM auditlog');
+    const byKey = {};
+    rows.forEach((r) => {
+      if (SAFE_NAME.test(r.Field)) byKey[normalize(r.Field)] = r.Field;
+    });
+
+    auditColumnsCache = {
+      admin:       byKey.adminid    || null,
+      owner:       byKey.ownerid    || null,
+      staff:       byKey.staffid    || null,
+      supplier:    byKey.supplierid || null,
+      action:      byKey.action      || null,
+      description: byKey.description || null,
+      createdAt:   byKey.createdat   || null,
+    };
+    console.log('auditlog columns resolved:', auditColumnsCache);
+    return auditColumnsCache;
+  } catch (err) {
+    // Do not cache a failure, try again on the next request.
+    console.error('Could not read auditlog columns:', err.message);
+    return {
+      admin: null, owner: null, staff: null, supplier: null,
+      action: null, description: null, createdAt: null,
+    };
+  }
+};
+
 // Last sign-in comes from auditlog rows with Action = 'USER_LOGIN'.
 // Until the login controller writes those rows this is NULL for everyone.
-const lastSignIn = (auditColumn, idExpression) =>
-  `(SELECT MAX(al.CreatedAt) FROM auditlog al
-     WHERE al.Action = 'USER_LOGIN' AND al.${auditColumn} = ${idExpression})`;
+const lastSignIn = (cols, type, idExpression) => {
+  if (!cols[type] || !cols.action || !cols.createdAt) return 'NULL';
+  return `(SELECT MAX(al.${cols.createdAt}) FROM auditlog al
+            WHERE al.${cols.action} = 'USER_LOGIN' AND al.${cols[type]} = ${idExpression})`;
+};
 
-const QUERIES = {
+const buildQueries = (cols) => ({
   admin: `
     SELECT a.AdminID AS id, a.Name, a.Surname, a.Email, a.MobileNumber,
            a.IsActive, a.CreatedAt,
            NULL AS organizations,
-           ${lastSignIn('Admin_id', 'a.AdminID')} AS lastSignIn
+           ${lastSignIn(cols, 'admin', 'a.AdminID')} AS lastSignIn
       FROM admin a`,
   owner: `
     SELECT o.OwnerID AS id, o.Name, o.Surname, o.Email, o.MobileNumber,
            o.IsActive, o.CreatedAt,
            (SELECT GROUP_CONCAT(s.StoreName ORDER BY s.StoreName SEPARATOR '||')
               FROM stores s WHERE s.OwnerID = o.OwnerID) AS organizations,
-           ${lastSignIn('Owner_id', 'o.OwnerID')} AS lastSignIn
+           ${lastSignIn(cols, 'owner', 'o.OwnerID')} AS lastSignIn
       FROM owner o`,
   staff: `
     SELECT sf.StaffID AS id, sf.Name, sf.Surname, sf.Email, sf.MobileNumber,
@@ -39,15 +82,15 @@ const QUERIES = {
               FROM storeusers su
               JOIN stores st ON st.StoreID = su.StoreID
              WHERE su.StaffID = sf.StaffID AND su.IsActive = 1) AS organizations,
-           ${lastSignIn('Staff_id', 'sf.StaffID')} AS lastSignIn
+           ${lastSignIn(cols, 'staff', 'sf.StaffID')} AS lastSignIn
       FROM staff sf`,
   supplier: `
     SELECT sp.SupplierID AS id, sp.Name, sp.Surname, sp.Email, sp.MobileNumber,
            sp.IsActive, sp.CreatedAt,
            sp.CompanyName AS organizations,
-           ${lastSignIn('Supplier_id', 'sp.SupplierID')} AS lastSignIn
+           ${lastSignIn(cols, 'supplier', 'sp.SupplierID')} AS lastSignIn
       FROM supplier sp`,
-};
+});
 
 const mapUser = (type, r) => {
   const names = r.organizations ? String(r.organizations).split('||') : [];
@@ -87,6 +130,9 @@ const parseUserKey = (value) => {
 // GET /api/admin/users
 exports.listUsers = async (req, res) => {
   try {
+    const cols = await getAuditColumns();
+    const QUERIES = buildQueries(cols);
+
     const results = await Promise.all(
       ROLE_ORDER.map((type) => db.query(QUERIES[type]))
     );
@@ -113,6 +159,37 @@ exports.listUsers = async (req, res) => {
       debugCode: err && err.code,
       debugSql: err && err.sql,
     });
+  }
+};
+
+// Writes one auditlog row using whatever column names the table really has.
+// A failure here is logged but never blocks the status change.
+const writeAuditRow = async (conn, adminId, action, description) => {
+  try {
+    const cols = await getAuditColumns();
+    if (!cols.action) {
+      console.error('Audit row skipped: no Action column found in auditlog.');
+      return;
+    }
+
+    const names = [cols.action];
+    const values = [action];
+
+    if (cols.admin) {
+      names.push(cols.admin);
+      values.push(adminId);
+    }
+    if (cols.description) {
+      names.push(cols.description);
+      values.push(description);
+    }
+
+    await conn.query(
+      `INSERT INTO auditlog (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
+      values
+    );
+  } catch (auditErr) {
+    console.error('ADMIN USER STATUS AUDIT ROW ERROR:', auditErr.message);
   }
 };
 
@@ -177,10 +254,7 @@ exports.updateUserStatus = async (req, res) => {
       [status === 'Active' ? 1 : 0, id]
     );
 
-    await conn.query(
-      'INSERT INTO auditlog (Admin_id, Action, Description) VALUES (?, ?, ?)',
-      [req.user.id, action, description]
-    );
+    await writeAuditRow(conn, req.user.id, action, description);
 
     await conn.commit();
 

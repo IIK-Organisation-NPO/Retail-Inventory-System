@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { notifyLowStockCrossings } = require("../services/ownerNotificationService");
 
 // Checks the store belongs to the signed-in owner. Returns the store row or null.
 const getOwnedStore = async (conn, storeId, ownerId) => {
@@ -86,6 +87,13 @@ exports.recordMovement = async (req, res) => {
     );
 
     await conn.commit();
+
+    // Tell the owner if this change took the product down to its reorder level.
+    // This never blocks or breaks the response.
+    notifyLowStockCrossings(storeId, [{ productId, before: current }]).catch((err) =>
+      console.error("LOW STOCK NOTIFY ERROR:", err.message)
+    );
+
     res.status(201).json({ message: "Stock movement recorded", newOnHand: newQty });
   } catch (error) {
     await conn.rollback().catch(() => {});

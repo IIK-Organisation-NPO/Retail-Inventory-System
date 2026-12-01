@@ -1,0 +1,95 @@
+// Backend/controllers/ownerSettingsController.js
+const db = require('../config/db');
+const {
+  EVENTS,
+  SETTING_PREFIX,
+  getNotificationColumns,
+  loadOwnerPreferences,
+} = require('../services/ownerNotificationService');
+
+// Works whether config/db exports a callback pool or a promise pool
+const pool = typeof db.promise === 'function' ? db.promise() : db;
+
+const CHANNEL_LABELS = { app: 'in the app', email: 'by email' };
+
+// GET /api/settings
+const getSettings = async (req, res) => {
+  try {
+    return res.json(await loadOwnerPreferences(req.user.id));
+  } catch (err) {
+    console.error('getSettings error:', err.message);
+    return res.status(500).json({ message: 'Could not load your settings.' });
+  }
+};
+
+// PUT /api/settings
+// Body: { lowStock: { app, email }, supplierQuote: { app, email }, ... }
+const saveSettings = async (req, res) => {
+  try {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ message: 'No preferences were sent.' });
+    }
+
+    // Check everything first, so nothing is saved if one choice is wrong
+    const choices = [];
+    for (const event of EVENTS) {
+      const sent = body[event.id];
+      if (!sent || typeof sent !== 'object') {
+        return res.status(400).json({ message: `Missing settings for "${event.label}".` });
+      }
+
+      const choice = {};
+      for (const channel of ['app', 'email']) {
+        if (event.available[channel]) {
+          if (typeof sent[channel] !== 'boolean') {
+            return res.status(400).json({
+              message: `Choose On or Off for "${event.label}" ${CHANNEL_LABELS[channel]}.`,
+            });
+          }
+          choice[channel] = sent[channel];
+        } else {
+          choice[channel] = false;
+        }
+      }
+
+      choices.push({
+        type: `${SETTING_PREFIX}${event.key}`,
+        message: JSON.stringify({ inApp: choice.app, email: choice.email }),
+      });
+    }
+
+    const ownerId = req.user.id;
+    const { ownerColumn, idColumn } = await getNotificationColumns();
+
+    for (const choice of choices) {
+      const [existing] = await pool.query(
+        `SELECT \`${idColumn}\` AS id
+           FROM notifications
+          WHERE \`${ownerColumn}\` = ? AND NotificationType = ?
+          ORDER BY \`${idColumn}\` LIMIT 1`,
+        [ownerId, choice.type]
+      );
+
+      if (existing.length > 0) {
+        await pool.query(
+          `UPDATE notifications SET Message = ?, IsRead = 1 WHERE \`${idColumn}\` = ?`,
+          [choice.message, existing[0].id]
+        );
+      } else {
+        await pool.query(
+          `INSERT INTO notifications (\`${ownerColumn}\`, Title, Message, NotificationType, IsRead)
+           VALUES (?, 'Notification setting', ?, ?, 1)`,
+          [ownerId, choice.message, choice.type]
+        );
+      }
+    }
+
+    return res.json(await loadOwnerPreferences(ownerId));
+  } catch (err) {
+    console.error('saveSettings error:', err.message);
+    return res.status(500).json({ message: 'Could not save your settings.' });
+  }
+};
+
+module.exports = { getSettings, saveSettings };

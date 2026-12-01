@@ -6,6 +6,12 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 
+// Change this if your project keeps the API address in an env variable or helper file
+const API_BASE = "http://localhost:5000/api";
+
+const UNREACHABLE_MESSAGE =
+  "Could not reach the server. Check that the backend is running on port 5000.";
+
 // Events and the channels each one supports. A channel set to null is "Not available".
 const EVENTS = [
   { id: "lowStock", label: "Low stock" },
@@ -19,7 +25,7 @@ const CHANNELS = [
   { id: "email", label: "By email" },
 ];
 
-// Used as a fallback if the database is empty or fails to load
+// Used as a fallback for anything the server does not send
 const DEFAULT_PREFERENCES = {
   lowStock: { app: true, email: true },
   supplierQuote: { app: true, email: false },
@@ -28,6 +34,27 @@ const DEFAULT_PREFERENCES = {
 };
 
 const TOAST_MS = 3000;
+
+// Reads the response as JSON, or returns null if the server sent something else (like an HTML error page)
+const readJson = async (response) => {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+};
+
+// Makes sure every event has both channels, whatever the server sent
+const withDefaults = (data) => {
+  const merged = {};
+  EVENTS.forEach((event) => {
+    merged[event.id] = {
+      ...DEFAULT_PREFERENCES[event.id],
+      ...(data?.[event.id] || {}),
+    };
+  });
+  return merged;
+};
 
 const samePreferences = (a, b) =>
   EVENTS.every((event) => CHANNELS.every((channel) => a[event.id]?.[channel.id] === b[event.id]?.[channel.id]));
@@ -50,7 +77,7 @@ const StoreOwner_Settings = () => {
   const [saved, setSaved] = useState(DEFAULT_PREFERENCES);
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [toast, setToast] = useState("");
-  
+
   // Network state
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -60,28 +87,43 @@ const StoreOwner_Settings = () => {
 
   // --- 1. FETCH SETTINGS FROM BACKEND ---
   useEffect(() => {
+    let cancelled = false;
+
     const fetchSettings = async () => {
-      if (!token) return;
-      
-      try {
-        const response = await fetch("http://localhost:5000/api/settings", {
-          headers: { "Authorization": `Bearer ${token}` }
-        });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-          setSaved(data);
-          setPreferences(data);
-        }
-      } catch (err) {
-        setError("Failed to connect to the server.");
-      } finally {
+      if (!token) {
         setLoading(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API_BASE}/settings`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        const data = await readJson(response);
+        if (cancelled) return;
+
+        if (response.ok && data) {
+          const loaded = withDefaults(data);
+          setSaved(loaded);
+          setPreferences(loaded);
+        } else {
+          setError(
+            data?.message ||
+              `Could not load your preferences (server status ${response.status}). Restart the backend and try again.`
+          );
+        }
+      } catch {
+        if (!cancelled) setError(UNREACHABLE_MESSAGE);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchSettings();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const isDirty = !samePreferences(preferences, saved);
@@ -106,22 +148,28 @@ const StoreOwner_Settings = () => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:5000/api/settings", {
+      const response = await fetch(`${API_BASE}/settings`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(preferences)
+        body: JSON.stringify(preferences),
       });
 
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to save preferences");
+      const data = await readJson(response);
+      if (!response.ok || !data) {
+        throw new Error(
+          data?.message || `Failed to save preferences (server status ${response.status}).`
+        );
+      }
 
-      setSaved(preferences);
+      const result = withDefaults(data);
+      setSaved(result);
+      setPreferences(result);
       setToast("Your notification preferences were saved.");
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof TypeError ? UNREACHABLE_MESSAGE : err.message);
     } finally {
       setSaving(false);
     }
@@ -131,7 +179,7 @@ const StoreOwner_Settings = () => {
     return (
       <div className="so-layout">
         <StoreOwnerSidebar />
-        <main className="so-main" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+        <main className="so-main" style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh" }}>
           <p>Loading settings...</p>
         </main>
       </div>
@@ -140,7 +188,7 @@ const StoreOwner_Settings = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">
@@ -157,7 +205,10 @@ const StoreOwner_Settings = () => {
           <p className="ns-subtitle">Choose how you hear about each event.</p>
 
           {error && (
-            <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px', fontSize: '14px' }}>
+            <div
+              role="alert"
+              style={{ color: "red", backgroundColor: "#ffebee", padding: "10px", borderRadius: "5px", marginBottom: "15px", fontSize: "14px" }}
+            >
               {error}
             </div>
           )}
@@ -198,10 +249,14 @@ const StoreOwner_Settings = () => {
             </table>
           </div>
 
-          <button 
-            type="button" 
-            className="ns-save" 
-            onClick={handleSave} 
+          <p className="ns-subtitle">
+            Emails are sent to the email address on your profile, and only once that email is verified.
+          </p>
+
+          <button
+            type="button"
+            className="ns-save"
+            onClick={handleSave}
             disabled={!isDirty || saving}
           >
             {saving ? "Saving..." : "Save preferences"}
