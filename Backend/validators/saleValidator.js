@@ -1,4 +1,4 @@
-const METHODS = ["Cash", "Card"];
+const METHODS = ["Cash", "Card", "Cash + Card"];
 const MAX_QTY = 100000;
 const MAX_LINES = 100;
 
@@ -13,7 +13,7 @@ exports.validateSale = (body) => {
     errors.storeId = "Valid store is required";
 
   if (!METHODS.includes(paymentMethod))
-    errors.paymentMethod = "Payment method must be Cash or Card";
+    errors.paymentMethod = "Payment method must be Cash, Card, or Cash + Card";
 
   // Items: same product on several lines is merged into one
   const merged = new Map();

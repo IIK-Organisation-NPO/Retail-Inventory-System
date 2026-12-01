@@ -166,9 +166,9 @@ const StoreOwner_Sell = () => {
       const payload = {
         storeId: Number(storeId),
         paymentMethod: paymentMethods || payment,
+        amountPaid: (cashPaid + cardPaid) / 100,
         items: cart.map(item => ({
           productId: item.productId,
-          price: item.price,
           quantity: item.qty
         }))
       };

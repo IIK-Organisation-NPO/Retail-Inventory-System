@@ -230,12 +230,27 @@ const processLogin = async (user, actualRole, providedPassword, res) => {
 
     // Determine the correct ID column for the database based on the role
     let idColumn = 'OwnerID';
-    if (actualRole === 'STAFF') idColumn = 'StaffID';
-    if (actualRole === 'ADMIN') idColumn = 'AdminID';
-    if (actualRole === 'SUPPLIER') idColumn = 'SupplierID';
+    let auditColumn = 'Owner_id';
+    if (actualRole === 'STAFF') {
+      idColumn = 'StaffID';
+      auditColumn = 'Staff_id';
+    }
+    if (actualRole === 'ADMIN') {
+      idColumn = 'AdminID';
+      auditColumn = 'Admin_id';
+    }
+    if (actualRole === 'SUPPLIER') {
+      idColumn = 'SupplierID';
+      auditColumn = 'Supplier_id';
+    }
     if (actualRole === 'OWNER') idColumn = 'OwnerID';
 
     const userId = user[idColumn]; 
+
+    await db.query(
+      `INSERT INTO auditlog (${auditColumn}, Action, Description) VALUES (?, 'USER_LOGIN', ?)`,
+      [userId, `Successful login for ${actualRole.toLowerCase()} account`]
+    );
 
     // Create the Session in the Database
     const [sessionResult] = await db.query(
@@ -274,7 +289,8 @@ const processLogin = async (user, actualRole, providedPassword, res) => {
 
 // --- LOGIN ---
 exports.login = async (req, res) => {
-  const { email: identifier, password, role } = req.body;
+  const { email: rawIdentifier, password, role } = req.body || {};
+  const identifier = typeof rawIdentifier === 'string' ? rawIdentifier.trim() : '';
   
   if (!identifier || !password) {
     return res.status(400).json({ message: "Please enter both your email/mobile number and password." });

@@ -143,7 +143,7 @@ const StaffSell = () => {
     }
 
     // Build the payload the backend expects (see saleController.recordSale)
-    const paymentMethod = cashPaid > 0 && cardPaid > 0 ? "Mixed" : cashPaid > 0 ? "Cash" : "Card";
+    const paymentMethod = cashPaid > 0 && cardPaid > 0 ? "Cash + Card" : cashPaid > 0 ? "Cash" : "Card";
     const amountPaidCents = cashPaid + cardPaid;
 
     setSubmitting(true);
