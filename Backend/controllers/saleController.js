@@ -180,8 +180,14 @@ exports.getSalesHistory = async (req, res) => {
               DATE_FORMAT(s.SaleDate, '%H:%i') AS time,
               s.PaymentMethod AS payment,
               s.TotalAmount AS total,
+              str.StoreName AS storeName,
+              str.RegistrationNumber AS storeRegistration,
+              str.Address AS storeAddress,
+              str.ContactNumber AS storePhone,
+              str.Email AS storeEmail,
               COALESCE(CONCAT(st.Name, ' ', st.Surname), CONCAT(o.Name, ' ', o.Surname)) AS cashier
        FROM Sales s
+       JOIN Stores str ON str.StoreID = s.StoreID
        LEFT JOIN Staff st ON st.StaffID = s.StaffID
        LEFT JOIN Owner o ON o.OwnerID = s.OwnerID
        WHERE s.StoreID = ? ${staffCondition}
@@ -260,8 +266,14 @@ exports.getSaleById = async (req, res) => {
     const [sales] = await db.query(
       `SELECT s.*, 
               DATE_FORMAT(s.SaleDate, '%Y-%m-%d') as date,
-              DATE_FORMAT(s.SaleDate, '%H:%i') as time
+              DATE_FORMAT(s.SaleDate, '%H:%i') as time,
+              str.StoreName AS storeName,
+              str.RegistrationNumber AS storeRegistration,
+              str.Address AS storeAddress,
+              str.ContactNumber AS storePhone,
+              str.Email AS storeEmail
        FROM Sales s
+       JOIN Stores str ON str.StoreID = s.StoreID
        WHERE s.SaleID = ?`,
       [saleId]
     );
@@ -359,9 +371,9 @@ exports.updateSale = async (req, res) => {
 
       newTotalCents += toCents(product.SellingPrice) * item.quantity;
 
-      // Insert new SaleItem
+      // Insert new SaleItem (Fixed table name from SaleItem to SalesItem)
       await conn.query(
-        "INSERT INTO SaleItem (SaleID, ProductID, Quantity) VALUES (?, ?, ?)", 
+        "INSERT INTO SalesItem (SaleID, ProductID, Quantity) VALUES (?, ?, ?)", 
         [saleId, item.productId, item.quantity]
       );
 

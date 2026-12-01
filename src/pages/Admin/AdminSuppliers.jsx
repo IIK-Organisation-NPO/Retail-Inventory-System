@@ -14,9 +14,11 @@ const STATUS_OPTIONS = ["All statuses", "Approved", "Pending", "Suspended", "Rej
 const CATEGORY_OPTIONS = ["All categories", "Groceries", "Drinks", "Snacks", "Household"];
 
 const AdminSuppliers = () => {
-  const [suppliers, setSuppliers] = useState(() =>
-    applyAdminApprovalStatusOverrides("suppliers", INITIAL_SUPPLIERS)
-  );
+  const [suppliers, setSuppliers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
@@ -29,25 +31,34 @@ const AdminSuppliers = () => {
 
   // --- 1. FETCH REAL DATA ON LOAD ---
   useEffect(() => {
+    let cancelled = false;
     const fetchSuppliers = async () => {
+      await Promise.resolve();
       try {
         const token = localStorage.getItem("token");
+        if (!token) throw new Error("Please log in again.");
         const response = await fetch("http://localhost:5000/api/admin/suppliers", {
-          headers: { Authorization: `Bearer ${token}` }
+          headers: { Authorization: `Bearer ${token}` },
         });
-        
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || "Failed to load suppliers.");
-        
-        setSuppliers(data);
+        if (!Array.isArray(data)) throw new Error("The suppliers response was invalid.");
+
+        if (!cancelled) {
+          setSuppliers(applyAdminApprovalStatusOverrides("suppliers", data));
+          setLoadError("");
+        }
       } catch (err) {
-        setError(err.message);
+        if (!cancelled) setLoadError(err.message || "Failed to load suppliers.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchSuppliers();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const selectedSupplierId = searchParams.get("supplier");
@@ -71,27 +82,58 @@ const AdminSuppliers = () => {
     setRejectMessage("");
     setSuspendReason("Other");
     setSuspendNote("");
+    setActionError("");
   };
 
-  const closeDialog = () => setDialog(null);
+  const closeDialog = () => {
+    setDialog(null);
+    setActionError("");
+  };
 
   // --- 2. UPDATE STATUS IN DATABASE ---
   const updateSupplierStatus = async (nextStatus, action, detail) => {
-    if (!dialog) return;
-
-    const supplier = suppliers.find((item) => item.id === dialog.supplierId);
-    if (supplier) updateAdminApprovalStatus("suppliers", supplier, nextStatus);
-
-    setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
-      supplier.id === dialog.supplierId
-        ? {
-          ...supplier,
-          status: nextStatus,
-          history: [{ title: action, detail }, ...supplier.history],
+    if (!dialog || submitting) return;
+    setSubmitting(true);
+    setActionError("");
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Please log in again.");
+      const response = await fetch(
+        `http://localhost:5000/api/admin/suppliers/${dialog.supplierId}/status`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: nextStatus, action, detail }),
         }
-        : supplier
-    )));
-    closeDialog();
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to update supplier status.");
+
+      const supplier = suppliers.find((item) => item.id === dialog.supplierId);
+      if (supplier) {
+        const statusForCounts = supplier.status === "Pending"
+          ? { ...supplier, status: "Pending approval" }
+          : supplier;
+        updateAdminApprovalStatus("suppliers", statusForCounts, nextStatus);
+      }
+      setSuppliers((currentSuppliers) => currentSuppliers.map((item) => (
+        item.id === dialog.supplierId
+          ? {
+            ...item,
+            status: nextStatus,
+            history: [{ title: action, detail, date: new Date().toISOString() }, ...(item.history || [])],
+          }
+          : item
+      )));
+      closeDialog();
+    } catch (err) {
+      setActionError(err.message || "Failed to update supplier status.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const exportSuppliers = () => {
@@ -135,13 +177,14 @@ const AdminSuppliers = () => {
 
   // Loading & Error States
   if (loading) return <div style={{ padding: 50 }}>Loading suppliers...</div>;
-  if (error) return <div style={{ padding: 50, color: 'red' }}>{error}</div>;
+  if (loadError) return <div style={{ padding: 50, color: "red" }} role="alert">{loadError}</div>;
 
   return (
     <div className="admin-stores-layout">
       <AdminSidebar />
 
       <main className="admin-stores-main">
+        {actionError && <p role="alert" style={{ color: "#c62828" }}>{actionError}</p>}
         {selectedSupplier ? (
           <>
             <header className="admin-stores-header">
@@ -361,6 +404,7 @@ const AdminSuppliers = () => {
           {dialog.type === "approve" && (
             <section className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title">
               <SupplierModalHeader title="Approve supplier?" onClose={closeDialog} />
+              {actionError && <p role="alert" style={{ color: "#c62828" }}>{actionError}</p>}
               <p className="admin-store-modal-copy">
                 Approve {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name}? The supplier can then sign in and respond to procurement requests.
               </p>
@@ -370,8 +414,9 @@ const AdminSuppliers = () => {
                   type="button"
                   className="admin-store-action-button admin-store-approve-button"
                   onClick={() => updateSupplierStatus("Approved", "Approved", "Supplier approved")}
+                  disabled={submitting}
                 >
-                  Approve supplier
+                  {submitting ? "Saving…" : "Approve supplier"}
                 </button>
                 <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
                   Cancel
@@ -383,6 +428,7 @@ const AdminSuppliers = () => {
           {dialog.type === "reject" && (
             <form className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title" onSubmit={submitRejection}>
               <SupplierModalHeader title="Reject application" onClose={closeDialog} />
+              {actionError && <p role="alert" style={{ color: "#c62828" }}>{actionError}</p>}
               <label className="admin-store-modal-field">
                 Reason
                 <select value={rejectReason} onChange={(event) => setRejectReason(event.target.value)}>
@@ -398,8 +444,8 @@ const AdminSuppliers = () => {
               </label>
               <p className="admin-store-modal-note">The applicant sees this message and can send the application again.</p>
               <div className="admin-store-modal-actions">
-                <button type="submit" className="admin-store-action-button admin-store-suspend-button">
-                  Reject application
+                <button type="submit" className="admin-store-action-button admin-store-suspend-button" disabled={submitting}>
+                  {submitting ? "Saving…" : "Reject application"}
                 </button>
                 <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
                   Cancel
@@ -411,6 +457,7 @@ const AdminSuppliers = () => {
           {dialog.type === "suspend" && (
             <form className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title" onSubmit={submitSuspension}>
               <SupplierModalHeader title="Suspend this supplier?" onClose={closeDialog} />
+              {actionError && <p role="alert" style={{ color: "#c62828" }}>{actionError}</p>}
               <p className="admin-store-modal-copy">
                 Suspending {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name} stops its account users from signing in.
               </p>
@@ -428,8 +475,8 @@ const AdminSuppliers = () => {
                 <textarea value={suspendNote} onChange={(event) => setSuspendNote(event.target.value)} />
               </label>
               <div className="admin-store-modal-actions">
-                <button type="submit" className="admin-store-action-button admin-store-suspend-button">
-                  Suspend supplier
+                <button type="submit" className="admin-store-action-button admin-store-suspend-button" disabled={submitting}>
+                  {submitting ? "Saving…" : "Suspend supplier"}
                 </button>
                 <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
                   Cancel

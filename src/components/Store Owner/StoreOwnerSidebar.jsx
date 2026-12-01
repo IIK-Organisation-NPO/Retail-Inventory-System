@@ -1,6 +1,6 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import {
   getUnreadStoreOwnerNotificationCount,
   STORE_OWNER_NOTIFICATIONS_CHANGED,
@@ -22,7 +22,34 @@ const NAV_ITEMS = [
 ];
 
 const StoreOwnerSidebar = () => {
+  const navigate = useNavigate();
   const [notificationCount, setNotificationCount] = useState(getUnreadStoreOwnerNotificationCount);
+
+  const handleLogout = async () => {
+    const token = localStorage.getItem("token");
+    try {
+      if (token) {
+        const response = await fetch("http://localhost:5000/api/auth/logout", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          console.error("Logout request failed:", data.message || response.statusText);
+        }
+      }
+    } catch (error) {
+      console.error("Could not revoke the session during logout:", error);
+    } finally {
+      localStorage.removeItem("token");
+      localStorage.removeItem("role");
+      localStorage.removeItem("userName");
+      localStorage.removeItem("userSurname");
+      localStorage.removeItem("activeStoreId");
+      localStorage.removeItem("spazanet.selectedStoreId");
+      navigate("/login/store-owner-staff");
+    }
+  };
 
   useEffect(() => {
     const updateNotificationCount = () => {
@@ -67,7 +94,8 @@ const StoreOwnerSidebar = () => {
 
       {/* Logout Section (Pinned to the bottom) */}
       <div style={{ marginTop: 'auto', padding: '20px', borderTop: '1px solid #eee' }}>
-        <button 
+        <button
+          type="button"
           onClick={handleLogout}
           style={{ 
             width: '100%', 

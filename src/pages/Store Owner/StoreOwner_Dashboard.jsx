@@ -10,6 +10,15 @@ import formatRand from "../../utils/formatRand";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
+const DEFAULT_STATS = {
+  todaySales: 0,
+  todayTransactions: 0,
+  inventoryValue: 0,
+  productCount: 0,
+  lowStockCount: 0,
+  openRequests: 0,
+};
+const DEFAULT_ALERTS = { lowStockCount: 0, newQuotesCount: 0 };
 
 const apiGet = async (path, token) => {
   const response = await fetch(`${API}${path}`, {
@@ -102,7 +111,28 @@ const Dashboard = () => {
       try {
         const data = await apiGet(`/owner/dashboard?storeId=${encodeURIComponent(storeId)}`, token);
         if (!cancelled) {
-          setDashboard(data.dashboardData);
+          const dashboardData = data && data.dashboardData;
+          if (
+            !dashboardData ||
+            typeof dashboardData !== "object" ||
+            Array.isArray(dashboardData) ||
+            !dashboardData.stats ||
+            typeof dashboardData.stats !== "object" ||
+            Array.isArray(dashboardData.stats)
+          ) {
+            throw new Error("Dashboard data is missing or invalid in the server response.");
+          }
+
+          setDashboard({
+            ...dashboardData,
+            stats: { ...DEFAULT_STATS, ...dashboardData.stats },
+            alerts: { ...DEFAULT_ALERTS, ...dashboardData.alerts },
+            salesData: Array.isArray(dashboardData.salesData) ? dashboardData.salesData : [],
+            topSelling: Array.isArray(dashboardData.topSelling) ? dashboardData.topSelling : [],
+            lowStock: Array.isArray(dashboardData.lowStock) ? dashboardData.lowStock : [],
+            procurement: Array.isArray(dashboardData.procurement) ? dashboardData.procurement : [],
+            staff: Array.isArray(dashboardData.staff) ? dashboardData.staff : [],
+          });
           setFetchError("");
           setStoreLogo(readStoreLogo(storeId));
         }
@@ -139,8 +169,12 @@ const Dashboard = () => {
     );
   }
 
-  const { stats, salesData, topSelling, lowStock, procurement } = dashboard;
-  const alerts = dashboard.alerts || { lowStockCount: 0, newQuotesCount: 0 };
+  const stats = { ...DEFAULT_STATS, ...dashboard.stats };
+  const alerts = { ...DEFAULT_ALERTS, ...dashboard.alerts };
+  const salesData = Array.isArray(dashboard.salesData) ? dashboard.salesData : [];
+  const topSelling = Array.isArray(dashboard.topSelling) ? dashboard.topSelling : [];
+  const lowStock = Array.isArray(dashboard.lowStock) ? dashboard.lowStock : [];
+  const procurement = Array.isArray(dashboard.procurement) ? dashboard.procurement : [];
   const staff = [...(dashboard.staff || []), ...addedStaff];
   const avgSale = stats.todayTransactions > 0 ? stats.todaySales / stats.todayTransactions : 0;
   const today = new Date().toLocaleDateString("en-ZA", {

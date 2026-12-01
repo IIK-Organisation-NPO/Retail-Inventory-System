@@ -92,8 +92,6 @@ const LoginStoreOwnerStaff = () => {
       localStorage.setItem("userName", data.user.name);
       localStorage.setItem("userSurname", data.user.surname || "");
 
-      alert(`Welcome back, ${data.user.name}!`);
-      
       // Route based on whether they are an Owner or Staff
       if (data.role === "STAFF") {
         navigate("/staff/dashboard"); // Make sure this route exists for staff

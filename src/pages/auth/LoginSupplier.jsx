@@ -115,8 +115,6 @@ const LoginSupplier = () => {
       localStorage.setItem("userEmail", data.user.email || "");
       localStorage.setItem("companyName", data.user.companyName || "");
 
-      alert(`Welcome back, ${data.user.name}!`);
-      
       // Redirect to the Supplier Dashboard
       navigate("/supplier/dashboard"); 
       

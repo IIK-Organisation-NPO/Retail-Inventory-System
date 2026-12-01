@@ -4,6 +4,18 @@
   align-items: stretch;
 }
 
+.staff-sale-recorded-logo {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.staff-sale-recorded-logo img {
+  max-width: 120px;
+  max-height: 72px;
+  object-fit: contain;
+}
+
 .staff-sale-recorded-check {
   display: grid;
   width: 48px;

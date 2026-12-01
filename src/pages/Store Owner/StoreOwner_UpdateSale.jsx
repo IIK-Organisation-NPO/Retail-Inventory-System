@@ -12,6 +12,9 @@ const StoreOwner_UpdateSale = () => {
   const navigate = useNavigate();
   const { saleId } = useParams();
   const token = localStorage.getItem("token");
+  const storeId = localStorage.getItem("activeStoreId") || "";
+  const normalizedSaleId = String(saleId || "").replace(/^(?:SAL|SALE|S)-/i, "");
+  const isValidSaleId = /^\d+$/.test(normalizedSaleId);
 
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
@@ -28,31 +31,70 @@ const StoreOwner_UpdateSale = () => {
 
   // 1. Fetch products and the sale to edit
   useEffect(() => {
-    if (!token || !saleId) return;
+    let cancelled = false;
 
     const fetchData = async () => {
+      if (!token) {
+        setError("Please log in again.");
+        setLoading(false);
+        return;
+      }
+      if (!isValidSaleId) {
+        setError("The sale ID is invalid.");
+        setLoading(false);
+        return;
+      }
+
       try {
         setLoading(true);
+        setError("");
         const headers = { Authorization: `Bearer ${token}` };
+        let activeStoreId = storeId;
 
-        // Fetch products
-        const prodRes = await fetch("http://localhost:5000/api/products?storeId=1", { headers });
-        const prodData = await prodRes.json();
-        if (prodRes.ok) {
-          setProducts(prodData.map(p => ({
-            id: p.ProductID,
-            product: p.Name,
-            price: Number(p.SellingPrice),
-            onHand: Number(p.OnHand),
-            barcode: p.Barcode,
-          })));
+        if (!activeStoreId) {
+          const storesRes = await fetch("http://localhost:5000/api/stores/my-stores", { headers });
+          const storesData = await storesRes.json().catch(() => null);
+          if (!storesRes.ok) {
+            throw new Error(storesData?.message || "Failed to load your stores.");
+          }
+          if (!Array.isArray(storesData) || !storesData.length) {
+            throw new Error("No active store is available for this account.");
+          }
+          activeStoreId = String(storesData[0].StoreID);
+          localStorage.setItem("activeStoreId", activeStoreId);
         }
 
-        // Fetch the specific sale
-        const saleRes = await fetch(`http://localhost:5000/api/sales/${saleId}`, { headers });
-        const saleData = await saleRes.json();
-        
-        if (!saleRes.ok) throw new Error(saleData.message || "Failed to load sale");
+        const [prodRes, saleRes] = await Promise.all([
+          fetch(`http://localhost:5000/api/products?storeId=${encodeURIComponent(activeStoreId)}`, { headers }),
+          fetch(`http://localhost:5000/api/sales/${encodeURIComponent(normalizedSaleId)}`, { headers }),
+        ]);
+        const [prodData, saleData] = await Promise.all([
+          prodRes.json().catch(() => null),
+          saleRes.json().catch(() => null),
+        ]);
+
+        if (!prodRes.ok) {
+          throw new Error(prodData?.message || "Failed to load products.");
+        }
+        if (!Array.isArray(prodData)) {
+          throw new Error("The products response was invalid.");
+        }
+        if (!saleRes.ok) {
+          throw new Error(saleData?.message || "Failed to load sale.");
+        }
+        if (!saleData?.sale || !Array.isArray(saleData.items)) {
+          throw new Error("The sale response was invalid.");
+        }
+
+        if (cancelled) return;
+
+        setProducts(prodData.map((product) => ({
+          id: product.ProductID,
+          product: product.Name,
+          price: Number(product.SellingPrice),
+          onHand: Number(product.OnHand),
+          barcode: product.Barcode || "",
+        })));
 
         // Populate the cart
         const loadedCart = saleData.items.map(item => ({
@@ -65,14 +107,19 @@ const StoreOwner_UpdateSale = () => {
         setOriginalTotal(Number(saleData.sale.TotalAmount));
 
       } catch (err) {
-        setError(err.message);
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load sale details.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchData();
-  }, [saleId, token]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isValidSaleId, normalizedSaleId, saleId, storeId, token]);
 
   const total = Math.round(
     cart.reduce((sum, item) => {
@@ -121,7 +168,7 @@ const StoreOwner_UpdateSale = () => {
 
     setSubmitting(true);
     try {
-      const response = await fetch(`http://localhost:5000/api/sales/${saleId}`, {
+      const response = await fetch(`http://localhost:5000/api/sales/${encodeURIComponent(normalizedSaleId)}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -143,7 +190,7 @@ const StoreOwner_UpdateSale = () => {
 
       // Show success popup with the new totals
       setUpdatedSale({
-        saleId: saleId,
+        saleId: normalizedSaleId,
         items: cart.map((item) => {
           const product = products.find((entry) => entry.id === item.productId);
           return { ...product, qty: item.qty };
@@ -163,7 +210,7 @@ const StoreOwner_UpdateSale = () => {
 
   if (loading) return <div style={{ padding: "50px" }}>Loading sale details...</div>;
 
-  const displaySaleId = `S-${String(saleId).padStart(6, "0")}`;
+  const displaySaleId = `S-${normalizedSaleId.padStart(6, "0")}`;
 
   return (
     <div className="staff-sell-layout">

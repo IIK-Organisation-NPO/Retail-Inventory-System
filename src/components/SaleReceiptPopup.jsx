@@ -5,15 +5,6 @@ import { STORES, readStoreLogo } from "../data/stores";
 import "../Style/SaleReceiptPopup.css";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const RECEIPT_STORE_PROFILE = {
-  name: "Fairview Liquor Store",
-  registration: "2015/123456/07",
-  address: "12 Main Road, Ixopo, KwaZulu-Natal, 3276, Ferass, North West",
-  phone: "0785919246",
-  email: "qinisomkhungo66@gmail.com",
-};
-
-// REMOVED: RECEIPT_ITEMS hardcoded object (no longer needed)
 
 const formatRecordedAt = (date) => {
   if (!date) return "Date unavailable";
@@ -102,39 +93,54 @@ const displaySaleId = (saleId) => {
 
 const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
   const [downloadError, setDownloadError] = useState("");
-  let items;
-  if (sale.items?.length) {
-    items = sale.items.map((item) => ({
-        ...item,
-        product: item.product || item.name || "Sale item",
-    }));
-  } else {
-    const savedItems = RECEIPT_ITEMS[sale.saleId];
-    const savedItemsTotal = savedItems?.reduce((sum, item) => sum + item.price * item.qty, 0);
-    items = savedItems && Math.abs(savedItemsTotal - Number(sale.total)) < 0.01
-      ? savedItems
-      : [{ productId: null, product: "Sale items", qty: 1, price: Number(sale.total) }];
-  }
-  const storeName = sale.storeName || sale.store?.name || RECEIPT_STORE_PROFILE.name;
+  const rawSale = sale || {};
+  const normalizedSale = normalizeSale(rawSale);
+  
+  const {
+    saleId,
+    recordedAt,
+    total,
+    payment,
+    cashier,
+    staffRole,
+    storeId,
+    storeName,
+    storeAddress,
+    storePhone,
+    storeEmail,
+    storeRegistration,
+    cashPaid,
+    cardPaid,
+    change,
+    receiptNote,
+  } = normalizedSale;
+
+  const items = normalizedSale.items.length > 0
+    ? normalizedSale.items
+    : [{ productId: null, product: "Sale items", qty: 1, price: total }];
+
   const matchingStore = STORES.find(
     (store) =>
-      String(store.id) === String(sale.storeId) ||
-      store.name === sale.storeName
+      String(store.id) === String(storeId) ||
+      store.name === storeName
   );
-  const storeLogo = readStoreLogo(matchingStore?.id ?? sale.storeId);
+  const storeLogo = readStoreLogo(matchingStore?.id ?? storeId);
+
+  // Removed the hardcoded RECEIPT_STORE_PROFILE fallbacks.
+  // It will only show the real data fetched from the DB.
   const storeDetails = [
-    `Registration: ${sale.storeRegistration || RECEIPT_STORE_PROFILE.registration}`,
-    sale.storeAddress || RECEIPT_STORE_PROFILE.address,
-    `Tel: ${sale.storePhone || RECEIPT_STORE_PROFILE.phone}`,
-    sale.storeEmail || RECEIPT_STORE_PROFILE.email,
-  ];
-  const cashReceived = Number(sale.cashReceived ?? sale.received ?? sale.cashPaid ?? 0);
-  const cardPaid = Number(sale.cardPaid ?? 0);
-  const amountPaid = sale.cashReceived != null || sale.received != null
+    storeRegistration ? `Registration: ${storeRegistration}` : null,
+    storeAddress,
+    storePhone ? `Tel: ${storePhone}` : null,
+    storeEmail,
+  ].filter(Boolean);
+
+  const cashReceived = Number(rawSale.cashReceived ?? rawSale.received ?? rawSale.cashPaid ?? 0);
+  const amountPaid = rawSale.cashReceived != null || rawSale.received != null
     ? cashReceived + cardPaid
-    : sale.cashPaid != null || sale.cardPaid != null
-      ? Number(sale.cashPaid ?? 0) + cardPaid
-      : Number(sale.total);
+    : rawSale.cashPaid != null || rawSale.cardPaid != null
+      ? Number(rawSale.cashPaid ?? 0) + cardPaid
+      : total;
 
   const downloadReceipt = async () => {
     setDownloadError("");
@@ -179,6 +185,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       let y = 17;
       pdf.setTextColor(20, 20, 20);
       const brandX = margin + 29;
+      
       if (storeLogo) {
         const logoPng = await imageDataToPng(storeLogo);
         const logoSize = pdf.getImageProperties(logoPng);
@@ -201,6 +208,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         pdf.setFontSize(11);
         pdf.text(getInitials(storeName), margin + 12, y + 7, { align: "center" });
       }
+      
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(15);
       pdf.text(storeName, brandX, y);
@@ -208,6 +216,8 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       pdf.setFontSize(8);
       pdf.text("SALES RECEIPT", pageWidth - margin, y, { align: "right" });
       y += 5;
+      
+      // If storeDetails is empty (no address/phone in DB), it safely skips.
       storeDetails.forEach((detail) => {
         y = addWrapped(detail, brandX, y, pageWidth - margin - brandX);
       });
@@ -221,6 +231,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         [`Payment: ${payment}`, storeId && `Store ID: ${storeId}`],
         cashier && [`Recorded by: ${cashier}`, staffRole && `Staff role: ${staffRole}`],
       ].filter(Boolean);
+      
       leftDetails.forEach(([left, right]) => {
         pdf.setFont("helvetica", "normal");
         pdf.text(left, margin, y);
@@ -234,6 +245,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       y = addTableHeader(y);
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(8);
+      
       items.forEach((item) => {
         const productLines = pdf.splitTextToSize(item.product, columns.quantity - columns.product - 4);
         const detailParts = [
@@ -242,17 +254,20 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         ].filter(Boolean);
         const detailLines = detailParts.flatMap((d) => pdf.splitTextToSize(d, columns.quantity - columns.product - 4));
         const rowHeight = Math.max(6, (productLines.length + detailLines.length) * 3.5 + 2);
+        
         if (y + rowHeight > pageHeight - 18) {
           pdf.addPage();
           y = addTableHeader(margin + 2);
           pdf.setFont("helvetica", "normal");
           pdf.setFontSize(8);
         }
+        
         pdf.setTextColor(35, 35, 35);
         pdf.text(productLines, columns.product, y);
         pdf.text(String(item.qty), columns.quantity, y, { align: "right" });
         pdf.text(money(item.price), columns.unitPrice, y, { align: "right" });
         pdf.text(money(item.price * item.qty), columns.amount, y, { align: "right" });
+        
         if (detailLines.length) {
           pdf.setTextColor(105, 105, 105);
           pdf.setFontSize(7);
@@ -276,6 +291,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       y += 7;
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(9);
+      
       if (cashReceived > 0 || cardPaid > 0) {
         pdf.text("Amount paid", margin, y);
         pdf.text(money(amountPaid), pageWidth - margin, y, { align: "right" });
@@ -291,18 +307,22 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         pdf.text(`Cash: ${money(cashPaid)}   Card: ${money(cardPaid)}`, margin, y);
         y += 6;
       }
+      
       y += 4;
       addRule(y);
       y += 7;
       pdf.setFontSize(8);
       pdf.setTextColor(75, 75, 75);
+      
       if (y + 10 > pageHeight - 18) {
         pdf.addPage();
         y = margin + 2;
       }
+      
       addWrapped(receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries.", margin, y, pageWidth - margin * 2);
       addFooter();
       pdf.save(`${displaySaleId(saleId)}-receipt.pdf`);
+      
     } catch (error) {
       console.error("Receipt download failed:", error);
       setDownloadError("Unable to download the receipt. Please try again.");
@@ -344,6 +364,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
             <strong>{displaySaleId(saleId)}</strong>
           </div>
         </header>
+        
         <div className="sale-receipt-meta">
           <div><span>Date &amp; time</span><strong>{formatRecordedAt(recordedAt)}</strong></div>
           {cashier && <div><span>Recorded by</span><strong>{cashier}</strong></div>}
@@ -351,6 +372,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
           {storeId && <div><span>Store ID</span><strong>{storeId}</strong></div>}
           <div><span>Payment method</span><strong>{payment}</strong></div>
         </div>
+        
         <div className="sale-receipt-table-wrap">
           <table className="sale-receipt-table">
             <thead>
@@ -381,6 +403,7 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
             </tbody>
           </table>
         </div>
+        
         <div className="sale-receipt-totals">
           <div className="sale-receipt-total"><span>Total</span><strong>{money(total)}</strong></div>
           {(cashReceived > 0 || cardPaid > 0) && (
@@ -393,10 +416,13 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
             <small>Cash {money(cashPaid)} · Card {money(cardPaid)}</small>
           )}
         </div>
+        
         <p className="sale-receipt-note">
           {receiptNote || "Thank you for shopping with us. Please keep this receipt for enquiries."}
         </p>
+        
         {downloadError && <p className="sale-receipt-error" role="alert">{downloadError}</p>}
+        
         <button type="button" className="sale-receipt-update" onClick={onUpdateSale}>
           Update sale
         </button>

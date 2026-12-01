@@ -137,6 +137,9 @@ const StoreOwner_SalesHistory = () => {
 
     setSelectedSale({
       saleId: `SAL-${sale.id}`,
+      dbSaleId: sale.id,
+      storeId: sale.storeId || localStorage.getItem("activeStoreId") || "",
+      storeName: sale.storeName,
       items: items,
       total: Number(sale.total),
       payment: sale.payment,
@@ -152,7 +155,7 @@ const StoreOwner_SalesHistory = () => {
 
   return (
     <div className="so-layout">
-      {isStaff ? <Staff_Sidebar alertCount={3} /> : <StoreOwnerSidebar />}
+      <StoreOwnerSidebar />
 
       <main className="so-main sales-history-page">
         <header className="so-header">
@@ -285,7 +288,7 @@ const StoreOwner_SalesHistory = () => {
             navigate("/store-owner/sell");
           }}
           onUpdateSale={() => {
-            const saleId = selectedSale.saleId;
+            const saleId = selectedSale.dbSaleId;
             setSelectedSale(null);
             navigate(`/store-owner/sales-history/${encodeURIComponent(saleId)}/update`);
           }}

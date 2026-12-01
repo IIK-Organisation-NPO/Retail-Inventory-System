@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import { STAFF_STORE } from "../../data/stores";
 import {
   StockAdjustmentPopup,
   StockInPopup,
@@ -17,26 +16,82 @@ import "../../Style/Staff/StaffDashboard.css";
 const StaffDashboard = () => {
   const navigate = useNavigate();
   const userName = localStorage.getItem("userName") || "Staff Member";
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   
   // State
+  const [storeId, setStoreId] = useState("");
   const [products, setProducts] = useState([]);
   const [recentSales, setRecentSales] = useState([]);
   const [stats, setStats] = useState({ salesToday: 0, transactionsToday: 0, lowStock: 0 });
-  const [error, setError] = useState("");
+  const [error, setError] = useState(token ? "" : "Please log in again.");
   const [openPopup, setOpenPopup] = useState(null);
+
+  // Resolve the staff member's assigned store before requesting store data.
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchAssignedStore = async () => {
+      if (!token) {
+        setError("Please log in again.");
+        return;
+      }
+
+      try {
+        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.message || "Failed to load your assigned store.");
+        }
+        if (!Array.isArray(data)) {
+          throw new Error("The assigned stores response was invalid.");
+        }
+
+        const validStores = data.filter((store) => (
+          store &&
+          Number.isInteger(Number(store.StoreID)) &&
+          Number(store.StoreID) > 0
+        ));
+        const savedStoreId = localStorage.getItem("activeStoreId") || "";
+        const selectedStore = validStores.find((store) => String(store.StoreID) === savedStoreId) || validStores[0];
+
+        if (!selectedStore) {
+          if (cancelled) return;
+          localStorage.removeItem("activeStoreId");
+          setStoreId("");
+          setError("No active, approved store is assigned to this staff account. Contact your store owner or administrator.");
+          return;
+        }
+
+        if (cancelled) return;
+        const selectedStoreId = String(selectedStore.StoreID);
+        localStorage.setItem("activeStoreId", selectedStoreId);
+        setStoreId(selectedStoreId);
+        setError("");
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load your assigned store.");
+        }
+      }
+    };
+
+    fetchAssignedStore();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   // --- 1. FETCH DATA (Products + Sales) ---
   const fetchData = useCallback(async () => {
-    if (!token) return;
+    if (!token || !storeId) return;
     
     try {
       setError("");
       const headers = { Authorization: `Bearer ${token}` };
 
       // Fetch Products
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${encodeURIComponent(storeId)}`, { headers });
       const prodData = await prodRes.json();
       if (!prodRes.ok) throw new Error(prodData.message || "Failed to load products");
 
@@ -53,7 +108,7 @@ const StaffDashboard = () => {
       let lowCount = formattedProducts.filter((p) => p.onHand <= p.reorder).length;
 
       // Fetch Sales History
-      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${storeId}`, { headers });
+      const salesRes = await fetch(`http://localhost:5000/api/sales/history?storeId=${encodeURIComponent(storeId)}`, { headers });
       const salesData = await salesRes.json();
       
       let todaySales = 0;

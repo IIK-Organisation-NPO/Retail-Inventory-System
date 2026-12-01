@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -33,14 +33,30 @@ const PROCUREMENT_QUOTES = [
 ];
 
 const REPORT_TABS = ["Sales", "Inventory", "Procurement"];
+const EMPTY_SALES_REPORT = {
+  summary: { totalSales: 0, totalTransactions: 0, averageSale: 0 },
+  chartData: [],
+  topProducts: [],
+  payments: [],
+};
+const EMPTY_INVENTORY_REPORT = {
+  summary: { inventoryValue: 0, totalProducts: 0, lowStock: 0, outOfStock: 0 },
+  lowStockItems: [],
+};
 
 const Reports = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
   const activeTab = REPORT_TABS.includes(requestedTab) ? requestedTab : "Sales";
+  const storeId = localStorage.getItem("activeStoreId") || 1;
+  const token = localStorage.getItem("token");
   const [isPeriodOpen, setIsPeriodOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [period, setPeriod] = useState({ value: "7", label: "Last 7 days" });
+  const [loading, setLoading] = useState(Boolean(token));
+  const [error, setError] = useState(token ? "" : "Please log in again.");
+  const [salesReport, setSalesReport] = useState(EMPTY_SALES_REPORT);
+  const [inventoryReport, setInventoryReport] = useState(EMPTY_INVENTORY_REPORT);
 
   const selectReportTab = (tab) => {
     const nextSearchParams = new URLSearchParams(searchParams);
@@ -49,53 +65,72 @@ const Reports = () => {
     setSearchParams(nextSearchParams, { replace: true });
   };
 
-  // Chart data
-  const salesData = [
-    { day: "Sat", amount: 1420 },
-    { day: "Sun", amount: 1690 },
-    { day: "Mon", amount: 1250 },
-    { day: "Tue", amount: 1980 },
-    { day: "Wed", amount: 2210 },
-    { day: "Thu", amount: 2640 },
-    { day: "Fri", amount: 1842.50 },
-  ];
-
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
-
   // --- 1. FETCH REAL DATA FROM BACKEND ---
   useEffect(() => {
+    let cancelled = false;
+
     const fetchReports = async () => {
       setLoading(true);
+      setError("");
       try {
+        if (!token) throw new Error("Please log in again.");
         const headers = { "Authorization": `Bearer ${token}` };
         
         // Fetch Sales Report
-        const salesRes = await fetch(`http://localhost:5000/api/reports/sales?storeId=${storeId}`, { headers });
+        const salesRes = await fetch(`http://localhost:5000/api/reports/sales?storeId=${encodeURIComponent(storeId)}`, { headers });
         if (!salesRes.ok) {
           const errData = await salesRes.json().catch(() => ({}));
           throw new Error(`Sales API Error ${salesRes.status}: ${errData.message || salesRes.statusText}`);
         }
         const salesData = await salesRes.json();
-        setSalesReport(salesData);
+        if (!salesData || typeof salesData !== "object" || Array.isArray(salesData)) {
+          throw new Error("The server returned an invalid sales report.");
+        }
 
         // Fetch Inventory Report
-        const invRes = await fetch(`http://localhost:5000/api/reports/inventory?storeId=${storeId}`, { headers });
+        const invRes = await fetch(`http://localhost:5000/api/reports/inventory?storeId=${encodeURIComponent(storeId)}`, { headers });
         if (!invRes.ok) {
           const errData = await invRes.json().catch(() => ({}));
           throw new Error(`Inventory API Error ${invRes.status}: ${errData.message || invRes.statusText}`);
         }
         const invData = await invRes.json();
-        setInventoryReport(invData);
+        if (!invData || typeof invData !== "object" || Array.isArray(invData)) {
+          throw new Error("The server returned an invalid inventory report.");
+        }
+
+        if (!cancelled) {
+          setSalesReport({
+            ...EMPTY_SALES_REPORT,
+            ...salesData,
+            summary: { ...EMPTY_SALES_REPORT.summary, ...salesData.summary },
+            chartData: Array.isArray(salesData.chartData) ? salesData.chartData : [],
+            topProducts: Array.isArray(salesData.topProducts) ? salesData.topProducts : [],
+            payments: Array.isArray(salesData.payments) ? salesData.payments : [],
+          });
+          setInventoryReport({
+            ...EMPTY_INVENTORY_REPORT,
+            ...invData,
+            summary: { ...EMPTY_INVENTORY_REPORT.summary, ...invData.summary },
+            lowStockItems: Array.isArray(invData.lowStockItems) ? invData.lowStockItems : [],
+          });
+        }
 
       } catch (err) {
-        console.error("Failed to load reports:", err.message);
+        if (!cancelled) {
+          const message = err instanceof Error ? err.message : "Failed to load reports.";
+          console.error("Failed to load reports:", message);
+          setError(message);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    if (token && storeId) fetchReports();
+    fetchReports();
+
+    return () => {
+      cancelled = true;
+    };
   }, [storeId, token]);
 
   // --- 2. MEMOIZED CALCULATIONS (Improves Rendering Performance) ---
@@ -108,6 +143,9 @@ const Reports = () => {
       ? salesReport.chartData.reduce((prev, current) => (prev.amount > current.amount) ? prev : current)
       : { day: "N/A", amount: 0 };
   }, [salesReport.chartData]);
+  const totalProducts = Number(inventoryReport.summary.totalProducts) || 0;
+  const lowStockCount = Number(inventoryReport.summary.lowStock) || 0;
+  const stockBarTotal = totalProducts || 1;
 
   // --- 3. EXPORT LOGIC ---
   const handleReportExport = async ({ fileType, includeGraphs }) => {
@@ -229,6 +267,8 @@ const Reports = () => {
           </div>
         </header>
 
+        {error && <div role="alert" className="report-error">{error}</div>}
+
         {/* Tabs and Filter Row */}
         <div className="reports-toolbar">
           <div className="reports-tabs">
@@ -332,10 +372,10 @@ const Reports = () => {
                 <div
                   className="inventory-status-bar"
                   role="img"
-                  aria-label={`${inventoryReport.summary.totalProducts - inventoryReport.summary.lowStock} in stock, ${inventoryReport.summary.lowStock} low, ${inventoryReport.summary.outOfStock} out`}
+                  aria-label={`${totalProducts - lowStockCount} in stock, ${lowStockCount} low, ${inventoryReport.summary.outOfStock} out`}
                 >
-                  <span className="inventory-status-in-stock" style={{ width: `${((inventoryReport.summary.totalProducts - inventoryReport.summary.lowStock) / inventoryReport.summary.totalProducts) * 100}%` }} />
-                  <span className="inventory-status-low" style={{ width: `${(inventoryReport.summary.lowStock / inventoryReport.summary.totalProducts) * 100}%` }} />
+                  <span className="inventory-status-in-stock" style={{ width: `${((totalProducts - lowStockCount) / stockBarTotal) * 100}%` }} />
+                  <span className="inventory-status-low" style={{ width: `${(lowStockCount / stockBarTotal) * 100}%` }} />
                 </div>
                 <div className="inventory-status-legend">
                   <div className="inventory-status-item">
@@ -355,8 +395,8 @@ const Reports = () => {
 
               <section className="card inventory-insights-card">
                 <h2 className="inventory-card-title">What the numbers say</h2>
-                <p>{INVENTORY_LOW_COUNT} of {INVENTORY_TOTAL_PRODUCTS} products are below their reorder level.</p>
-                <p>Your stock is worth R48,549 at cost.</p>
+                <p>{lowStockCount} of {totalProducts} products are below their reorder level.</p>
+                <p>Your stock is worth R{Number(inventoryReport.summary.inventoryValue).toLocaleString()} at cost.</p>
                 <Link
                   to="/store-owner/inventory/movement-history"
                   state={{ returnTo: "/store-owner/reports?tab=Inventory" }}

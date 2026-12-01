@@ -3,22 +3,35 @@
    ============================================ */
 
 .st-sidebar {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
   flex: 0 0 220px;
+  width: 220px;
+  height: 100vh;
+  height: 100svh;
+  z-index: 10;
   background-color: #fff;
   border-right: 1px solid #e5e5e7;
   padding: 20px 12px;
   display: flex;
   flex-direction: column;
   gap: 24px;
+  box-sizing: border-box;
 }
 
 .st-sidebar-brand {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 1;
   padding: 0 8px;
 }
 
 .st-sidebar-logo {
+  display: block;
+  white-space: nowrap;
   font-size: 18px;
   font-weight: 700;
   color: #111;
@@ -78,7 +91,11 @@
    ============================================ */
 @media (max-width: 768px) {
   .st-sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
     flex: none;
+    z-index: auto;
     border-right: none;
     border-bottom: 1px solid #e5e5e7;
     padding: 12px 16px;
