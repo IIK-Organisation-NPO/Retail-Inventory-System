@@ -2,11 +2,11 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell, LabelList } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
+import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
-import { readSavedStoreId } from "../../data/stores";
+import { readStoreLogo } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
-import Logo from "../../assets/images/IIK logo.png";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
@@ -26,94 +26,122 @@ const Dashboard = () => {
   const navigate = useNavigate();
   const token = localStorage.getItem("token");
   const [stores, setStores] = useState([]);
-  const [storeId, setStoreId] = useState("");
+  const [storeId, setStoreId] = useState(() => localStorage.getItem("activeStoreId") || "");
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState("");
   const [showAddStaff, setShowAddStaff] = useState(false);
-  // Staff added in the popup. TEMPORARY: not saved to the database yet.
   const [addedStaff, setAddedStaff] = useState([]);
+  const [storeLogo, setStoreLogo] = useState("");
+  const [storesLoaded, setStoresLoaded] = useState(false);
+  const selectedStore = stores.find((store) => String(store.id) === String(storeId)) || {
+    id: storeId,
+    name: dashboard?.storeName || "My Store",
+  };
+  const storeInitials = selectedStore.name
+    .split(/\s+/)
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
-  const error = token ? fetchError : "Please log in again.";
-
-  // Step 1: load the owner's real stores, then decide which one to show
   useEffect(() => {
     if (!token) {
       navigate("/login/store-owner-staff", { replace: true });
       return undefined;
     }
-    let cancelled = false;
 
+    let cancelled = false;
     const loadStores = async () => {
       try {
         const data = await apiGet("/stores/my-stores", token);
+        if (!Array.isArray(data)) throw new Error("The stores response was invalid.");
+        const list = data.map((store) => ({
+          id: String(store.StoreID),
+          name: store.StoreName,
+        }));
         if (cancelled) return;
-        if (!Array.isArray(data)) {
-          throw new Error("The stores response was invalid.");
-        }
-
-        const list = data.map((s) => ({ id: s.StoreID, name: s.StoreName }));
         setStores(list);
-
         if (list.length === 0) {
+          setStoreId("");
+          setDashboard(null);
           setFetchError("You have no stores yet. Register a store to see your dashboard.");
           setLoading(false);
+          setStoresLoaded(true);
           return;
         }
-        setStoreId(readSavedStoreId(list)); // saved store, or the first one
+
+        const savedId = localStorage.getItem("activeStoreId");
+        const chosenId = list.some((store) => store.id === savedId) ? savedId : list[0].id;
+        localStorage.setItem("activeStoreId", chosenId);
+        setStoreId(chosenId);
+        setStoreLogo(readStoreLogo(chosenId));
+        setStoresLoaded(true);
       } catch (err) {
         if (!cancelled) {
-          setFetchError(err.message);
+          setStoreId("");
+          setDashboard(null);
+          setFetchError(err.message || "Could not load your stores.");
           setLoading(false);
+          setStoresLoaded(true);
         }
       }
     };
 
     loadStores();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [token, navigate]);
 
-  // Step 2: once we know the store, load its dashboard
   useEffect(() => {
-    if (!storeId) return;
+    if (!storesLoaded || !storeId || !token) return undefined;
     let cancelled = false;
-
     const loadDashboard = async () => {
+      setLoading(true);
       try {
-        const dashboardData = await apiGet(`/owner/dashboard?storeId=${storeId}`, token);
-
-        if (cancelled) return;
-        setDashboard(dashboardData.dashboardData);
-        setFetchError("");
+        const data = await apiGet(`/owner/dashboard?storeId=${encodeURIComponent(storeId)}`, token);
+        if (!cancelled) {
+          setDashboard(data.dashboardData);
+          setFetchError("");
+          setStoreLogo(readStoreLogo(storeId));
+        }
       } catch (err) {
-        if (!cancelled) setFetchError(err.message);
+        if (!cancelled) setFetchError(err.message || "Could not load the dashboard.");
       } finally {
         if (!cancelled) setLoading(false);
       }
     };
 
     loadDashboard();
-    return () => { cancelled = true; };
-  }, [storeId, token]);
+    return () => {
+      cancelled = true;
+    };
+  }, [storesLoaded, storeId, token]);
 
-  // Loading and error screens (shown before we have any data)
+  if (!token) return null;
+  if (loading && !dashboard) {
+    return (
+      <div className="app-layout">
+        <StoreOwnerSidebar />
+        <main className="main-content"><p>Loading your dashboard...</p></main>
+      </div>
+    );
+  }
   if (!dashboard) {
     return (
       <div className="app-layout">
         <StoreOwnerSidebar />
         <main className="main-content">
-          {loading ? (
-            <p>Loading your dashboard...</p>
-          ) : (
-            <div className="alert alert-danger">{error || "Could not load the dashboard."}</div>
-          )}
+          <div className="alert alert-danger">{fetchError || "Could not load the dashboard."}</div>
         </main>
       </div>
     );
   }
 
-  const { stats, salesData, topSelling, lowStock, procurement, alerts } = dashboard;
-  const staff = [...dashboard.staff, ...addedStaff];
+  const { stats, salesData, topSelling, lowStock, procurement } = dashboard;
+  const alerts = dashboard.alerts || { lowStockCount: 0, newQuotesCount: 0 };
+  const staff = [...(dashboard.staff || []), ...addedStaff];
   const avgSale = stats.todayTransactions > 0 ? stats.todaySales / stats.todayTransactions : 0;
   const today = new Date().toLocaleDateString("en-ZA", {
     weekday: "long", day: "numeric", month: "long", year: "numeric",
@@ -124,6 +152,7 @@ const Dashboard = () => {
   // Refreshes products after a sale is recorded so stock counts update instantly
   return (
     <div className="app-layout">
+      {/* Sidebar Component */}
       <StoreOwnerSidebar />
 
       <main className="main-content">
@@ -132,17 +161,33 @@ const Dashboard = () => {
         <header className="dashboard-header">
           <div className="header-left">
             <div className="brand-logo-wrap">
-              <img src={Logo} alt="IIK Organisation logo" className="brand-logo" />
+              {storeLogo ? (
+                <img src={storeLogo} alt={`${selectedStore.name} logo`} className="brand-logo" />
+              ) : (
+                <span className="brand-store-initials" role="img" aria-label={`${selectedStore.name} logo`}>
+                  {storeInitials}
+                </span>
+              )}
             </div>
             <div className="header-title">
               <h2>Dashboard</h2>
-              <p>{dashboard.storeName} • {today}</p>
+              <p>{selectedStore.name} • {today}</p>
             </div>
           </div>
 
           <div className="header-right">
+            <StoreOwner_StoreSwitcher
+              onChange={(store) => {
+                setStoreId(String(store.id));
+                setStoreLogo(readStoreLogo(store.id));
+              }}
+            />
             <span className="sync-status">Synced 2 min ago</span>
-            <button type="button" className="btn-primary" onClick={() => navigate("/store-owner/sell")}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => navigate("/store-owner/sell", { state: { storeId } })}
+            >
               Record sale
             </button>
             <button
@@ -156,6 +201,12 @@ const Dashboard = () => {
             <StoreOwner_UserMenu />
           </div>
         </header>
+
+        {fetchError && (
+          <div className="alert alert-danger" role="alert">
+            {fetchError}
+          </div>
+        )}
 
         {/* Alert Banners (only shown when there is something to say) */}
         <div className="alert-banners">

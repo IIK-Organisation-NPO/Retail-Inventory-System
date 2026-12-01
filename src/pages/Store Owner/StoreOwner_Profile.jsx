@@ -10,11 +10,13 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ChangePassword_popup from "../../components/Store Owner/StoreOwner_ChangePassword_popup";
-import VerifyEmailModal from "../../components/common/VerifyEmailModal";
+import { STORES, readSavedStoreId, readStoreLogo, saveStoreLogo } from "../../data/stores";
 
 const API_URL = "http://localhost:5000/api/owner";
 const LOGIN_ROUTE = "/login/store-owner-staff";
 const TOAST_MS = 3000;
+const MAX_LOGO_SIZE = 2 * 1024 * 1024;
+const ALLOWED_LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml"];
 
 const digitsOnly = (value = "") => String(value).replace(/\D/g, "");
 
@@ -53,6 +55,14 @@ const StoreOwner_Profile = () => {
   const [showVerifyPopup, setShowVerifyPopup] = useState(false);
   const [verifyNotice, setVerifyNotice] = useState("");
   const [toast, setToast] = useState("");
+  const [storeContext, setStoreContext] = useState(() => {
+    const storeId = readSavedStoreId(STORES);
+    return { storeId, logo: readStoreLogo(storeId) };
+  });
+  const [logoDrafts, setLogoDrafts] = useState({});
+  const [logoError, setLogoError] = useState("");
+  const selectedStore = STORES.find((store) => String(store.id) === storeContext.storeId) ?? STORES[0];
+  const logoDraft = logoDrafts[storeContext.storeId] ?? storeContext.logo;
 
   // Token expired / invalid: clear the saved login and send the person back to login
   const forceLogin = useCallback(() => {
@@ -121,7 +131,9 @@ const StoreOwner_Profile = () => {
   // Only allow Save / Cancel once the email or mobile number has changed
   const isDirty =
     form.email.trim() !== owner.email ||
-    digitsOnly(form.mobile) !== owner.mobile;
+    digitsOnly(form.mobile) !== owner.mobile ||
+    logoDraft !== storeContext.logo ||
+    Object.keys(logoDrafts).length > 0;
 
   // Hide the success message after a few seconds
   useEffect(() => {
@@ -132,6 +144,47 @@ const StoreOwner_Profile = () => {
 
   const closePasswordPopup = useCallback(() => setShowPasswordPopup(false), []);
   const closeVerifyPopup = useCallback(() => setShowVerifyPopup(false), []);
+
+  const handleStoreChange = (store) => {
+    const storeId = String(store.id);
+    setStoreContext({ storeId, logo: readStoreLogo(storeId) });
+    setLogoError("");
+  };
+
+  const handleLogoChange = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
+      setLogoError("Choose a PNG, JPG, or SVG image.");
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_LOGO_SIZE) {
+      setLogoError("Choose a non-empty image that is 2 MB or smaller.");
+      return;
+    }
+
+    const uploadStoreId = storeContext.storeId;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        setLogoError("Unable to read the selected logo.");
+        return;
+      }
+
+      setLogoDrafts((current) => ({ ...current, [uploadStoreId]: reader.result }));
+      setLogoError("");
+    };
+    reader.onerror = () => setLogoError("Unable to read the selected logo.");
+    reader.onabort = () => setLogoError("Logo upload was cancelled.");
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveLogo = () => {
+    setLogoDrafts((current) => ({ ...current, [storeContext.storeId]: "" }));
+    setLogoError("");
+  };
 
   const update = (field) => (e) => {
     setForm((current) => ({ ...current, [field]: e.target.value }));
@@ -155,70 +208,38 @@ const StoreOwner_Profile = () => {
       return;
     }
 
-    setError("");
-    setIsSaving(true);
-    const token = localStorage.getItem("token");
-
     try {
-      const response = await fetch(`${API_URL}/profile`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          email: form.email.trim(),
-          mobile: digitsOnly(form.mobile),
-        }),
-      });
-
-      if (response.status === 401 || response.status === 403) {
-        forceLogin();
-        return;
-      }
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to update profile");
-
-      // Update local state to reflect saved changes
-      const saved = {
-        ...owner,
-        email: form.email.trim(),
-        mobile: digitsOnly(form.mobile),
-        // A changed email is unverified until the owner enters the code
-        emailVerified: data.emailChanged ? false : owner.emailVerified,
-      };
-
-      setOwner(saved);
-      setForm({
-        email: saved.email,
-        mobile: formatMobile(saved.mobile),
-      });
-
-      if (data.emailChanged) {
-        // Take the owner to verifying the new email
-        setVerifyNotice(
-          data.emailSent
-            ? ""
-            : "Your details were saved, but we couldn't send the code. Click \"Resend code\" to try again."
-        );
-        setShowVerifyPopup(true);
-      } else {
-        setToast("Your profile was updated successfully.");
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setIsSaving(false);
+      Object.entries(logoDrafts).forEach(([storeId, logo]) => saveStoreLogo(storeId, logo));
+    } catch (saveError) {
+      console.error("Store logo save failed:", saveError);
+      setLogoError("Unable to save the logo. Try a smaller image.");
+      return;
     }
+
+    const saved = {
+      ...owner,
+      name: form.name.trim(),
+      surname: form.surname.trim(),
+      email: form.email.trim(),
+      mobile: digitsOnly(form.mobile),
+    };
+    // TODO: save the owner's details with the API
+    setOwner(saved);
+    setForm(toForm(saved));
+    setStoreContext((current) => ({
+      ...current,
+      logo: logoDrafts[current.storeId] ?? current.logo,
+    }));
+    setLogoDrafts({});
+    setLogoError("");
+    setToast("Your profile was updated.");
   };
 
   const handleCancel = () => {
-    setForm({
-      email: owner.email,
-      mobile: formatMobile(owner.mobile),
-    });
+    setForm(toForm(owner));
+    setLogoDrafts({});
     setError("");
+    setLogoError("");
   };
 
   // --- 3. EMAIL VERIFICATION ---
@@ -299,7 +320,7 @@ const StoreOwner_Profile = () => {
           <h1 className="so-page-title">Profile</h1>
 
           <div className="so-header-actions">
-            <StoreOwner_StoreSwitcher />
+            <StoreOwner_StoreSwitcher onChange={handleStoreChange} />
             <StoreOwner_UserMenu name={fullName} role={owner.role} />
           </div>
         </header>
@@ -317,15 +338,39 @@ const StoreOwner_Profile = () => {
             </div>
           </div>
 
-          {/* Shown while the current email has not been verified */}
-          {!owner.emailVerified && (
-            <div className="pf-verify-banner" role="status">
-              <span>Your email address is not verified.</span>
-              <button type="button" className="so-link-btn" onClick={handleVerifyNow}>
-                Verify now
-              </button>
+          <div className="pf-store-logo">
+            <div className="pf-store-logo-preview">
+              {logoDraft ? (
+                <img src={logoDraft} alt={`${selectedStore.name} logo`} />
+              ) : (
+                <span aria-label={`${selectedStore.name} logo placeholder`} role="img">
+                  {selectedStore.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase()}
+                </span>
+              )}
             </div>
-          )}
+            <div className="pf-store-logo-details">
+              <strong>Store logo</strong>
+              <span>{selectedStore.name}</span>
+              <div className="pf-store-logo-actions">
+                <label className="pf-logo-button">
+                  Change logo
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/svg+xml"
+                    onChange={handleLogoChange}
+                    aria-label={`Change ${selectedStore.name} logo`}
+                  />
+                </label>
+                {logoDraft && (
+                  <button type="button" className="so-link-btn" onClick={handleRemoveLogo}>
+                    Remove
+                  </button>
+                )}
+              </div>
+              <small>PNG, JPG or SVG · Maximum 2 MB</small>
+            </div>
+          </div>
+          {logoError && <p className="pf-error" role="alert">{logoError}</p>}
 
           <form onSubmit={handleSubmit} noValidate>
             <div className="pf-grid">

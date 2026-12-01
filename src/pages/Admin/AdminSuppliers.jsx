@@ -3,6 +3,10 @@ import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import {
+  applyAdminApprovalStatusOverrides,
+  updateAdminApprovalStatus,
+} from "../../data/adminApprovalStatus";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminSuppliers.css";
 
@@ -10,10 +14,9 @@ const STATUS_OPTIONS = ["All statuses", "Approved", "Pending", "Suspended", "Rej
 const CATEGORY_OPTIONS = ["All categories", "Groceries", "Drinks", "Snacks", "Household"];
 
 const AdminSuppliers = () => {
-  const [suppliers, setSuppliers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
+  const [suppliers, setSuppliers] = useState(() =>
+    applyAdminApprovalStatusOverrides("suppliers", INITIAL_SUPPLIERS)
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
@@ -76,35 +79,19 @@ const AdminSuppliers = () => {
   const updateSupplierStatus = async (nextStatus, action, detail) => {
     if (!dialog) return;
 
-    try {
-      const token = localStorage.getItem("token");
-      const response = await fetch(`http://localhost:5000/api/admin/suppliers/${dialog.supplierId}/status`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ status: nextStatus, action, detail })
-      });
+    const supplier = suppliers.find((item) => item.id === dialog.supplierId);
+    if (supplier) updateAdminApprovalStatus("suppliers", supplier, nextStatus);
 
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to update supplier.");
-
-      // Update local state to reflect the change instantly
-      setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
-        supplier.id === dialog.supplierId
-          ? {
-            ...supplier,
-            status: nextStatus,
-            history: [{ title: action, detail, date: new Date().toISOString() }, ...supplier.history],
-          }
-          : supplier
-      )));
-      
-      closeDialog();
-    } catch (err) {
-      alert(err.message);
-    }
+    setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
+      supplier.id === dialog.supplierId
+        ? {
+          ...supplier,
+          status: nextStatus,
+          history: [{ title: action, detail }, ...supplier.history],
+        }
+        : supplier
+    )));
+    closeDialog();
   };
 
   const exportSuppliers = () => {

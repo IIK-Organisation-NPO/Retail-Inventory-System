@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StoreOwner_RecordSale_popup from "../../components/Store Owner/StoreOwner_RecordSale_popup";
+import { STAFF_STORE } from "../../data/stores";
 import {
   StockAdjustmentPopup,
   StockInPopup,
@@ -174,7 +174,7 @@ const StaffDashboard = () => {
 
         {/* Action Buttons Row */}
         <div className="staff-action-buttons">
-          <button type="button" className="btn-primary" onClick={() => setOpenPopup("sale")}>Record sale</button>
+          <button type="button" className="btn-primary" onClick={() => navigate("/staff/sell")}>Record sale</button>
           <button type="button" className="btn-outline" onClick={() => setOpenPopup("in")}>Stock in</button>
           <button type="button" className="btn-outline" onClick={() => setOpenPopup("out")}>Stock out</button>
           <button type="button" className="btn-outline" onClick={() => setOpenPopup("adjust")}>Adjust stock</button>
@@ -280,15 +280,6 @@ const StaffDashboard = () => {
         </div>
 
       </main>
-
-      {/* --- POPUPS --- */}
-      {openPopup === "sale" && (
-        <StoreOwner_RecordSale_popup
-          products={products}
-          onComplete={handleRecordSale}
-          onClose={() => setOpenPopup(null)}
-        />
-      )}
       {openPopup === "in" && (
         <StockInPopup
           products={products}

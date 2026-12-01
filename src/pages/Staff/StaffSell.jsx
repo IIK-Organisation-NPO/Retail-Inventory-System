@@ -4,7 +4,8 @@ import { useNavigate } from "react-router-dom";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
@@ -31,6 +32,7 @@ const StaffSell = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
+  const [pendingRemovalId, setPendingRemovalId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   // --- 1. FETCH REAL PRODUCTS FROM BACKEND ---
@@ -61,7 +63,11 @@ const StaffSell = () => {
 
   useEffect(() => {
     if (!token) return;
-    fetchProducts();
+    const loadProducts = async () => {
+      await Promise.resolve();
+      await fetchProducts();
+    };
+    loadProducts();
   }, [fetchProducts, token]);
 
   // --- 2. SEARCH FILTER ---
@@ -110,6 +116,19 @@ const StaffSell = () => {
         .filter((item) => item.qty > 0)
     );
     setError("");
+  };
+
+  const decreaseQuantity = (productId) => {
+    if (quantityInCart(productId) === 1) {
+      setPendingRemovalId(productId);
+      return;
+    }
+    changeQuantity(productId, -1);
+  };
+
+  const confirmProductRemoval = () => {
+    if (pendingRemovalId !== null) changeQuantity(pendingRemovalId, -1);
+    setPendingRemovalId(null);
   };
 
   const addProductToSale = (product) => {
@@ -175,9 +194,8 @@ const StaffSell = () => {
         const product = products.find((entry) => entry.id === item.productId);
         return { product: product.product, onHand: product.onHand - item.qty };
       });
-
       setCompletedSale({
-        saleId: data.saleId,           // real ID from MySQL
+        saleId: `SAL-${data.saleId}`,
         items: cart.map((item) => {
           const product = products.find((entry) => entry.id === item.productId);
           return {
@@ -196,16 +214,12 @@ const StaffSell = () => {
         stockUpdated,
         recordedAt: new Date(),
       });
-
-      // Clear the cart
       setCart([]);
       resetTender();
       setNotice("");
-
-      // Refresh products so stock numbers are accurate
       await fetchProducts();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Failed to record sale.");
     } finally {
       setSubmitting(false);
     }
@@ -322,49 +336,41 @@ const StaffSell = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {cart.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} style={{ textAlign: "center" }}>
-                        Cart is empty. Search for a product above.
-                      </td>
-                    </tr>
-                  ) : (
-                    cart.map((item) => {
-                      const product = products.find((entry) => entry.id === item.productId);
-                      if (!product) return null;
-                      return (
-                        <tr key={item.productId}>
-                          <td><strong>{product.product}</strong></td>
-                          <td>{product.barcode}</td>
-                          <td>
-                            <div className="staff-sell-quantity">
-                              <button
-                                type="button"
-                                aria-label={`Remove one ${product.product}`}
-                                onClick={() => changeQuantity(product.id, -1)}
-                              >−</button>
-                              <span>{item.qty}</span>
-                              <button
-                                type="button"
-                                aria-label={`Add one ${product.product}`}
-                                disabled={item.qty >= product.onHand}
-                                onClick={() => changeQuantity(product.id, 1)}
-                              >+</button>
-                            </div>
-                          </td>
-                          <td>{formatRand(product.price)}</td>
-                          <td><strong>{formatRand(product.price * item.qty)}</strong></td>
-                          <td>
+                  {cart.map((item) => {
+                    const product = products.find((entry) => entry.id === item.productId);
+                    if (!product) return null;
+                    return (
+                      <tr key={item.productId}>
+                        <td><strong>{product.product}</strong></td>
+                        <td>{product.barcode}</td>
+                        <td>
+                          <div className="staff-sell-quantity">
                             <button
                               type="button"
-                              className="staff-sell-remove"
-                              onClick={() => changeQuantity(product.id, -item.qty)}
-                            >Remove</button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
+                              aria-label={`Remove one ${product.product}`}
+                              onClick={() => decreaseQuantity(product.id)}
+                            >−</button>
+                            <span>{item.qty}</span>
+                            <button
+                              type="button"
+                              aria-label={`Add one ${product.product}`}
+                              disabled={item.qty >= product.onHand}
+                              onClick={() => changeQuantity(product.id, 1)}
+                            >+</button>
+                          </div>
+                        </td>
+                        <td>{formatRand(product.price)}</td>
+                        <td><strong>{formatRand(product.price * item.qty)}</strong></td>
+                        <td>
+                          <button
+                            type="button"
+                            className="staff-sell-remove"
+                            onClick={() => changeQuantity(product.id, -item.qty)}
+                          >Remove</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -496,18 +502,25 @@ const StaffSell = () => {
         </div>
       </main>
 
+      {pendingRemovalId !== null && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Remove product from sale?"
+          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          message="This is the last unit of the product in the current sale."
+          confirmLabel="Yes, remove product"
+          onConfirm={confirmProductRemoval}
+          onCancel={() => setPendingRemovalId(null)}
+        />
+      )}
+
       {completedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
           onUpdateSale={() => {
             setCompletedSale(null);
             navigate("/staff/sales-history");
-          }}
-          onNewSale={() => {
-            setCompletedSale(null);
-            setError("");
-            setNotice("");
           }}
         />
       )}

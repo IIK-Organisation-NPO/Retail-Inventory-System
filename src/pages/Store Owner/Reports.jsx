@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
@@ -32,25 +32,33 @@ const PROCUREMENT_QUOTES = [
   { supplier: "Pioneer Foods", unitPrice: "R [price]", delivery: "22 Nov" },
 ];
 
+const REPORT_TABS = ["Sales", "Inventory", "Procurement"];
+
 const Reports = () => {
-  // UI State
-  const [activeTab, setActiveTab] = useState("Sales");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const activeTab = REPORT_TABS.includes(requestedTab) ? requestedTab : "Sales";
   const [isPeriodOpen, setIsPeriodOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [period, setPeriod] = useState({ value: "7", label: "Last 7 days" });
 
-  // Data State
-  const [loading, setLoading] = useState(true);
-  const [salesReport, setSalesReport] = useState({
-    summary: { totalSales: 0, totalTransactions: 0, averageSale: 0 },
-    chartData: [],
-    topProducts: [],
-    payments: []
-  });
-  const [inventoryReport, setInventoryReport] = useState({
-    summary: { totalProducts: 0, inventoryValue: 0, lowStock: 0, outOfStock: 0 },
-    lowStockItems: []
-  });
+  const selectReportTab = (tab) => {
+    const nextSearchParams = new URLSearchParams(searchParams);
+    if (tab === "Sales") nextSearchParams.delete("tab");
+    else nextSearchParams.set("tab", tab);
+    setSearchParams(nextSearchParams, { replace: true });
+  };
+
+  // Chart data
+  const salesData = [
+    { day: "Sat", amount: 1420 },
+    { day: "Sun", amount: 1690 },
+    { day: "Mon", amount: 1250 },
+    { day: "Tue", amount: 1980 },
+    { day: "Wed", amount: 2210 },
+    { day: "Thu", amount: 2640 },
+    { day: "Fri", amount: 1842.50 },
+  ];
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
@@ -224,11 +232,11 @@ const Reports = () => {
         {/* Tabs and Filter Row */}
         <div className="reports-toolbar">
           <div className="reports-tabs">
-            {["Sales", "Inventory", "Procurement"].map((tab) => (
+            {REPORT_TABS.map((tab) => (
               <button
                 key={tab}
                 className={`report-tab-btn ${activeTab === tab ? "active" : ""}`}
-                onClick={() => setActiveTab(tab)}
+                onClick={() => selectReportTab(tab)}
               >
                 {tab}
               </button>
@@ -347,9 +355,14 @@ const Reports = () => {
 
               <section className="card inventory-insights-card">
                 <h2 className="inventory-card-title">What the numbers say</h2>
-                <p>{inventoryReport.summary.lowStock} of {inventoryReport.summary.totalProducts} products are below their reorder level.</p>
-                <p>Your stock is worth R{Number(inventoryReport.summary.inventoryValue).toLocaleString()} at cost.</p>
-                <Link to="/store-owner/inventory/movement-history">See every stock movement</Link>
+                <p>{INVENTORY_LOW_COUNT} of {INVENTORY_TOTAL_PRODUCTS} products are below their reorder level.</p>
+                <p>Your stock is worth R48,549 at cost.</p>
+                <Link
+                  to="/store-owner/inventory/movement-history"
+                  state={{ returnTo: "/store-owner/reports?tab=Inventory" }}
+                >
+                  See every stock movement
+                </Link>
               </section>
             </div>
 

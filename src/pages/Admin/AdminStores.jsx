@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import {
+  updateAdminApprovalStatus,
+} from "../../data/adminApprovalStatus";
 import "../../Style/Admin/AdminStores.css";
 
 const API_BASE = "http://localhost:5000";
@@ -95,11 +98,9 @@ const AdminStores = () => {
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState(null);
-
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [province, setProvince] = useState("All provinces");
@@ -117,6 +118,7 @@ const AdminStores = () => {
   const selectedStoreId = searchParams.get("store");
 
   const loadStores = useCallback(async () => {
+    setLoading(true);
     try {
       const body = await api("/api/admin/stores");
       setStores((body.stores || []).map(mapListStore));
@@ -217,6 +219,10 @@ const AdminStores = () => {
         method: "PUT",
         body: JSON.stringify({ status: nextStatus, reason }),
       });
+      const store = stores.find((item) => item.id === dialog.storeId);
+      if (store) {
+        updateAdminApprovalStatus("stores", store, STATUS_LABELS[nextStatus] || nextStatus);
+      }
       closeDialog();
       setActionMessage(successMessage);
       await loadStores();

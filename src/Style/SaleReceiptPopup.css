@@ -24,15 +24,51 @@
   gap: 4px;
 }
 
-.sale-receipt-brand > strong {
+.sale-receipt-brand {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sale-receipt-logo {
+  display: flex;
+  flex: 0 0 92px;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 82px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #e8f0fe;
+  color: #234b87;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.sale-receipt-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.sale-receipt-brand-details {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sale-receipt-brand-details > strong {
   color: #151515;
   font-size: 20px;
   letter-spacing: -0.5px;
 }
 
-.sale-receipt-brand > span {
+.sale-receipt-brand-details > span {
   color: #666;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .sale-receipt-title {
@@ -207,7 +243,18 @@
     gap: 10px;
   }
 
-  .sale-receipt-brand > strong {
+  .sale-receipt-logo {
+    flex-basis: 64px;
+    width: 64px;
+    height: 64px;
+    font-size: 18px;
+  }
+
+  .sale-receipt-brand {
+    gap: 10px;
+  }
+
+  .sale-receipt-brand-details > strong {
     font-size: 17px;
   }
 

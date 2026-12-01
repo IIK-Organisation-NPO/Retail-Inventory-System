@@ -45,6 +45,12 @@
   padding: 6px;
 }
 
+.brand-store-initials {
+  color: #111827;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
 .header-title h2 {
   font-size: 1.5rem;
   color: #000;

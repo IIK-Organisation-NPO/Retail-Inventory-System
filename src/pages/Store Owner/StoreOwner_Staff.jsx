@@ -245,6 +245,9 @@ const StoreOwner_Staff = () => {
 
   return (
     <div className="so-layout">
+      {/* =========================================
+          SIDEBAR
+          ========================================= */}
       <StoreOwnerSidebar />
 
       <main className="so-main">

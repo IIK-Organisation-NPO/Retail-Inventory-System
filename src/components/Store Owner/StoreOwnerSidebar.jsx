@@ -1,6 +1,10 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
 import { useEffect, useState } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink } from "react-router-dom";
+import {
+  getUnreadStoreOwnerNotificationCount,
+  STORE_OWNER_NOTIFICATIONS_CHANGED,
+} from "../../data/storeOwnerNotifications";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 
 // Navigation items for the Store Owner area
@@ -17,62 +21,21 @@ const NAV_ITEMS = [
   { label: "Notifications", to: "/store-owner/notifications", showBadge: true },
 ];
 
-const StoreOwnerSidebar = ({ notificationCount }) => {
-  const navigate = useNavigate();
-  const [unreadCount, setUnreadCount] = useState(null);
+const StoreOwnerSidebar = () => {
+  const [notificationCount, setNotificationCount] = useState(getUnreadStoreOwnerNotificationCount);
 
   useEffect(() => {
-    let cancelled = false;
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      console.error("Cannot load notification count: authentication token is missing.");
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const loadUnreadCount = async () => {
-      try {
-        const response = await fetch("http://localhost:5000/api/notifications", {
-          cache: "no-store",
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.message || "Failed to load notifications.");
-        }
-        if (!Array.isArray(data)) {
-          throw new Error("The notifications response was invalid.");
-        }
-
-        if (!cancelled) {
-          setUnreadCount(data.filter((notification) => !notification.IsRead).length);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          console.error("Failed to load store owner notification count:", error);
-        }
-      }
+    const updateNotificationCount = () => {
+      setNotificationCount(getUnreadStoreOwnerNotificationCount());
     };
 
-    loadUnreadCount();
+    window.addEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, updateNotificationCount);
+    window.addEventListener("storage", updateNotificationCount);
     return () => {
-      cancelled = true;
+      window.removeEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, updateNotificationCount);
+      window.removeEventListener("storage", updateNotificationCount);
     };
   }, []);
-
-  const handleLogout = () => {
-    // 1. Clear all authentication data
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("activeStoreId");
-    
-    // 2. Redirect to the login page
-    navigate("/login/store-owner-staff");
-  };
 
   return (
     <aside className="so-sidebar">
@@ -93,8 +56,10 @@ const StoreOwnerSidebar = ({ notificationCount }) => {
             }
           >
             <span>{item.label}</span>
-            {item.showBadge && (notificationCount ?? unreadCount) > 0 && (
-              <span className="so-sidebar-badge">{notificationCount ?? unreadCount}</span>
+            {item.showBadge && notificationCount > 0 && (
+              <span className="so-sidebar-badge" aria-label={`${notificationCount} unread notifications`}>
+                {notificationCount}
+              </span>
             )}
           </NavLink>
         ))}

@@ -1,21 +1,23 @@
-import { useMemo, useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
 const StoreOwner_Sell = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
   const token = localStorage.getItem("token");
-
-  // Data State
+  const [storeId, setStoreId] = useState(
+    String(location.state?.storeId || localStorage.getItem("activeStoreId") || "")
+  );
   const [products, setProducts] = useState([]);
-  const [storeName, setStoreName] = useState("My Store");
   const [loading, setLoading] = useState(Boolean(token));
   const [globalError, setGlobalError] = useState(token ? "" : "Please log in again.");
-
-  // Sale State
   const [cart, setCart] = useState([]);
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState("Cash");
@@ -27,48 +29,82 @@ const StoreOwner_Sell = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
-
-  const storeId = localStorage.getItem("activeStoreId") || 1;
+  const [pendingRemovalId, setPendingRemovalId] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
   const userName = localStorage.getItem("userName") || "Store Owner";
 
-  // --- 1. FETCH REAL PRODUCTS FROM DB ---
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
+    if (!token || !storeId) return;
     try {
-      const headers = { "Authorization": `Bearer ${token}` };
-      
-      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
-      const data = await prodRes.json();
-      
-      if (prodRes.ok) {
-        setProducts(data.map(p => ({
-          id: p.ProductID,
-          product: p.Name, // Note: Backend alias for ProductName
-          price: Number(p.SellingPrice),
-          onHand: p.OnHand,
-          barcode: p.Barcode
-        })));
-      } else {
-        setGlobalError(data.message || "Failed to load products");
+      setLoading(true);
+      setGlobalError("");
+      const headers = { Authorization: `Bearer ${token}` };
+      const productResponse = await fetch(
+        `http://localhost:5000/api/products?storeId=${storeId}`,
+        { headers }
+      );
+      const productData = await productResponse.json().catch(() => ({}));
+      if (!productResponse.ok) {
+        throw new Error(productData.message || "Failed to load products.");
       }
-
-      // Fetch store name
-      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
-      const storeData = await storeRes.json();
-      if (storeRes.ok && storeData.length > 0) {
-        const currentStore = storeData.find(s => s.StoreID === Number(storeId));
-        if (currentStore) setStoreName(currentStore.StoreName);
+      if (!Array.isArray(productData)) {
+        throw new Error("The products response was invalid.");
       }
+      setProducts(productData.map((product) => ({
+        id: product.ProductID,
+        product: product.Name,
+        price: Number(product.SellingPrice),
+        onHand: Number(product.OnHand),
+        barcode: product.Barcode || "",
+      })));
 
+      localStorage.setItem("activeStoreId", String(storeId));
     } catch (err) {
-      setGlobalError("Failed to connect to the server.");
+      setGlobalError(err.message || "Failed to connect to the server.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [storeId, token]);
 
   useEffect(() => {
-    if (token) fetchProducts();
+    if (!token || storeId) return;
+    let cancelled = false;
+    const loadStores = async () => {
+      try {
+        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json().catch(() => []);
+        if (!response.ok) throw new Error("Could not load your stores.");
+        if (!Array.isArray(data) || data.length === 0) {
+          throw new Error("No store is available for this account.");
+        }
+        if (!cancelled) {
+          const firstStoreId = String(data[0].StoreID);
+          localStorage.setItem("activeStoreId", firstStoreId);
+          setStoreId(firstStoreId);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setGlobalError(err.message || "Could not load your stores.");
+          setLoading(false);
+        }
+      }
+    };
+    loadStores();
+    return () => {
+      cancelled = true;
+    };
   }, [storeId, token]);
+
+  useEffect(() => {
+    if (!storeId) return;
+    const loadProducts = async () => {
+      await Promise.resolve();
+      await fetchProducts();
+    };
+    loadProducts();
+  }, [fetchProducts, storeId]);
 
   // Clear the notice message after 3 seconds
   useEffect(() => {
@@ -120,6 +156,19 @@ const StoreOwner_Sell = () => {
     setError("");
   };
 
+  const decreaseQuantity = (productId) => {
+    if (quantityInCart(productId) === 1) {
+      setPendingRemovalId(productId);
+      return;
+    }
+    changeQuantity(productId, -1);
+  };
+
+  const confirmProductRemoval = () => {
+    if (pendingRemovalId !== null) changeQuantity(pendingRemovalId, -1);
+    setPendingRemovalId(null);
+  };
+
   const addProductToSale = (product) => {
     if (quantityInCart(product.id) >= product.onHand) {
       setError(`No more ${product.product} in stock.`);
@@ -158,50 +207,54 @@ const StoreOwner_Sell = () => {
     const paymentMethods = [
       cashPaid > 0 ? "Cash" : null,
       cardPaid > 0 ? "Card" : null,
-    ].filter(Boolean).join(" + ");
-
-    setError("");
-
+    ].filter(Boolean);
+    const paymentMethod = paymentMethods.join(" + ") || payment;
+    setSubmitting(true);
     try {
       const payload = {
         storeId: Number(storeId),
-        paymentMethod: paymentMethods || payment,
+        paymentMethod,
         amountPaid: (cashPaid + cardPaid) / 100,
-        items: cart.map(item => ({
+        items: cart.map((item) => ({
           productId: item.productId,
-          quantity: item.qty
-        }))
+          quantity: item.qty,
+        })),
       };
 
       const response = await fetch("http://localhost:5000/api/sales", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
 
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to record sale");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to record sale.");
 
-      // Calculate updated stock for the success popup
       const updatedStockList = cart.map((item) => {
-        const product = products.find((p) => p.id === item.productId);
+        const product = products.find((entry) => entry.id === item.productId);
         return {
           product: product.product,
-          onHand: product.onHand - item.qty
+          onHand: product.onHand - item.qty,
         };
       });
 
       setCompletedSale({
         saleId: data.saleId ? `SAL-${data.saleId}` : "Recorded",
+        dbSaleId: data.saleId,
         items: cart.map((item) => {
           const product = products.find((entry) => entry.id === item.productId);
-          return { productId: item.productId, qty: item.qty, product: product.product, price: item.price };
+          return {
+            productId: item.productId,
+            qty: item.qty,
+            product: product.product,
+            price: product.price,
+          };
         }),
         total,
-        payment: paymentMethods || payment,
+        payment: paymentMethod,
         cashPaid: cashPaid / 100,
         cardPaid: cardPaid / 100,
         cashReceived: (cashPaid + cashChange) / 100,
@@ -210,19 +263,18 @@ const StoreOwner_Sell = () => {
         recordedAt: new Date(),
       });
 
-      // Reset cart
       setCart([]);
       setReceived("");
       setCardAmount("");
       setCashPaid(0);
       setCardPaid(0);
       setCashChange(0);
-      
-      // Refresh products to show updated stock
-      fetchProducts();
-
+      setError("");
+      await fetchProducts();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Failed to record sale.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -237,7 +289,7 @@ const StoreOwner_Sell = () => {
     setNotice("");
   };
 
-  if (loading) return <div style={{ padding: '50px' }}>Loading POS...</div>;
+  if (loading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
 
   return (
     <div className="so-layout">
@@ -247,7 +299,7 @@ const StoreOwner_Sell = () => {
         <header className="staff-sell-header">
           <h1>New sale</h1>
           <div className="staff-sell-header-actions">
-            <span className="staff-sell-sync">Synced just now</span>
+            <span className="staff-sell-sync">Synced 2 min ago</span>
             <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
               name={userName}
@@ -326,7 +378,7 @@ const StoreOwner_Sell = () => {
                       <td>{product.barcode}</td>
                       <td>
                         <div className="staff-sell-quantity">
-                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => changeQuantity(product.id, -1)}>−</button>
+                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => decreaseQuantity(product.id)}>−</button>
                           <span>{item.qty}</span>
                           <button type="button" aria-label={`Add one ${product.product}`} disabled={item.qty >= product.onHand} onClick={() => changeQuantity(product.id, 1)}>+</button>
                         </div>
@@ -462,8 +514,12 @@ const StoreOwner_Sell = () => {
             {error && <p className="staff-sell-error" role="alert">{error}</p>}
             {notice && <p className="staff-sell-success" role="status">{notice}</p>}
 
-            <button type="submit" className="staff-sell-button staff-sell-complete" disabled={!cart.length || remainingCents > 0}>
-              Complete sale
+            <button
+              type="submit"
+              className="staff-sell-button staff-sell-complete"
+              disabled={!cart.length || remainingCents > 0 || submitting}
+            >
+              {submitting ? "Saving sale..." : "Complete sale"}
             </button>
             <button type="button" className="staff-sell-button staff-sell-clear" onClick={clearSale}>
               Clear sale
@@ -472,36 +528,25 @@ const StoreOwner_Sell = () => {
         </div>
       </main>
 
+      {pendingRemovalId !== null && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Remove product from sale?"
+          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          message="This is the last unit of the product in the current sale."
+          confirmLabel="Yes, remove product"
+          onConfirm={confirmProductRemoval}
+          onCancel={() => setPendingRemovalId(null)}
+        />
+      )}
+
       {completedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
-          onUpdateSale={() => {
-            setProducts((current) =>
-              current.map((product) => {
-                const soldItem = completedSale.items.find((item) => item.productId === product.id);
-                return soldItem ? { ...product, onHand: product.onHand + soldItem.qty } : product;
-              })
-            );
-            setCart(completedSale.items.map((item) => ({
-              productId: item.productId,
-              qty: item.qty,
-            })));
-            setReceived("");
-            setCardAmount("");
-            setCashPaid(0);
-            setCardPaid(0);
-            setCashChange(0);
-            setPayment("Cash");
-            setCompletedSale(null);
-          }}
-          onNewSale={() => {
-            setCompletedSale(null);
-            setReceived("");
-            setCardAmount("");
-            setError("");
-            setNotice("");
-          }}
+          onUpdateSale={() => navigate(
+            `/store-owner/sales-history/${encodeURIComponent(completedSale.dbSaleId)}/update`
+          )}
         />
       )}
     </div>

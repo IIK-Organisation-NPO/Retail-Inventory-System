@@ -1,6 +1,6 @@
 // src/pages/Store Owner/StoreOwner_MovementHistory.jsx
-import { useMemo, useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_MovementHistory.css";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -108,10 +108,7 @@ const exportMovements = (rows) =>
   });
 
 const StoreOwner_MovementHistory = () => {
-  const [movements, setMovements] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
+  const location = useLocation();
   const [dateRange, setDateRange] = useState("7");
   const [customRange, setCustomRange] = useState(null);
   const [isPeriodOpen, setIsPeriodOpen] = useState(false);
@@ -228,6 +225,9 @@ const StoreOwner_MovementHistory = () => {
 
   return (
     <div className="so-layout">
+      {/* =========================================
+          SIDEBAR
+          ========================================= */}
       <StoreOwnerSidebar />
 
       <main className="so-main">
@@ -250,13 +250,13 @@ const StoreOwner_MovementHistory = () => {
           </div>
         </header>
 
-        {error && (
-          <div style={{ color: "red", backgroundColor: "#ffebee", padding: "10px", borderRadius: "5px", marginBottom: "15px" }}>
-            {error}
-          </div>
-        )}
-
-        <Link to="/store-owner/inventory" className="mh-back-link">
+        {/* Back link */}
+        <Link
+          to={location.state?.returnTo === "/store-owner/reports?tab=Inventory"
+            ? location.state.returnTo
+            : "/store-owner/inventory"}
+          className="mh-back-link"
+        >
           ← Back to Inventory
         </Link>
 
