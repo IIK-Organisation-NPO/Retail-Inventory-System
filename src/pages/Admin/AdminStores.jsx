@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import {
+  applyAdminApprovalStatusOverrides,
+  updateAdminApprovalStatus,
+} from "../../data/adminApprovalStatus";
 import "../../Style/Admin/AdminStores.css";
 
 const INITIAL_STORES = [
@@ -91,7 +95,9 @@ const INITIAL_STORES = [
 const STATUS_OPTIONS = ["All statuses", "Active", "Pending approval", "Suspended", "Rejected"];
 
 const AdminStores = () => {
-  const [stores, setStores] = useState(INITIAL_STORES);
+  const [stores, setStores] = useState(() =>
+    applyAdminApprovalStatusOverrides("stores", INITIAL_STORES)
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [province, setProvince] = useState("All provinces");
@@ -131,6 +137,9 @@ const AdminStores = () => {
 
   const updateStoreStatus = (nextStatus, action, detail) => {
     if (!dialog) return;
+
+    const store = stores.find((item) => item.id === dialog.storeId);
+    if (store) updateAdminApprovalStatus("stores", store, nextStatus);
 
     setStores((currentStores) => currentStores.map((store) => (
       store.id === dialog.storeId

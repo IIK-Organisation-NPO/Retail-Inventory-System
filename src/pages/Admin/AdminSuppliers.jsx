@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import {
+  applyAdminApprovalStatusOverrides,
+  updateAdminApprovalStatus,
+} from "../../data/adminApprovalStatus";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminSuppliers.css";
 
@@ -84,7 +88,9 @@ const STATUS_OPTIONS = ["All statuses", "Active", "Pending approval", "Suspended
 const CATEGORY_OPTIONS = ["All categories", "Groceries", "Drinks", "Snacks", "Household"];
 
 const AdminSuppliers = () => {
-  const [suppliers, setSuppliers] = useState(INITIAL_SUPPLIERS);
+  const [suppliers, setSuppliers] = useState(() =>
+    applyAdminApprovalStatusOverrides("suppliers", INITIAL_SUPPLIERS)
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
@@ -121,6 +127,9 @@ const AdminSuppliers = () => {
 
   const updateSupplierStatus = (nextStatus, action, detail) => {
     if (!dialog) return;
+
+    const supplier = suppliers.find((item) => item.id === dialog.supplierId);
+    if (supplier) updateAdminApprovalStatus("suppliers", supplier, nextStatus);
 
     setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
       supplier.id === dialog.supplierId
