@@ -75,7 +75,7 @@ const StoreOwnerInventory = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       {/* =========================================
           MAIN CONTENT

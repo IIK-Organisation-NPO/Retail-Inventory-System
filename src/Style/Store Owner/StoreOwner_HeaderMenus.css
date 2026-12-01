@@ -57,6 +57,23 @@
   flex: 0 0 24px;
 }
 
+img.so-store-logo {
+  border-radius: 4px;
+  background-color: #fff;
+  object-fit: contain;
+}
+
+.so-store-logo-initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: #e5e7eb;
+  color: #374151;
+  font-size: 9px;
+  font-weight: 700;
+}
+
 .hm-chevron {
   color: #111;
   transition: transform 0.15s ease;

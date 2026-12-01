@@ -69,8 +69,15 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  width: 100%;
   padding: 20px 24px;
+  border: 0;
   border-bottom: 1px solid #e5e7eb;
+  background-color: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   transition: background-color 0.2s;
 }
 
@@ -80,6 +87,11 @@
 
 .notification-item:hover {
   background-color: #f9fafb;
+}
+
+.notification-item:focus-visible {
+  outline: 2px solid #111;
+  outline-offset: -2px;
 }
 
 .notification-item.is-read .status-dot {
@@ -95,6 +107,12 @@
   padding: 24px;
   color: #6b7280;
   text-align: center;
+}
+
+.notification-read-error {
+  margin: 0 0 12px;
+  color: #b91c1c;
+  font-size: 0.9rem;
 }
 
 /* Left Side: Dot + Text */

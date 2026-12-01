@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
-import { STAFF_STORE } from "../../data/stores";
+import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import { STORES, readSavedStoreId } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
@@ -19,6 +20,13 @@ const INITIAL_PRODUCTS = [
 
 const StoreOwner_Sell = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedStoreId = location.state?.storeId;
+  const initialStoreId = STORES.some((store) => String(store.id) === String(requestedStoreId))
+    ? String(requestedStoreId)
+    : readSavedStoreId(STORES);
+  const storeId = initialStoreId;
+  const selectedStore = STORES.find((store) => String(store.id) === String(storeId)) ?? STORES[0];
   const [products, setProducts] = useState(INITIAL_PRODUCTS);
   const [cart, setCart] = useState([
     { productId: 1, qty: 2 },
@@ -34,6 +42,7 @@ const StoreOwner_Sell = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
+  const [pendingRemovalId, setPendingRemovalId] = useState(null);
 
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -75,6 +84,19 @@ const StoreOwner_Sell = () => {
         .filter((item) => item.qty > 0)
     );
     setError("");
+  };
+
+  const decreaseQuantity = (productId) => {
+    if (quantityInCart(productId) === 1) {
+      setPendingRemovalId(productId);
+      return;
+    }
+    changeQuantity(productId, -1);
+  };
+
+  const confirmProductRemoval = () => {
+    if (pendingRemovalId !== null) changeQuantity(pendingRemovalId, -1);
+    setPendingRemovalId(null);
   };
 
   const addProductToSale = (product) => {
@@ -140,6 +162,8 @@ const StoreOwner_Sell = () => {
       cardPaid: cardPaid / 100,
       cashReceived: (cashPaid + cashChange) / 100,
       change: cashChange / 100,
+      storeId: selectedStore.id,
+      storeName: selectedStore.name,
       stockUpdated,
       recordedAt: new Date(),
     });
@@ -166,14 +190,14 @@ const StoreOwner_Sell = () => {
 
   return (
     <div className="staff-sell-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="staff-sell-main">
         <header className="staff-sell-header">
           <h1>New sale</h1>
           <div className="staff-sell-header-actions">
             <span className="staff-sell-sync">Synced 2 min ago</span>
-            <StoreOwner_StoreSwitcher stores={[STAFF_STORE]} readOnly />
+            <StoreOwner_StoreSwitcher stores={[selectedStore]} readOnly />
             <StoreOwner_UserMenu
               name="Sipho Dlamini"
               role="Store owner"
@@ -245,7 +269,7 @@ const StoreOwner_Sell = () => {
                       <td>{product.barcode}</td>
                       <td>
                         <div className="staff-sell-quantity">
-                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => changeQuantity(product.id, -1)}>−</button>
+                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => decreaseQuantity(product.id)}>−</button>
                           <span>{item.qty}</span>
                           <button type="button" aria-label={`Add one ${product.product}`} disabled={item.qty >= product.onHand} onClick={() => changeQuantity(product.id, 1)}>+</button>
                         </div>
@@ -395,8 +419,20 @@ const StoreOwner_Sell = () => {
         </div>
       </main>
 
+      {pendingRemovalId !== null && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Remove product from sale?"
+          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          message="This is the last unit of the product in the current sale."
+          confirmLabel="Yes, remove product"
+          onConfirm={confirmProductRemoval}
+          onCancel={() => setPendingRemovalId(null)}
+        />
+      )}
+
       {completedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
           onUpdateSale={() => {
@@ -408,13 +444,6 @@ const StoreOwner_Sell = () => {
             );
             setCompletedSale(null);
             navigate(`/store-owner/sales-history/${encodeURIComponent(completedSale.saleId)}/update`);
-          }}
-          onNewSale={() => {
-            setCompletedSale(null);
-            setReceived("");
-            setCardAmount("");
-            setError("");
-            setNotice("");
           }}
         />
       )}

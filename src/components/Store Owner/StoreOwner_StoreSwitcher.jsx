@@ -3,21 +3,36 @@
 import { useState } from "react";
 import useDropdown from "../../hooks/useDropdown";
 import "../../Style/Store Owner/StoreOwner_HeaderMenus.css";
-import { STORES as DEFAULT_STORES, readSavedStoreId, saveStoreId } from "../../data/stores";
+import {
+  STORES as DEFAULT_STORES,
+  readSavedStoreId,
+  readStoreLogo,
+  saveStoreId,
+} from "../../data/stores";
 
-const StoreLogo = ({ store }) => (
-  <svg
-    className="so-store-logo"
-    viewBox="0 0 32 32"
-    role="img"
-    aria-label={`${store.name} logo`}
-  >
-    <circle cx="16" cy="16" r="16" fill="#e5e7eb" />
-    <rect x="7" y="8" width="18" height="16" rx="3" fill="#fff" stroke="#9ca3af" strokeWidth="1.5" />
-    <circle cx="12.5" cy="13.5" r="2" fill="#9ca3af" />
-    <path d="m9 22 5-5 3 3 2-2 4 4" fill="none" stroke="#9ca3af" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
+const StoreLogo = ({ store }) => {
+  const logo = readStoreLogo(store.id);
+
+  if (logo) {
+    return <img className="so-store-logo" src={logo} alt={`${store.name} logo`} />;
+  }
+
+  return (
+    <span
+      className="so-store-logo so-store-logo-initials"
+      role="img"
+      aria-label={`${store.name} initials logo`}
+    >
+      {store.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((word) => word[0])
+        .join("")
+        .toUpperCase()}
+    </span>
+  );
+};
 
 const StoreOwner_StoreSwitcher = ({ stores = DEFAULT_STORES, onChange, readOnly = false }) => {
   const { ref, isOpen, toggle, close } = useDropdown();

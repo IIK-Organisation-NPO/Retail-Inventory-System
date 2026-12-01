@@ -79,7 +79,7 @@ const StoreOwner_Settings = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       {/* =========================================
           MAIN CONTENT

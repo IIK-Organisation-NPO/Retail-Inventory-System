@@ -94,7 +94,7 @@ const Products = () => {
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         

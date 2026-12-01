@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import { STAFF_STORE } from "../../data/stores";
 import StoreOwner_RecordSale_popup from "../../components/Store Owner/StoreOwner_RecordSale_popup";
 import {
@@ -27,6 +28,7 @@ const StaffDashboard = () => {
     { id: 7, product: "Lay's Salt & Vinegar", price: 18.99, onHand: 24, barcode: "6001234500073" },
   ]);
   const [openPopup, setOpenPopup] = useState(null);
+  const [completedSale, setCompletedSale] = useState(null);
 
   const updateProductStock = (productId, update) => {
     setProducts((current) =>
@@ -210,12 +212,39 @@ const StaffDashboard = () => {
       {openPopup === "sale" && (
         <StoreOwner_RecordSale_popup
           products={products}
-          onComplete={({ items }) =>
-            items.forEach(({ productId, qty }) =>
+          onComplete={(sale) => {
+            sale.items.forEach(({ productId, qty }) =>
               updateProductStock(productId, (onHand) => onHand - qty)
-            )
-          }
+            );
+            setCompletedSale({
+              ...sale,
+              saleId: `SAL-${Date.now()}`,
+              items: sale.items.map((item) => ({ ...item, product: item.name })),
+              cashPaid: sale.payment === "Cash" ? sale.total : 0,
+              cardPaid: sale.payment === "Card" ? sale.total : 0,
+              cashReceived: sale.payment === "Cash" ? sale.received : undefined,
+              storeId: STAFF_STORE.id,
+              storeName: STAFF_STORE.name,
+              recordedAt: new Date(),
+            });
+          }}
           onClose={() => setOpenPopup(null)}
+        />
+      )}
+      {completedSale && (
+        <SaleReceiptPopup
+          sale={completedSale}
+          onClose={() => setCompletedSale(null)}
+          onUpdateSale={() => {
+            setProducts((current) =>
+              current.map((product) => {
+                const soldItem = completedSale.items.find((item) => item.productId === product.id);
+                return soldItem ? { ...product, onHand: product.onHand + soldItem.qty } : product;
+              })
+            );
+            setCompletedSale(null);
+            navigate(`/store-owner/sales-history/${encodeURIComponent(completedSale.saleId)}/update`);
+          }}
         />
       )}
       {openPopup === "in" && (

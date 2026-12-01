@@ -1,5 +1,10 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
+import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
+import {
+  getUnreadStoreOwnerNotificationCount,
+  STORE_OWNER_NOTIFICATIONS_CHANGED,
+} from "../../data/storeOwnerNotifications";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 
 // Navigation items for the Store Owner area
@@ -16,7 +21,22 @@ const NAV_ITEMS = [
   { label: "Notifications", to: "/store-owner/notifications", showBadge: true },
 ];
 
-const StoreOwnerSidebar = ({ notificationCount = 0 }) => {
+const StoreOwnerSidebar = () => {
+  const [notificationCount, setNotificationCount] = useState(getUnreadStoreOwnerNotificationCount);
+
+  useEffect(() => {
+    const updateNotificationCount = () => {
+      setNotificationCount(getUnreadStoreOwnerNotificationCount());
+    };
+
+    window.addEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, updateNotificationCount);
+    window.addEventListener("storage", updateNotificationCount);
+    return () => {
+      window.removeEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, updateNotificationCount);
+      window.removeEventListener("storage", updateNotificationCount);
+    };
+  }, []);
+
   return (
     <aside className="so-sidebar">
       {/* Brand */}
@@ -37,7 +57,9 @@ const StoreOwnerSidebar = ({ notificationCount = 0 }) => {
           >
             <span>{item.label}</span>
             {item.showBadge && notificationCount > 0 && (
-              <span className="so-sidebar-badge">{notificationCount}</span>
+              <span className="so-sidebar-badge" aria-label={`${notificationCount} unread notifications`}>
+                {notificationCount}
+              </span>
             )}
           </NavLink>
         ))}

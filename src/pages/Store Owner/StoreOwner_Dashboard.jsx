@@ -2,10 +2,10 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell, LabelList } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
+import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
-import { STORES, readSavedStoreId } from "../../data/stores";
-import Logo from "../../assets/images/IIK logo.png";
+import { STORES, readSavedStoreId, readStoreLogo } from "../../data/stores";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 // Chart data
@@ -29,14 +29,22 @@ const Dashboard = () => {
   const navigate = useNavigate();
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [staff, setStaff] = useState(INITIAL_STAFF);
-  const [storeId] = useState(() => readSavedStoreId(STORES));
+  const [storeId, setStoreId] = useState(() => readSavedStoreId(STORES));
+  const [storeLogo, setStoreLogo] = useState(() => readStoreLogo(readSavedStoreId(STORES)));
+  const selectedStore = STORES.find((store) => String(store.id) === String(storeId)) ?? STORES[0];
+  const storeInitials = selectedStore.name
+    .split(/\s+/)
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   const isMobileTaken = (mobile) => staff.some((member) => member.mobile === mobile);
 
   return (
     <div className="app-layout">
       {/* Sidebar Component */}
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       {/* Main Content Area */}
       <main className="main-content">
@@ -45,17 +53,33 @@ const Dashboard = () => {
         <header className="dashboard-header">
           <div className="header-left">
             <div className="brand-logo-wrap">
-              <img src={Logo} alt="IIK Organisation logo" className="brand-logo" />
+              {storeLogo ? (
+                <img src={storeLogo} alt={`${selectedStore.name} logo`} className="brand-logo" />
+              ) : (
+                <span className="brand-store-initials" role="img" aria-label={`${selectedStore.name} logo`}>
+                  {storeInitials}
+                </span>
+              )}
             </div>
             <div className="header-title">
               <h2>Dashboard</h2>
-              <p>Mseleku Tuckshop • Friday 13 November 2026</p>
+              <p>{selectedStore.name} • Friday 13 November 2026</p>
             </div>
           </div>
           
           <div className="header-right">
+            <StoreOwner_StoreSwitcher
+              onChange={(store) => {
+                setStoreId(String(store.id));
+                setStoreLogo(readStoreLogo(store.id));
+              }}
+            />
             <span className="sync-status">Synced 2 min ago</span>
-            <button type="button" className="btn-primary" onClick={() => navigate("/store-owner/sell")}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => navigate("/store-owner/sell", { state: { storeId } })}
+            >
               Record sale
             </button>
             <button

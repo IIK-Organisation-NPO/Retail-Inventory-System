@@ -75,7 +75,7 @@ const StoreOwner_Staff = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       {/* =========================================
           MAIN CONTENT

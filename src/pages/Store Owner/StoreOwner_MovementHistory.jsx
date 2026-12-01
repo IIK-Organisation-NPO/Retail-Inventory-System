@@ -1,6 +1,6 @@
 // src/pages/Store Owner/StoreOwner_MovementHistory.jsx
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_MovementHistory.css";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -102,6 +102,7 @@ const exportMovements = (rows) =>
   });
 
 const StoreOwner_MovementHistory = () => {
+  const location = useLocation();
   const [dateRange, setDateRange] = useState("7");
   const [customRange, setCustomRange] = useState(null);
   const [isPeriodOpen, setIsPeriodOpen] = useState(false);
@@ -166,7 +167,7 @@ const StoreOwner_MovementHistory = () => {
       {/* =========================================
           SIDEBAR
           ========================================= */}
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       {/* =========================================
           MAIN CONTENT
@@ -193,7 +194,12 @@ const StoreOwner_MovementHistory = () => {
         </header>
 
         {/* Back link */}
-        <Link to="/store-owner/inventory" className="mh-back-link">
+        <Link
+          to={location.state?.returnTo === "/store-owner/reports?tab=Inventory"
+            ? location.state.returnTo
+            : "/store-owner/inventory"}
+          className="mh-back-link"
+        >
           ← Back to Inventory
         </Link>
 

@@ -2,72 +2,53 @@ import { useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import {
+  getStoreOwnerNotifications,
+  markAllStoreOwnerNotificationsRead,
+  markStoreOwnerNotificationRead,
+} from "../../data/storeOwnerNotifications";
 import "../../Style/Store Owner/StoreOwnerNotifications.css";
 
 const Notifications = () => {
   const [activeFilter, setActiveFilter] = useState("all");
-  const [notifications, setNotifications] = useState([
-    {
-      id: 1,
-      type: "stock",
-      title: "Low stock",
-      message: "Rama Margarine 500g is out of stock",
-      timestamp: "13 Nov, 08:00",
-      dotColor: "red",
-      read: false,
-    },
-    {
-      id: 2,
-      type: "stock",
-      title: "Low stock",
-      message: "Albany Superior White Bread is below reorder level (12 of 15)",
-      timestamp: "13 Nov, 08:00",
-      dotColor: "red",
-      read: false,
-    },
-    {
-      id: 3,
-      type: "quotes",
-      title: "New supplier quote",
-      message: "Tiger Brands Ltd quoted for Ace Maize Meal 2.5kg",
-      timestamp: "13 Nov, 07:30",
-      dotColor: "blue",
-      read: false,
-    },
-    {
-      id: 4,
-      type: "quotes",
-      title: "New supplier quote",
-      message: "Pioneer Foods quoted for Ace Maize Meal 2.5kg",
-      timestamp: "12 Nov, 16:10",
-      dotColor: "blue",
-      read: false,
-    },
-    {
-      id: 5,
-      type: "system",
-      title: "System announcement",
-      message: "Welcome to the pilot. Please record every sale.",
-      timestamp: "10 Nov, 09:00",
-      dotColor: "black",
-      read: false,
-    },
-  ]);
+  const [notifications, setNotifications] = useState(getStoreOwnerNotifications);
+  const [readError, setReadError] = useState("");
   const visibleNotifications =
     activeFilter === "all"
       ? notifications
       : notifications.filter((notification) => notification.type === activeFilter);
   const hasUnreadNotifications = notifications.some((notification) => !notification.read);
 
+  const markNotificationAsRead = (notification) => {
+    if (notification.read) return;
+    if (!markStoreOwnerNotificationRead(notification.id)) {
+      setReadError("Could not save this notification as read. Please try again.");
+      return;
+    }
+
+    setNotifications((currentNotifications) =>
+      currentNotifications.map((current) => (
+        current.id === notification.id ? { ...current, read: true } : current
+      ))
+    );
+    setReadError("");
+  };
+
   const markAllAsRead = () => {
+    if (!markAllStoreOwnerNotificationsRead()) {
+      setReadError("Could not save notifications as read. Please try again.");
+      return;
+    }
+
     setNotifications((currentNotifications) =>
       currentNotifications.map((notification) => ({ ...notification, read: true }))
     );
+    setReadError("");
   };
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         
@@ -126,6 +107,8 @@ const Notifications = () => {
           </button>
         </div>
 
+        {readError && <p className="notification-read-error" role="alert">{readError}</p>}
+
         {/* Notifications List Card */}
         <div className="card notifications-card">
           <div className="notifications-list">
@@ -133,9 +116,14 @@ const Notifications = () => {
               <p className="notifications-empty">No notifications in this category.</p>
             ) : (
               visibleNotifications.map((notification) => (
-                <div
+                <button
+                  type="button"
                   key={notification.id}
                   className={`notification-item${notification.read ? " is-read" : ""}`}
+                  aria-label={notification.read
+                    ? `${notification.title}, already read`
+                    : `Mark ${notification.title} as read`}
+                  onClick={() => markNotificationAsRead(notification)}
                 >
                   {/* Left side: Dot + Content */}
                   <div className="notification-content-wrapper">
@@ -150,7 +138,7 @@ const Notifications = () => {
                   <div className="notification-time">
                     {notification.timestamp}
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>

@@ -121,7 +121,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
 
   return (
     <div className="so-layout">
-      {isStaff ? <Staff_Sidebar alertCount={3} /> : <StoreOwnerSidebar notificationCount={3} />}
+      {isStaff ? <Staff_Sidebar alertCount={3} /> : <StoreOwnerSidebar />}
 
       <main className="so-main sales-history-page">
         <header className="so-header">

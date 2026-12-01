@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import { STAFF_STORE } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
@@ -32,6 +33,7 @@ const StaffSell = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
+  const [pendingRemovalId, setPendingRemovalId] = useState(null);
 
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -73,6 +75,19 @@ const StaffSell = () => {
         .filter((item) => item.qty > 0)
     );
     setError("");
+  };
+
+  const decreaseQuantity = (productId) => {
+    if (quantityInCart(productId) === 1) {
+      setPendingRemovalId(productId);
+      return;
+    }
+    changeQuantity(productId, -1);
+  };
+
+  const confirmProductRemoval = () => {
+    if (pendingRemovalId !== null) changeQuantity(pendingRemovalId, -1);
+    setPendingRemovalId(null);
   };
 
   const addProductToSale = (product) => {
@@ -138,6 +153,8 @@ const StaffSell = () => {
       cardPaid: cardPaid / 100,
       cashReceived: (cashPaid + cashChange) / 100,
       change: cashChange / 100,
+      storeId: STAFF_STORE.id,
+      storeName: STAFF_STORE.name,
       stockUpdated,
       recordedAt: new Date(),
     });
@@ -243,7 +260,7 @@ const StaffSell = () => {
                       <td>{product.barcode}</td>
                       <td>
                         <div className="staff-sell-quantity">
-                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => changeQuantity(product.id, -1)}>−</button>
+                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => decreaseQuantity(product.id)}>−</button>
                           <span>{item.qty}</span>
                           <button type="button" aria-label={`Add one ${product.product}`} disabled={item.qty >= product.onHand} onClick={() => changeQuantity(product.id, 1)}>+</button>
                         </div>
@@ -393,8 +410,20 @@ const StaffSell = () => {
         </div>
       </main>
 
+      {pendingRemovalId !== null && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Remove product from sale?"
+          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          message="This is the last unit of the product in the current sale."
+          confirmLabel="Yes, remove product"
+          onConfirm={confirmProductRemoval}
+          onCancel={() => setPendingRemovalId(null)}
+        />
+      )}
+
       {completedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
           onUpdateSale={() => {
@@ -415,13 +444,6 @@ const StaffSell = () => {
             setCashChange(0);
             setPayment("Cash");
             setCompletedSale(null);
-          }}
-          onNewSale={() => {
-            setCompletedSale(null);
-            setReceived("");
-            setCardAmount("");
-            setError("");
-            setNotice("");
           }}
         />
       )}
