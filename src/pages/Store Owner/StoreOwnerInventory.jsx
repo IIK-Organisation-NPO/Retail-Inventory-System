@@ -168,6 +168,7 @@ const StoreOwnerInventory = () => {
 
   return (
     <div className="so-layout">
+      {/* FIX: render the sidebar exactly once (removed the duplicate + comment block) */}
       <StoreOwnerSidebar notificationCount={summary.lowStockProducts} />
 
       <main className="so-main">

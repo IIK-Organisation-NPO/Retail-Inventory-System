@@ -41,6 +41,94 @@
   color: #6b6b70;
 }
 
+.pf-store-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid #ededf0;
+  border-radius: 6px;
+}
+
+.pf-store-logo-preview {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border: 1px solid #e5e5e7;
+  border-radius: 8px;
+  background-color: #f7f7f8;
+  color: #111;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.pf-store-logo-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+}
+
+.pf-store-logo-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pf-store-logo-details strong {
+  font-size: 13px;
+}
+
+.pf-store-logo-details > span,
+.pf-store-logo-details small {
+  color: #6b6b70;
+  font-size: 11px;
+}
+
+.pf-store-logo-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.pf-logo-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid #111;
+  border-radius: 4px;
+  background-color: #fff;
+  color: #111;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pf-logo-button:focus-within {
+  outline: 2px solid #111;
+  outline-offset: 2px;
+}
+
+.pf-logo-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
 /* --- Form fields (two columns) --- */
 .pf-grid {
   display: grid;
@@ -190,6 +278,10 @@
 @media (max-width: 560px) {
   .pf-grid {
     grid-template-columns: 1fr;
+  }
+
+  .pf-store-logo {
+    align-items: flex-start;
   }
 }
 

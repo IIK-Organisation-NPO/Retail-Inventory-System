@@ -227,18 +227,10 @@ const StaffDashboard = () => {
 
         {/* Action Buttons Row */}
         <div className="staff-action-buttons">
-          <button type="button" className="btn-primary" onClick={() => setOpenPopup("sale")}>
-            Record sale
-          </button>
-          <button type="button" className="btn-outline" onClick={() => setOpenPopup("in")}>
-            Stock in
-          </button>
-          <button type="button" className="btn-outline" onClick={() => setOpenPopup("out")}>
-            Stock out
-          </button>
-          <button type="button" className="btn-outline" onClick={() => setOpenPopup("adjust")}>
-            Adjust stock
-          </button>
+          <button type="button" className="btn-primary" onClick={() => navigate("/staff/sell")}>Record sale</button>
+          <button type="button" className="btn-outline" onClick={() => setOpenPopup("in")}>Stock in</button>
+          <button type="button" className="btn-outline" onClick={() => setOpenPopup("out")}>Stock out</button>
+          <button type="button" className="btn-outline" onClick={() => setOpenPopup("adjust")}>Adjust stock</button>
         </div>
 
         {/* Alert Banner */}

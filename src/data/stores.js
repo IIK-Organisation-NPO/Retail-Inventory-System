@@ -8,8 +8,9 @@ export const STORES = [];
 
 export const STAFF_STORE = null;
 
-// Standardized key used across the entire application
-const STORAGE_KEY = "activeStoreId";
+// Remembers the chosen store when moving between pages
+const STORAGE_KEY = "spazanet.selectedStoreId";
+const STORE_LOGO_STORAGE_PREFIX = "spazanet.storeLogo.";
 
 /**
  * Reads the saved store ID from localStorage.
@@ -42,4 +43,19 @@ export const saveStoreId = (storeId) => {
   } catch {
     // Ignore — the choice just won't be remembered (e.g. private mode)
   }
+};
+
+export const readStoreLogo = (storeId) => {
+  if (!storeId) return "";
+  try {
+    return localStorage.getItem(`${STORE_LOGO_STORAGE_PREFIX}${storeId}`) || "";
+  } catch {
+    return "";
+  }
+};
+
+export const saveStoreLogo = (storeId, logo) => {
+  const key = `${STORE_LOGO_STORAGE_PREFIX}${storeId}`;
+  if (logo) localStorage.setItem(key, logo);
+  else localStorage.removeItem(key);
 };

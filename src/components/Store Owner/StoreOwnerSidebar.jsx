@@ -32,8 +32,14 @@ const NAV_ITEMS = [
   },
 ];
 
-// The notificationCount prop is accepted but ignored on purpose:
-// the badge always comes from the database, never from a page's old value.
+// Screen-reader text for each badge
+const badgeLabel = (badgeKey, count) =>
+  badgeKey === "lowStock"
+    ? `${count} low stock ${count === 1 ? "product" : "products"}`
+    : `${count} unread ${count === 1 ? "notification" : "notifications"}`;
+
+// A notificationCount prop passed by a page is ignored on purpose:
+// the badges always come from the database, never from a page's old value.
 const StoreOwnerSidebar = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -112,7 +118,7 @@ const StoreOwnerSidebar = () => {
       {/* Navigation links */}
       <nav className="so-sidebar-nav" aria-label="Store owner navigation">
         {NAV_ITEMS.map((item) => {
-          const value = item.badgeKey ? counts[item.badgeKey] || 0 : 0;
+          const count = item.badgeKey ? counts[item.badgeKey] : 0;
           return (
             <NavLink
               key={item.to}
@@ -122,16 +128,9 @@ const StoreOwnerSidebar = () => {
               }
             >
               <span>{item.label}</span>
-              {item.badgeKey && value > 0 && (
-                <span
-                  className="so-sidebar-badge"
-                  title={
-                    item.badgeKey === "lowStock"
-                      ? `${value} product(s) at or below reorder level`
-                      : `${value} unread notification(s)`
-                  }
-                >
-                  {value > 99 ? "99+" : value}
+              {count > 0 && (
+                <span className="so-sidebar-badge" aria-label={badgeLabel(item.badgeKey, count)}>
+                  {count}
                 </span>
               )}
             </NavLink>

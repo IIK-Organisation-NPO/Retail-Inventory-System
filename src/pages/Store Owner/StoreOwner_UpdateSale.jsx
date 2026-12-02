@@ -231,7 +231,7 @@ const StoreOwner_UpdateSale = () => {
 
   return (
     <div className="staff-sell-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="staff-sell-main update-sale-main">
         <header className="staff-sell-header">

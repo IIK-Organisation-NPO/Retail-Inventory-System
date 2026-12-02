@@ -369,6 +369,7 @@ const Products = () => {
 
   return (
     <div className="app-layout">
+      {/* FIX: render the sidebar exactly once */}
       <StoreOwnerSidebar notificationCount={products.filter((p) => p.status !== "OK").length} />
 
       <main className="main-content">

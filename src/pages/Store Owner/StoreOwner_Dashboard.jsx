@@ -1,15 +1,38 @@
 // src/pages/Store Owner/StoreOwner_Dashboard.jsx
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import { Navigate, useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell, LabelList } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
+import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
-import { readSavedStoreId } from "../../data/stores";
-import Logo from "../../assets/images/IIK logo.png";
+import { readStoreLogo } from "../../data/stores";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
+
+// ---------------------------------------------------------------------------
+// The dashboard endpoint (GET /api/owner/dashboard?storeId=...) returns:
+//
+//   {
+//     message: "Welcome back, Sipho!",
+//     profile: { fullName, email, storeName },
+//     dashboardData: {
+//       storeName, storeStatus,
+//       stats:   { todaySales, todayTransactions, inventoryValue, productCount,
+//                  lowStockCount, openRequests },
+//       alerts:  { lowStockCount, newQuotesCount },
+//       salesData:  [{ day, amount }],
+//       topSelling: [{ product, sold }],
+//       lowStock:   [{ product, inStock, reorder, status }],
+//       staff:      [{ id, name, surname, role, status }],
+//       procurement:[{ product, myRequest, combinedDemand, status }]
+//     }
+//   }
+//
+// The UI uses `dashboardData`, so the component unwraps it after the fetch.
+// ---------------------------------------------------------------------------
+const DASHBOARD_PATH = "/owner/dashboard";
 
 const apiGet = async (path, token) => {
   const response = await fetch(`${API}${path}`, {
@@ -30,102 +53,136 @@ const rand = (amount) =>
 const Dashboard = () => {
   const navigate = useNavigate();
   const token = localStorage.getItem("token");
+  const storeId = localStorage.getItem("activeStoreId") || 1;
 
-  const [stores, setStores] = useState([]);
-  const [storeId, setStoreId] = useState(null);
+  // NOTE: we no longer keep a separate `staff` state — the dashboard payload
+  // already includes `staff`, so we use it from `dashboard.staff` below.
   const [dashboard, setDashboard] = useState(null);
+  const [stores, setStores] = useState([]);
 
   const [loading, setLoading] = useState(Boolean(token));
   const [fetchError, setFetchError] = useState("");
   const [updatedAt, setUpdatedAt] = useState("");
 
   const [showAddStaff, setShowAddStaff] = useState(false);
-  const [addedStaff, setAddedStaff] = useState([]);
 
-  const error = token ? fetchError : "Please log in again.";
-
-  // Step 1: load the owner's real stores, then decide which one to show
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-
-    const loadStores = async () => {
+  // --- 1. LOAD DASHBOARD NUMBERS ---
+  const loadDashboard = useCallback(
+    async (isCancelled) => {
       try {
-        const data = await apiGet("/stores/my-stores", token);
-        if (cancelled) return;
+        const payload = await apiGet(`${DASHBOARD_PATH}?storeId=${storeId}`, token);
+        if (isCancelled?.()) return;
 
-        const list = data.map((s) => ({ id: s.StoreID, name: s.StoreName }));
-        setStores(list);
-
-        if (list.length === 0) {
-          setFetchError("You have no stores yet. Register a store to see your dashboard.");
-          setLoading(false);
-          return;
-        }
-        setStoreId(readSavedStoreId(list));
-      } catch (err) {
-        if (!cancelled) {
-          setFetchError(err.message);
-          setLoading(false);
-        }
-      }
-    };
-
-    loadStores();
-    return () => {
-      cancelled = true;
-    };
-  }, [token]);
-
-  // Step 2: load the dashboard for the active store
-  useEffect(() => {
-    if (!storeId) return;
-    let cancelled = false;
-
-    const loadDashboard = async () => {
-      try {
-        const dashboardData = await apiGet(`/owner/dashboard?storeId=${storeId}`, token);
-        if (cancelled) return;
-
-        setDashboard(dashboardData.dashboardData);
-        setFetchError("");
+        // Unwrap the { message, profile, dashboardData } envelope so the rest
+        // of the component can keep reading `data.stats`, `data.salesData`, etc.
+        const data = payload.dashboardData || payload;
+        setDashboard(data);
         setUpdatedAt(
           new Date().toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })
         );
+        setFetchError("");
       } catch (err) {
-        if (!cancelled) setFetchError(err.message);
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (isCancelled?.()) return;
+        console.error("Dashboard error:", err);
+        setFetchError(err.message || "Failed to load the dashboard.");
       }
-    };
+    },
+    [storeId, token]
+  );
 
-    loadDashboard();
+  // --- 2. LOAD DASHBOARD + STORES ON MOUNT / STORE CHANGE ---
+  useEffect(() => {
+    if (!token) return undefined;
+
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    (async () => {
+      await Promise.all([
+        loadDashboard(isCancelled),
+        (async () => {
+          try {
+            const data = await apiGet("/stores/my-stores", token);
+            if (cancelled) return;
+            setStores(data.map((s) => ({ id: String(s.StoreID), name: s.StoreName })));
+          } catch (err) {
+            console.error("Failed to load stores", err);
+          }
+        })(),
+      ]);
+      if (!cancelled) setLoading(false);
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [storeId, token]);
+  }, [token, loadDashboard]);
 
-  if (!dashboard) {
-    return (
-      <div className="app-layout">
-        <StoreOwnerSidebar />
-        <main className="main-content">
-          {loading ? (
-            <p>Loading your dashboard...</p>
-          ) : (
-            <div className="alert alert-danger">
-              {error || "Could not load the dashboard."}
-            </div>
-          )}
-        </main>
-      </div>
-    );
+  // --- 3. ADD STAFF ---
+  const handleAddStaff = async (member) => {
+    const response = await fetch(`${API}/staff`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        storeId: member.storeId || storeId,
+        name: member.name,
+        surname: member.surname,
+        email: member.email,
+        mobile: member.mobile,
+        gender: member.gender,
+        hasDisability: member.hasDisability,
+        disabilityType: member.disabilityType,
+        role: member.role,
+        password: member.code,
+      }),
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      const err = new Error(data.message || "Failed to save staff");
+      err.field = data.field;
+      throw err;
+    }
+
+    setShowAddStaff(false);
+    // Reload the dashboard so the new staff row appears immediately
+    await loadDashboard();
+  };
+
+  if (!token) {
+    return <Navigate to="/login/store-owner-staff" replace />;
   }
 
-  const { stats, salesData, topSelling, lowStock, procurement, alerts } = dashboard;
-  const staff = [...(dashboard.staff || []), ...addedStaff];
+  if (loading) return <div style={{ padding: "50px" }}>Loading dashboard...</div>;
+
+  // --- Values used by the page (safe defaults while data is missing) ---
+  const data = dashboard || {};
+  const stats = {
+    todaySales: 0,
+    todayTransactions: 0,
+    inventoryValue: 0,
+    productCount: 0,
+    lowStockCount: 0,
+    openRequests: 0,
+    ...(data.stats || {}),
+  };
+  const alerts = {
+    lowStockCount: stats.lowStockCount,
+    newQuotesCount: 0,
+    ...(data.alerts || {}),
+  };
+  const salesData = data.salesData || [];
+  const topSelling = data.topSelling || [];
+  const lowStock = data.lowStock || [];
+  const staff = data.staff || [];        // real staff from the dashboard payload
+  const procurement = data.procurement || [];
+
   const avgSale =
-    stats.todayTransactions > 0 ? stats.todaySales / stats.todayTransactions : 0;
+    stats.todayTransactions > 0 ? Number(stats.todaySales) / stats.todayTransactions : 0;
+
   const today = new Date().toLocaleDateString("en-ZA", {
     weekday: "long",
     day: "numeric",
@@ -133,27 +190,42 @@ const Dashboard = () => {
     year: "numeric",
   });
 
+  const storeName = data.storeName || "";
+  const storeLogo = readStoreLogo(String(storeId));
+  const storeInitials = storeName
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
   const isMobileTaken = (mobile) => staff.some((member) => member.mobile === mobile);
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar notificationCount={alerts.lowStockCount} />
+      <StoreOwnerSidebar />
 
       <main className="main-content">
         <header className="dashboard-header">
           <div className="header-left">
             <div className="brand-logo-wrap">
-              <img src={Logo} alt="IIK Organisation logo" className="brand-logo" />
+              {storeLogo ? (
+                <img src={storeLogo} alt={`${storeName} logo`} className="brand-logo" />
+              ) : (
+                <span className="brand-store-initials" role="img" aria-label={`${storeName} logo`}>
+                  {storeInitials}
+                </span>
+              )}
             </div>
             <div className="header-title">
               <h2>Dashboard</h2>
-              <p>
-                {dashboard.storeName} • {today}
-              </p>
+              <p>{storeName} • {today}</p>
             </div>
           </div>
 
           <div className="header-right">
+            <StoreOwner_StoreSwitcher />
             <span className="sync-status">
               {updatedAt ? `Synced ${updatedAt}` : "Not synced yet"}
             </span>
@@ -176,8 +248,23 @@ const Dashboard = () => {
           </div>
         </header>
 
+        {fetchError && (
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+            role="alert"
+          >
+            {fetchError}
+          </div>
+        )}
+
         <div className="alert-banners">
-          {dashboard.storeStatus === "Pending" && (
+          {data.storeStatus === "Pending" && (
             <div className="alert alert-info">This store is waiting for admin approval.</div>
           )}
           {alerts.lowStockCount > 0 && (
@@ -238,34 +325,38 @@ const Dashboard = () => {
               </button>
             </div>
             <div className="chart-container">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={salesData} margin={{ top: 25, right: 0, left: 0, bottom: 0 }}>
-                  <XAxis
-                    dataKey="day"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#6b7280", fontSize: 12 }}
-                    dy={10}
-                  />
-                  <YAxis hide />
-                  <Bar dataKey="amount" radius={[4, 4, 0, 0]} barSize={40}>
-                    {salesData.map((entry, index) => (
-                      <Cell
-                        key={`cell-${index}`}
-                        fill={index === salesData.length - 1 ? "#000" : "#d1d5db"}
-                      />
-                    ))}
-                    <LabelList
-                      dataKey="amount"
-                      position="top"
-                      formatter={(value) => `R${Number(value).toLocaleString()}`}
-                      fill="#111827"
-                      fontSize={10}
-                      fontWeight={600}
+              {salesData.length === 0 ? (
+                <p>No sales in the last 7 days.</p>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={salesData} margin={{ top: 25, right: 0, left: 0, bottom: 0 }}>
+                    <XAxis
+                      dataKey="day"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: "#6b7280", fontSize: 12 }}
+                      dy={10}
                     />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+                    <YAxis hide />
+                    <Bar dataKey="amount" radius={[4, 4, 0, 0]} barSize={40}>
+                      {salesData.map((entry, index) => (
+                        <Cell
+                          key={`cell-${index}`}
+                          fill={index === salesData.length - 1 ? "#000" : "#d1d5db"}
+                        />
+                      ))}
+                      <LabelList
+                        dataKey="amount"
+                        position="top"
+                        formatter={(value) => `R${Number(value).toLocaleString()}`}
+                        fill="#111827"
+                        fontSize={10}
+                        fontWeight={600}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
             </div>
           </div>
 
@@ -423,14 +514,9 @@ const Dashboard = () => {
       {showAddStaff && (
         <StoreOwner_AddStaff_popup
           stores={stores}
-          defaultStoreId={storeId}
+          defaultStoreId={String(storeId)}
           isMobileTaken={isMobileTaken}
-          onSave={(member) =>
-            setAddedStaff((current) => [
-              ...current,
-              { ...member, id: Date.now(), status: "Active" },
-            ])
-          }
+          onSave={handleAddStaff}
           onClose={() => setShowAddStaff(false)}
         />
       )}

@@ -7,8 +7,8 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
-// REMOVED: import { STORES } from "../../data/stores";
 
+const API = "http://localhost:5000/api";
 const TOAST_MS = 3000;
 
 // "0820000011" -> "082 000 0011"
@@ -23,52 +23,55 @@ const fullName = (s) => `${s.name} ${s.surname}`;
 const StoreOwner_Staff = () => {
   // --- State ---
   const [staff, setStaff] = useState([]);
-  const [stores, setStores] = useState([]); // <-- NEW: State for dynamic stores
+  const [stores, setStores] = useState([]); // the owner's real stores, for the Add staff popup
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  
+
   const [storeId, setStoreId] = useState(() => localStorage.getItem("activeStoreId") || 1);
-  const [popup, setPopup] = useState(null); 
-  const [confirm, setConfirm] = useState(null); 
+  const [popup, setPopup] = useState(null);
+  const [confirm, setConfirm] = useState(null);
   const [toast, setToast] = useState("");
 
   const token = localStorage.getItem("token");
 
-  // --- 0. FETCH OWNER'S REAL STORES ---
+  // --- 0. FETCH THE OWNER'S REAL STORES ---
   useEffect(() => {
+    if (!token) return undefined;
+    let cancelled = false;
+
     const fetchStores = async () => {
       try {
-        // Note: Adjust the URL if your backend route for fetching owner stores is different
-        const response = await fetch("http://localhost:5000/api/stores", {
-          headers: { Authorization: `Bearer ${token}` }
+        const response = await fetch(`${API}/stores/my-stores`, {
+          headers: { Authorization: `Bearer ${token}` },
         });
-        
         const data = await response.json();
-        
-        if (response.ok) {
-          // Map to { id, name } format expected by the popup
-          const formattedStores = data.map((s) => ({
-            id: s.StoreID || s.id,
-            name: s.StoreName || s.name
-          }));
-          setStores(formattedStores);
-        }
+        if (!response.ok || cancelled) return;
+
+        // Map to the { id, name } format the popup expects
+        setStores(data.map((s) => ({ id: String(s.StoreID), name: s.StoreName })));
       } catch (err) {
         console.error("Failed to load stores", err);
       }
     };
 
-    if (token) fetchStores();
+    fetchStores();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   // --- 1. FETCH STAFF FROM BACKEND ---
-  const fetchStaff = async () => {
-    setLoading(true);
+  // Kept as a callback because other handlers (after add/edit/disable) call it.
+  // The effect below uses its OWN inlined copy so no setState is reachable
+  // synchronously from the effect body — that is what the warning is about.
+  const fetchStaff = useCallback(async () => {
+    if (!token) return;
+
     try {
-      const response = await fetch(`http://localhost:5000/api/staff?storeId=${storeId}`, {
-        headers: { "Authorization": `Bearer ${token}` }
+      const response = await fetch(`${API}/staff?storeId=${storeId}`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
-      
+
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Failed to load staff");
 
@@ -79,21 +82,62 @@ const StoreOwner_Staff = () => {
         email: s.email,
         mobile: s.mobile,
         role: s.role,
-        status: s.IsActive ? "Active" : "Disabled", 
-        storeId: storeId 
+        status: s.IsActive ? "Active" : "Disabled",
+        storeId: storeId,
       }));
 
       setStaff(formatted);
+      setError("");
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [storeId, token]);
 
+  // Loads on mount / when the store changes. Everything that calls setState
+  // lives inside this effect's own async function (after the first `await`),
+  // so React's "setState in effect body" check is satisfied.
   useEffect(() => {
-    fetchStaff();
-  }, [storeId]);
+    if (!token) return undefined;
+    let cancelled = false;
+
+    const loadStaff = async () => {
+      try {
+        const response = await fetch(`${API}/staff?storeId=${storeId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        const data = await response.json();
+        if (cancelled) return;
+        if (!response.ok) throw new Error(data.message || "Failed to load staff");
+
+        const formatted = data.map((s) => ({
+          id: s.id,
+          name: s.name,
+          surname: s.surname,
+          email: s.email,
+          mobile: s.mobile,
+          role: s.role,
+          status: s.IsActive ? "Active" : "Disabled",
+          storeId: storeId,
+        }));
+
+        setStaff(formatted);
+        setError("");
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadStaff();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storeId, token]);
 
   // Hide the success message after a few seconds
   useEffect(() => {
@@ -109,77 +153,59 @@ const StoreOwner_Staff = () => {
     staff.some((s) => s.mobile === mobile && s.id !== staffId);
 
   // --- 2. HANDLE ADD / EDIT STAFF ---
+  // Errors are re-thrown (with the field name) so the popup can show them under the right field
   const handleSave = async (member) => {
-    try {
-      let response;
-      
-      const payload = {
-        storeId: member.storeId || storeId, // Use the selected store from the popup, or fallback to current
-        name: member.name,
-        surname: member.surname,
-        email: member.email,
-        mobile: member.mobile,
-        gender: member.gender,
-        hasDisability: member.hasDisability,
-        disabilityType: member.disabilityType,
-        role: member.role,
-        password: member.code 
-      };
+    const payload = {
+      storeId: member.storeId || storeId, // the store chosen in the popup, or the current one
+      name: member.name,
+      surname: member.surname,
+      email: member.email,
+      mobile: member.mobile,
+      gender: member.gender,
+      hasDisability: member.hasDisability,
+      disabilityType: member.disabilityType,
+      role: member.role,
+      password: member.code,
+    };
 
-      if (member.id) {
-        // Edit existing staff
-        response = await fetch(`http://localhost:5000/api/staff/${member.id}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        });
-      } else {
-        // Add new staff
-        response = await fetch("http://localhost:5000/api/staff", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        });
-      }
+    const response = await fetch(member.id ? `${API}/staff/${member.id}` : `${API}/staff`, {
+      method: member.id ? "PUT" : "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
 
-      const data = await response.json();
-      
-      // CRITICAL FIX: Throw the error back to the popup
-      if (!response.ok) {
-        const err = new Error(data.message || "Failed to save staff");
-        err.field = data.field; // Pass the field name ("email" or "mobile")
-        throw err;
-      }
+    const data = await response.json();
 
-      setToast(member.id ? `${fullName(member)}'s details were updated.` : `${fullName(member)} was added.`);
-      closePopup();
-      fetchStaff(); 
-
-    } catch (err) {
-      // Re-throw so the popup's catch block can handle it and show the red text
+    if (!response.ok) {
+      const err = new Error(data.message || "Failed to save staff");
+      err.field = data.field; // "email" or "mobile"
       throw err;
     }
+
+    setToast(
+      member.id ? `${fullName(member)}'s details were updated.` : `${fullName(member)} was added.`
+    );
+    closePopup();
+    fetchStaff();
   };
 
   // --- 3. HANDLE DISABLE / ENABLE ---
   const handleConfirm = async () => {
+    if (!confirm) return;
     const { member, action } = confirm;
     const isActive = action === "enable";
 
     try {
-      const response = await fetch(`http://localhost:5000/api/staff/${member.id}/status`, {
+      const response = await fetch(`${API}/staff/${member.id}/status`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ isActive, storeId }) 
+        body: JSON.stringify({ isActive, storeId }),
       });
 
       const data = await response.json();
@@ -187,19 +213,21 @@ const StoreOwner_Staff = () => {
 
       setToast(`${fullName(member)} was ${action}d successfully.`);
       closeConfirm();
-      fetchStaff(); 
-
+      fetchStaff();
     } catch (err) {
       alert(err.message);
       closeConfirm();
     }
   };
 
-  if (loading && staff.length === 0) return <div style={{ padding: '50px' }}>Loading staff...</div>;
+  if (loading && staff.length === 0) return <div style={{ padding: "50px" }}>Loading staff...</div>;
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      {/* =========================================
+          SIDEBAR
+          ========================================= */}
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         {/* Page header */}
@@ -208,7 +236,11 @@ const StoreOwner_Staff = () => {
 
           <div className="so-header-actions">
             <StoreOwner_StoreSwitcher key={storeId} onChange={(store) => setStoreId(store.id)} />
-            <button type="button" className="so-btn so-btn-primary" onClick={() => setPopup({ mode: "add" })}>
+            <button
+              type="button"
+              className="so-btn so-btn-primary"
+              onClick={() => setPopup({ mode: "add" })}
+            >
               Add staff
             </button>
             <StoreOwner_UserMenu />
@@ -216,7 +248,16 @@ const StoreOwner_Staff = () => {
         </header>
 
         {error && (
-          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+            role="alert"
+          >
             {error}
           </div>
         )}
@@ -299,8 +340,8 @@ const StoreOwner_Staff = () => {
       {/* ADD / EDIT STAFF POPUP */}
       {popup && (
         <StoreOwner_AddStaff_popup
-          stores={stores} // <-- PASSING DYNAMIC STORES NOW
-          defaultStoreId={storeId}
+          stores={stores}
+          defaultStoreId={String(storeId)}
           staffMember={popup.mode === "edit" ? popup.member : undefined}
           isMobileTaken={isMobileTaken}
           onSave={handleSave}

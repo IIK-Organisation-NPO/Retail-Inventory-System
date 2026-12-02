@@ -1,146 +1,140 @@
 // src/components/Store Owner/StoreOwner_StoreSwitcher.jsx
-// Header dropdown for switching between the store owner's tuckshops
 import { useState, useEffect } from "react";
 import useDropdown from "../../hooks/useDropdown";
 import "../../Style/Store Owner/StoreOwner_HeaderMenus.css";
 
-// UPDATED: StoreLogo now tries to load the image from the backend first
+const API = "http://localhost:5000/api";
+
+const getStoreInitials = (name = "") =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+
+// Logo is ALWAYS read from the database. No localStorage fallback.
+// The parent passes key={store.id}, so this component remounts on store change
+// and imgError resets automatically — no effect needed.
 const StoreLogo = ({ store }) => {
   const [imgError, setImgError] = useState(false);
-
-  // Reset error state if the user switches to a different store in the dropdown
-  useEffect(() => {
-    setImgError(false);
-  }, [store.id]);
 
   if (store.hasLogo && !imgError) {
     return (
       <img
-        src={`http://localhost:5000/api/stores/${store.id}/logo`}
+        src={`${API}/stores/${store.id}/logo`}
         alt={`${store.name} logo`}
         className="so-store-logo"
-        style={{ objectFit: 'cover', borderRadius: '50%', width: '32px', height: '32px' }}
-        onError={() => setImgError(true)} // Fallback to SVG if the image fails to load
+        style={{ objectFit: "cover", borderRadius: "50%", width: "32px", height: "32px" }}
+        onError={() => setImgError(true)}
       />
     );
   }
 
-  // Fallback SVG placeholder
   return (
-    <svg
-      className="so-store-logo"
-      viewBox="0 0 32 32"
+    <span
+      className="so-store-logo so-store-logo-initials"
       role="img"
-      aria-label={`${store.name} logo`}
+      aria-label={`${store.name} initials logo`}
     >
-      <circle cx="16" cy="16" r="16" fill="#e5e7eb" />
-      <rect x="7" y="8" width="18" height="16" rx="3" fill="#fff" stroke="#9ca3af" strokeWidth="1.5" />
-      <circle cx="12.5" cy="13.5" r="2" fill="#9ca3af" />
-      <path d="m9 22 5-5 3 3 2-2 4 4" fill="none" stroke="#9ca3af" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+      {getStoreInitials(store.name)}
+    </span>
   );
 };
 
 const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
   const { ref, isOpen, toggle, close } = useDropdown();
-  
-  // State
+
   const [stores, setStores] = useState([]);
-  const [selectedId, setSelectedId] = useState(() => localStorage.getItem("activeStoreId") || "");
-  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState(
+    () => localStorage.getItem("activeStoreId") || ""
+  );
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
+  const [fetchError, setFetchError] = useState("");
 
   const token = localStorage.getItem("token");
 
-  // --- 1. FETCH STORES FROM BACKEND ---
   useEffect(() => {
+    if (!token) return undefined;
+
+    let cancelled = false;
+
     const fetchStores = async () => {
       try {
-        const response = await fetch("http://localhost:5000/api/stores/my-stores", {
-          headers: { "Authorization": `Bearer ${token}` }
+        const response = await fetch(`${API}/stores/my-stores`, {
+          headers: { Authorization: `Bearer ${token}` },
         });
-        
-        const data = await response.json();
-        
-        if (response.ok && data.length > 0) {
-          // Map database columns to the frontend's expected structure
-          // Added hasLogo flag
-          const formattedStores = data.map(s => ({
-            id: String(s.StoreID),
-            name: s.StoreName,
-            hasLogo: !!s.LogoFileName 
-          }));
+        const data = await response.json().catch(() => null);
+        if (cancelled) return;
 
-          setStores(formattedStores);
-
-          // If no active store is saved, or the saved one doesn't exist anymore, default to the first
-          const currentSavedId = localStorage.getItem("activeStoreId");
-          const isValidSavedId = formattedStores.some(s => s.id === currentSavedId);
-
-          if (!currentSavedId || !isValidSavedId) {
-            setSelectedId(formattedStores[0].id);
-            localStorage.setItem("activeStoreId", formattedStores[0].id);
-          } else {
-            setSelectedId(currentSavedId);
-          }
+        if (!response.ok || !Array.isArray(data)) {
+          setFetchError("Could not load your stores.");
+          return;
         }
+
+        const formattedStores = data.map((s) => ({
+          id: String(s.StoreID),
+          name: s.StoreName,
+          hasLogo: !!s.LogoFileName,
+          status: s.Status || "Pending",
+        }));
+
+        setStores(formattedStores);
+
+        setSelectedId((currentId) => {
+          const stillValid = formattedStores.some((s) => s.id === currentId);
+          if (stillValid) return currentId;
+
+          const fallbackId = formattedStores[0]?.id || "";
+          if (fallbackId) localStorage.setItem("activeStoreId", fallbackId);
+          return fallbackId;
+        });
       } catch (err) {
-        console.error("Failed to load stores", err);
+        if (!cancelled) {
+          console.error("Failed to load stores", err);
+          setFetchError("Could not load your stores.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    if (token) fetchStores();
+    fetchStores();
+
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
-  // Find the full store object for the currently selected ID
   const selected = stores.find((store) => store.id === selectedId) || stores[0];
 
   const handleSelect = (store) => {
     setSelectedId(store.id);
     localStorage.setItem("activeStoreId", store.id);
     close();
-    
-    // Notify parent (if it passed an onChange handler)
     onChange?.(store);
-    
-    // Reload the page so all components fetch data for the new store
-    window.location.reload(); 
+    window.location.reload();
   };
 
-  // Show nothing while loading or if the user has 0 stores
+  if (!token) return null;
   if (loading) return <div className="so-store-selector" style={{ opacity: 0.5 }}>Loading...</div>;
+  if (fetchError) return <div className="so-store-selector" style={{ opacity: 0.5 }}>{fetchError}</div>;
   if (!selected) return <div className="so-store-selector" style={{ opacity: 0.5 }}>No Stores</div>;
 
   return (
     <div className="hm-dropdown" ref={ref}>
       {readOnly ? (
-        <div
-          className="so-store-selector so-store-selector-read-only"
-          role="group"
-          aria-label={`Store: ${selected.name}`}
-        >
-          <StoreLogo store={selected} />
+        <div className="so-store-selector so-store-selector-read-only" role="group" aria-label={`Store: ${selected.name}`}>
+          <StoreLogo key={selected.id} store={selected} />
           <span className="so-store-name">{selected.name}</span>
         </div>
       ) : (
         <>
-          <button
-            type="button"
-            className="so-store-selector"
-            aria-haspopup="menu"
-            aria-expanded={isOpen}
-            onClick={toggle}
-          >
-            <StoreLogo store={selected} />
+          <button type="button" className="so-store-selector" aria-haspopup="menu" aria-expanded={isOpen} onClick={toggle}>
+            <StoreLogo key={selected.id} store={selected} />
             <span className="so-store-name">{selected.name}</span>
-            <svg
-              className={`hm-chevron${isOpen ? " open" : ""}`}
-              width="10"
-              height="6"
-              viewBox="0 0 10 6"
-              aria-hidden="true"
-            >
+            <svg className={`hm-chevron${isOpen ? " open" : ""}`} width="10" height="6" viewBox="0 0 10 6" aria-hidden="true">
               <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
@@ -159,7 +153,7 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
                     className="hm-store-option"
                     onClick={() => handleSelect(store)}
                   >
-                    <StoreLogo store={store} />
+                    <StoreLogo key={store.id} store={store} />
                     <span className="hm-store-option-name">{store.name}</span>
                     {isSelected && (
                       <svg className="hm-check" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">

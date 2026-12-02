@@ -331,6 +331,7 @@ const AdminStores = () => {
   // Detail view data (built from the API response).
   const detailStore = detail ? detail.store : null;
   const detailStatus = detailStore ? STATUS_LABELS[detailStore.status] || detailStore.status : "";
+  const detailOwner = (detailStore && detailStore.owner) || {};
   const functionality = detail ? detail.functionality : null;
   // CIPC details are only shown if the backend sends them as detail.cipc:
   // { registeredName, registrationDate, status, registeredAddress }
@@ -464,9 +465,9 @@ const AdminStores = () => {
             <h2>Contact information</h2>
             <p className="admin-store-card-subtitle">Provided by the applicant</p>
             <dl className="admin-store-fields">
-              <StoreField label="Contact person" value={detailStore.owner.name} />
-              <StoreField label="Phone" value={detailStore.contactNumber || detailStore.owner.mobileNumber} />
-              <StoreField label="Email" value={detailStore.email || detailStore.owner.email} />
+              <StoreField label="Contact person" value={detailOwner.name} />
+              <StoreField label="Phone" value={detailStore.contactNumber || detailOwner.mobileNumber} />
+              <StoreField label="Email" value={detailStore.email || detailOwner.email} />
             </dl>
           </section>
 

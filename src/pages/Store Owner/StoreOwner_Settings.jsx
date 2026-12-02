@@ -188,6 +188,9 @@ const StoreOwner_Settings = () => {
 
   return (
     <div className="so-layout">
+      {/* =========================================
+          SIDEBAR
+          ========================================= */}
       <StoreOwnerSidebar />
 
       <main className="so-main">

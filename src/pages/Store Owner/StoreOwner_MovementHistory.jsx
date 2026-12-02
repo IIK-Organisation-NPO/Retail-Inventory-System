@@ -1,6 +1,6 @@
 // src/pages/Store Owner/StoreOwner_MovementHistory.jsx
-import { useMemo, useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_MovementHistory.css";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -112,6 +112,7 @@ const StoreOwner_MovementHistory = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const location = useLocation();
   const [dateRange, setDateRange] = useState("7");
   const [customRange, setCustomRange] = useState(null);
   const [isPeriodOpen, setIsPeriodOpen] = useState(false);
@@ -219,7 +220,10 @@ const StoreOwner_MovementHistory = () => {
     return (
       <div className="so-layout">
         <StoreOwnerSidebar />
-        <main className="so-main" style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh" }}>
+        <main
+          className="so-main"
+          style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh" }}
+        >
           <p>Loading movement history...</p>
         </main>
       </div>
@@ -228,7 +232,10 @@ const StoreOwner_MovementHistory = () => {
 
   return (
     <div className="so-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      {/* =========================================
+          SIDEBAR
+          ========================================= */}
+      <StoreOwnerSidebar />
 
       <main className="so-main">
         <header className="so-header">
@@ -250,15 +257,32 @@ const StoreOwner_MovementHistory = () => {
           </div>
         </header>
 
+        {/* Back link */}
+        <Link
+          to={
+            location.state?.returnTo === "/store-owner/reports?tab=Inventory"
+              ? location.state.returnTo
+              : "/store-owner/inventory"
+          }
+          className="mh-back-link"
+        >
+          ← Back to Inventory
+        </Link>
+
         {error && (
-          <div style={{ color: "red", backgroundColor: "#ffebee", padding: "10px", borderRadius: "5px", marginBottom: "15px" }}>
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+            role="alert"
+          >
             {error}
           </div>
         )}
-
-        <Link to="/store-owner/inventory" className="mh-back-link">
-          ← Back to Inventory
-        </Link>
 
         {/* Filters */}
         <div className="mh-filters">

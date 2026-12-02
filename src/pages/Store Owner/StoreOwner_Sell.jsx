@@ -1,16 +1,23 @@
-// src/pages/Store Owner/StoreOwner_Sell.jsx
-import { useMemo, useState, useEffect, useCallback } from "react";
-import { useNavigate, Navigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Navigate, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-import StaffSaleRecordedPopup from "../../components/Staff/StaffSaleRecordedPopup";
+import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
 const StoreOwner_Sell = () => {
   const navigate = useNavigate();
 
+  // The active store always comes from the store switcher (saved in localStorage)
+  const storeId = localStorage.getItem("activeStoreId") || 1;
+  const token = localStorage.getItem("token");
+  const userName = localStorage.getItem("userName") || "Store Owner";
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+
+  const [storeName, setStoreName] = useState("");
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
   const [query, setQuery] = useState("");
@@ -25,11 +32,7 @@ const StoreOwner_Sell = () => {
   const [completedSale, setCompletedSale] = useState(null);
   const [loading, setLoading] = useState(true);
   const [globalError, setGlobalError] = useState("");
-
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
-  const userName = localStorage.getItem("userName") || "Store Owner";
-  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+  const [pendingRemovalId, setPendingRemovalId] = useState(null);
 
   // --- 1. LOAD REAL PRODUCTS FROM DB ---
   const fetchProducts = useCallback(async () => {
@@ -52,6 +55,7 @@ const StoreOwner_Sell = () => {
           category: p.Category ?? "",
         }))
       );
+      setGlobalError("");
     } catch (err) {
       console.error("Load products error:", err);
       setGlobalError(err.message || "Failed to load products.");
@@ -69,6 +73,28 @@ const StoreOwner_Sell = () => {
       cancelled = true;
     };
   }, [hasToken, fetchProducts]);
+
+  // Load the active store's name (shown on the receipt)
+  useEffect(() => {
+    if (!hasToken) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok || cancelled) return;
+        const match = data.find((s) => String(s.StoreID) === String(storeId));
+        if (match) setStoreName(match.StoreName);
+      } catch (err) {
+        console.error("Load store name error:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, token, storeId]);
 
   // Auto-hide the "added to sale" notice
   useEffect(() => {
@@ -124,6 +150,20 @@ const StoreOwner_Sell = () => {
     setError("");
   };
 
+  // Removing the last unit asks for confirmation first
+  const decreaseQuantity = (productId) => {
+    if (quantityInCart(productId) === 1) {
+      setPendingRemovalId(productId);
+      return;
+    }
+    changeQuantity(productId, -1);
+  };
+
+  const confirmProductRemoval = () => {
+    if (pendingRemovalId !== null) changeQuantity(pendingRemovalId, -1);
+    setPendingRemovalId(null);
+  };
+
   const addProductToSale = (product) => {
     if (quantityInCart(product.id) >= product.onHand) {
       setError(`No more ${product.product} in stock.`);
@@ -158,9 +198,14 @@ const StoreOwner_Sell = () => {
       return;
     }
 
-    // FIX A: single value the backend validator accepts.
-    // Any cash tendered → record as "Cash"; otherwise "Card".
+    // The backend validator accepts one value:
+    // any cash tendered → record as "Cash"; otherwise "Card".
     const paymentLabel = cashPaid > 0 ? "Cash" : "Card";
+
+    // The receipt can show a split payment, e.g. "Cash + Card"
+    const paymentMethods = [];
+    if (cashPaid > 0) paymentMethods.push("Cash");
+    if (cardPaid > 0) paymentMethods.push("Card");
 
     const itemsSnapshot = cart.map((item) => {
       const product = products.find((entry) => entry.id === item.productId);
@@ -169,14 +214,6 @@ const StoreOwner_Sell = () => {
         product: product?.product ?? "",
         qty: item.qty,
         price: item.price ?? product?.price ?? 0,
-      };
-    });
-
-    const stockUpdated = itemsSnapshot.map((item) => {
-      const product = products.find((entry) => entry.id === item.productId);
-      return {
-        product: item.product,
-        onHand: (product?.onHand ?? 0) - item.qty,
       };
     });
 
@@ -209,12 +246,14 @@ const StoreOwner_Sell = () => {
         saleId: data.saleId ?? data.id ?? "",
         items: itemsSnapshot,
         total,
-        payment: paymentLabel,
+        payment: paymentMethods.join(" + ") || paymentLabel,
         cashPaid: cashPaid / 100,
         cardPaid: cardPaid / 100,
         cashReceived: (cashPaid + cashChange) / 100,
         change: cashChange / 100,
-        stockUpdated,
+        storeId: Number(storeId),
+        storeName: storeName || "Store",
+        stockUpdated: true,
         recordedAt: new Date(),
       });
 
@@ -223,6 +262,7 @@ const StoreOwner_Sell = () => {
       setError("");
       setNotice("");
 
+      // Reload stock from the database so the numbers are correct
       fetchProducts();
     } catch (err) {
       setError(err.message);
@@ -244,7 +284,7 @@ const StoreOwner_Sell = () => {
 
   return (
     <div className="staff-sell-layout">
-      <StoreOwnerSidebar notificationCount={3} />
+      <StoreOwnerSidebar />
 
       <main className="staff-sell-main">
         <header className="staff-sell-header">
@@ -339,6 +379,7 @@ const StoreOwner_Sell = () => {
                   {cart.map((item) => {
                     const product = products.find((entry) => entry.id === item.productId);
                     if (!product) return null;
+                    const unitPrice = item.price ?? product.price;
                     return (
                       <tr key={item.productId}>
                         <td><strong>{product.product}</strong></td>
@@ -348,7 +389,7 @@ const StoreOwner_Sell = () => {
                             <button
                               type="button"
                               aria-label={`Remove one ${product.product}`}
-                              onClick={() => changeQuantity(product.id, -1)}
+                              onClick={() => decreaseQuantity(product.id)}
                             >
                               −
                             </button>
@@ -363,8 +404,8 @@ const StoreOwner_Sell = () => {
                             </button>
                           </div>
                         </td>
-                        <td>{formatRand(item.price ?? product.price)}</td>
-                        <td><strong>{formatRand((item.price ?? product.price) * item.qty)}</strong></td>
+                        <td>{formatRand(unitPrice)}</td>
+                        <td><strong>{formatRand(unitPrice * item.qty)}</strong></td>
                         <td>
                           <button
                             type="button"
@@ -516,8 +557,20 @@ const StoreOwner_Sell = () => {
         </div>
       </main>
 
+      {pendingRemovalId !== null && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Remove product from sale?"
+          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          message="This is the last unit of the product in the current sale."
+          confirmLabel="Yes, remove product"
+          onConfirm={confirmProductRemoval}
+          onCancel={() => setPendingRemovalId(null)}
+        />
+      )}
+
       {completedSale && (
-        <StaffSaleRecordedPopup
+        <SaleReceiptPopup
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
           onUpdateSale={() => {

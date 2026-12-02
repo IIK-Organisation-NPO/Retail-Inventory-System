@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
@@ -8,6 +8,21 @@ import StoreOwner_PeriodPopup from "../../components/Store Owner/StoreOwner_Peri
 import StoreOwner_ExportReportPopup from "../../components/Store Owner/StoreOwner_ExportReportPopup";
 import "../../Style/Store Owner/Reports.css";
 import exportToExcel from "../../utils/exportToExcel";
+
+const API = "http://localhost:5000/api";
+
+const pad = (n) => String(n).padStart(2, "0");
+
+// "2026-12-02" (local date)
+const toISODate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+// Default range for the custom date picker: the last 7 days, ending today
+const defaultCustomRange = () => {
+  const to = new Date();
+  const from = new Date();
+  from.setDate(from.getDate() - 6);
+  return { from: toISODate(from), to: toISODate(to) };
+};
 
 const formatDateRangeLabel = (from, to) => {
   const formatDate = (date) => {
@@ -21,92 +36,133 @@ const formatDateRangeLabel = (from, to) => {
   return `${formatDate(from)} - ${formatDate(to)}`;
 };
 
-// Mock data for Procurement (until Phase 2)
-const PROCUREMENT_DEMAND = [
-  { product: "Ace Maize Meal 2.5kg", combined: 100, requested: 50 },
-  { product: "Coca-Cola 500ml", combined: 72, requested: 48 },
-];
+const REPORT_TABS = ["Sales", "Inventory", "Procurement"];
 
-const PROCUREMENT_QUOTES = [
-  { supplier: "Tiger Brands Ltd", unitPrice: "R [price]", delivery: "20 Nov" },
-  { supplier: "Pioneer Foods", unitPrice: "R [price]", delivery: "22 Nov" },
-];
+// Safe starting values, so the page never crashes while data is loading or missing
+const EMPTY_SALES_REPORT = {
+  summary: { totalSales: 0, totalTransactions: 0, averageSale: 0 },
+  chartData: [],
+  payments: [],
+  topProducts: [],
+};
+
+const EMPTY_INVENTORY_REPORT = {
+  summary: { inventoryValue: 0, totalProducts: 0, lowStock: 0, outOfStock: 0 },
+  lowStockItems: [],
+};
 
 const Reports = () => {
-  // UI State
-  const [activeTab, setActiveTab] = useState("Sales");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const activeTab = REPORT_TABS.includes(requestedTab) ? requestedTab : "Sales";
   const [isPeriodOpen, setIsPeriodOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [period, setPeriod] = useState({ value: "7", label: "Last 7 days" });
 
-  // Data State
   const [loading, setLoading] = useState(true);
-  const [salesReport, setSalesReport] = useState({
-    summary: { totalSales: 0, totalTransactions: 0, averageSale: 0 },
-    chartData: [],
-    topProducts: [],
-    payments: []
-  });
-  const [inventoryReport, setInventoryReport] = useState({
-    summary: { totalProducts: 0, inventoryValue: 0, lowStock: 0, outOfStock: 0 },
-    lowStockItems: []
-  });
+  const [loadError, setLoadError] = useState("");
+  const [salesReport, setSalesReport] = useState(EMPTY_SALES_REPORT);
+  const [inventoryReport, setInventoryReport] = useState(EMPTY_INVENTORY_REPORT);
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
 
+  const selectReportTab = (tab) => {
+    const nextSearchParams = new URLSearchParams(searchParams);
+    if (tab === "Sales") nextSearchParams.delete("tab");
+    else nextSearchParams.set("tab", tab);
+    setSearchParams(nextSearchParams, { replace: true });
+  };
+
   // --- 1. FETCH REAL DATA FROM BACKEND ---
+  // All setState calls happen inside async callbacks, never synchronously
+  // in the effect body.
   useEffect(() => {
+    let cancelled = false;
+
+    // No token / no store → nothing to fetch. Defer the setState a microtask
+    // so it is not synchronous with the effect body.
+    if (!token || !storeId) {
+      Promise.resolve().then(() => {
+        if (!cancelled) setLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const fetchReports = async () => {
-      setLoading(true);
       try {
-        const headers = { "Authorization": `Bearer ${token}` };
-        
+        const headers = { Authorization: `Bearer ${token}` };
+
         // Fetch Sales Report
-        const salesRes = await fetch(`http://localhost:5000/api/reports/sales?storeId=${storeId}`, { headers });
+        const salesRes = await fetch(`${API}/reports/sales?storeId=${storeId}`, { headers });
         if (!salesRes.ok) {
           const errData = await salesRes.json().catch(() => ({}));
           throw new Error(`Sales API Error ${salesRes.status}: ${errData.message || salesRes.statusText}`);
         }
         const salesData = await salesRes.json();
-        setSalesReport(salesData);
 
         // Fetch Inventory Report
-        const invRes = await fetch(`http://localhost:5000/api/reports/inventory?storeId=${storeId}`, { headers });
+        const invRes = await fetch(`${API}/reports/inventory?storeId=${storeId}`, { headers });
         if (!invRes.ok) {
           const errData = await invRes.json().catch(() => ({}));
           throw new Error(`Inventory API Error ${invRes.status}: ${errData.message || invRes.statusText}`);
         }
         const invData = await invRes.json();
-        setInventoryReport(invData);
 
+        if (cancelled) return;
+
+        // Merge with the safe defaults so a missing field never crashes the page
+        setSalesReport({
+          ...EMPTY_SALES_REPORT,
+          ...salesData,
+          summary: { ...EMPTY_SALES_REPORT.summary, ...(salesData.summary || {}) },
+        });
+        setInventoryReport({
+          ...EMPTY_INVENTORY_REPORT,
+          ...invData,
+          summary: { ...EMPTY_INVENTORY_REPORT.summary, ...(invData.summary || {}) },
+        });
+        setLoadError("");
       } catch (err) {
+        if (cancelled) return;
         console.error("Failed to load reports:", err.message);
+        setLoadError(err.message || "Failed to load reports.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    if (token && storeId) fetchReports();
+    fetchReports();
+
+    return () => {
+      cancelled = true;
+    };
   }, [storeId, token]);
 
   // --- 2. MEMOIZED CALCULATIONS (Improves Rendering Performance) ---
   const totalPayments = useMemo(() => {
     return salesReport.payments.reduce((sum, p) => sum + Number(p.amount), 0);
   }, [salesReport.payments]);
-  
+
   const bestDay = useMemo(() => {
-    return salesReport.chartData.length > 0 
-      ? salesReport.chartData.reduce((prev, current) => (prev.amount > current.amount) ? prev : current)
+    return salesReport.chartData.length > 0
+      ? salesReport.chartData.reduce((prev, current) => (prev.amount > current.amount ? prev : current))
       : { day: "N/A", amount: 0 };
   }, [salesReport.chartData]);
 
+  // Numbers used by the Inventory tab
+  const invSummary = inventoryReport.summary;
+  const inStockCount = Math.max(Number(invSummary.totalProducts) - Number(invSummary.lowStock), 0);
+  const percentOfProducts = (count) =>
+    Number(invSummary.totalProducts) > 0 ? (count / Number(invSummary.totalProducts)) * 100 : 0;
+
   // --- 3. EXPORT LOGIC ---
-  const handleReportExport = async ({ fileType, includeGraphs }) => {
+  const handleReportExport = async ({ fileType }) => {
     if (fileType === "pdf") {
       const { jsPDF } = await import("jspdf");
       const pdf = new jsPDF();
-      const pageWidth = pdf.internal.pageSize.getWidth();
       const left = 14;
       let y = 20;
 
@@ -123,14 +179,16 @@ const Reports = () => {
       pdf.text("Summary", left, y);
       y += 7;
       pdf.setFontSize(10);
-      
-      let summaryRows = [];
+
+      // FIX: no initial value — every branch assigns it, so the `[]` was
+      // never read (this is what triggered no-useless-assignment).
+      let summaryRows;
       if (activeTab === "Inventory") {
         summaryRows = [
-          ["Inventory value", `R${Number(inventoryReport.summary.inventoryValue).toLocaleString()}`],
-          ["Products", String(inventoryReport.summary.totalProducts)],
-          ["Low stock", String(inventoryReport.summary.lowStock)],
-          ["Out of stock", String(inventoryReport.summary.outOfStock)],
+          ["Inventory value", `R${Number(invSummary.inventoryValue).toLocaleString()}`],
+          ["Products", String(invSummary.totalProducts)],
+          ["Low stock", String(invSummary.lowStock)],
+          ["Out of stock", String(invSummary.outOfStock)],
         ];
       } else if (activeTab === "Procurement") {
         summaryRows = [
@@ -165,70 +223,84 @@ const Reports = () => {
         { header: "Value", key: "value", width: 18 },
         { header: "Details", key: "details", width: 36 },
       ],
-      rows: activeTab === "Inventory"
-        ? [
-            { section: "Summary", item: "Inventory value", value: `R${Number(inventoryReport.summary.inventoryValue).toLocaleString()}`, details: "At cost price" },
-            { section: "Summary", item: "Products", value: inventoryReport.summary.totalProducts, details: "In this store" },
-            { section: "Summary", item: "Low stock", value: inventoryReport.summary.lowStock, details: "Below reorder level" },
-            ...inventoryReport.lowStockItems.map((product) => ({
-              section: "Lowest stock",
-              item: product.name,
-              value: product.quantity,
-              details: "Needs reorder",
-            })),
-          ]
-        : activeTab === "Procurement"
+      rows:
+        activeTab === "Inventory"
           ? [
-              { section: "Summary", item: "Open requests", value: 2, details: "Waiting for orders" },
+              { section: "Summary", item: "Inventory value", value: `R${Number(invSummary.inventoryValue).toLocaleString()}`, details: "At cost price" },
+              { section: "Summary", item: "Products", value: invSummary.totalProducts, details: "In this store" },
+              { section: "Summary", item: "Low stock", value: invSummary.lowStock, details: "Below reorder level" },
+              ...inventoryReport.lowStockItems.map((product) => ({
+                section: "Lowest stock",
+                item: product.name,
+                value: product.quantity,
+                details: "Needs reorder",
+              })),
             ]
-        : [
-            { section: "Summary", item: "Sales", value: `R${Number(salesReport.summary.totalSales).toLocaleString()}`, details: period.label },
-            { section: "Summary", item: "Transactions", value: salesReport.summary.totalTransactions, details: "" },
-            { section: "Summary", item: "Average sale", value: `R${Number(salesReport.summary.averageSale).toFixed(2)}`, details: "Sales divided by transactions" },
-            ...salesReport.chartData.map((entry) => ({
-              section: "Sales per day",
-              item: entry.day,
-              value: entry.amount,
-              details: "",
-            })),
-            ...salesReport.topProducts.map((product) => ({
-              section: "Top products",
-              item: product.name,
-              value: product.units,
-              details: "Units sold",
-            })),
-          ],
+          : activeTab === "Procurement"
+          ? [{ section: "Summary", item: "Open requests", value: 2, details: "Waiting for orders" }]
+          : [
+              { section: "Summary", item: "Sales", value: `R${Number(salesReport.summary.totalSales).toLocaleString()}`, details: period.label },
+              { section: "Summary", item: "Transactions", value: salesReport.summary.totalTransactions, details: "" },
+              { section: "Summary", item: "Average sale", value: `R${Number(salesReport.summary.averageSale).toFixed(2)}`, details: "Sales divided by transactions" },
+              ...salesReport.chartData.map((entry) => ({
+                section: "Sales per day",
+                item: entry.day,
+                value: entry.amount,
+                details: "",
+              })),
+              ...salesReport.topProducts.map((product) => ({
+                section: "Top products",
+                item: product.name,
+                value: product.units,
+                details: "Units sold",
+              })),
+            ],
     });
   };
 
-  if (loading) return <div style={{ padding: '50px' }}>Loading reports...</div>;
+  if (loading) return <div style={{ padding: "50px" }}>Loading reports...</div>;
 
   return (
     <div className="app-layout">
       <StoreOwnerSidebar />
 
       <main className="main-content">
-        
         {/* Page Header */}
         <header className="page-header">
           <div>
             <h1 className="page-title">Reports</h1>
           </div>
-          
+
           <div className="header-actions">
             <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu />
           </div>
         </header>
 
+        {loadError && (
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+            role="alert"
+          >
+            {loadError}
+          </div>
+        )}
+
         {/* Tabs and Filter Row */}
         <div className="reports-toolbar">
           <div className="reports-tabs">
-            {["Sales", "Inventory", "Procurement"].map((tab) => (
+            {REPORT_TABS.map((tab) => (
               <button
                 key={tab}
+                type="button"
                 className={`report-tab-btn ${activeTab === tab ? "active" : ""}`}
-                onClick={() => setActiveTab(tab)}
+                onClick={() => selectReportTab(tab)}
               >
                 {tab}
               </button>
@@ -252,7 +324,7 @@ const Reports = () => {
                   value={period.value}
                   onClose={() => setIsPeriodOpen(false)}
                   customRange={period.customRange}
-                  defaultRange={{ from: "2026-11-07", to: "2026-11-13" }}
+                  defaultRange={defaultCustomRange()}
                   onApply={({ value, from, to }) => {
                     const labels = {
                       today: "Today",
@@ -298,23 +370,27 @@ const Reports = () => {
             <div className="report-stats-grid inventory-report-stats">
               <div className="stat-card">
                 <span className="stat-label">Inventory value</span>
-                <h3 className="stat-value">R{Number(inventoryReport.summary.inventoryValue).toLocaleString(undefined, { minimumFractionDigits: 2 })}</h3>
+                <h3 className="stat-value">
+                  R{Number(invSummary.inventoryValue).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </h3>
                 <span className="stat-sub">At cost price</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Products</span>
-                <h3 className="stat-value">{inventoryReport.summary.totalProducts}</h3>
+                <h3 className="stat-value">{invSummary.totalProducts}</h3>
                 <span className="stat-sub">In this store</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Low stock</span>
-                <h3 className="stat-value inventory-danger">{inventoryReport.summary.lowStock}</h3>
+                <h3 className="stat-value inventory-danger">{invSummary.lowStock}</h3>
                 <span className="stat-sub">Below reorder level</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Out of stock</span>
-                <h3 className="stat-value">{inventoryReport.summary.outOfStock}</h3>
-                <span className="stat-sub">Nothing at zero</span>
+                <h3 className="stat-value">{invSummary.outOfStock}</h3>
+                <span className="stat-sub">
+                  {Number(invSummary.outOfStock) === 0 ? "Nothing at zero" : "At zero stock"}
+                </span>
               </div>
             </div>
 
@@ -324,49 +400,69 @@ const Reports = () => {
                 <div
                   className="inventory-status-bar"
                   role="img"
-                  aria-label={`${inventoryReport.summary.totalProducts - inventoryReport.summary.lowStock} in stock, ${inventoryReport.summary.lowStock} low, ${inventoryReport.summary.outOfStock} out`}
+                  aria-label={`${inStockCount} in stock, ${invSummary.lowStock} low, ${invSummary.outOfStock} out`}
                 >
-                  <span className="inventory-status-in-stock" style={{ width: `${((inventoryReport.summary.totalProducts - inventoryReport.summary.lowStock) / inventoryReport.summary.totalProducts) * 100}%` }} />
-                  <span className="inventory-status-low" style={{ width: `${(inventoryReport.summary.lowStock / inventoryReport.summary.totalProducts) * 100}%` }} />
+                  <span
+                    className="inventory-status-in-stock"
+                    style={{ width: `${percentOfProducts(inStockCount)}%` }}
+                  />
+                  <span
+                    className="inventory-status-low"
+                    style={{ width: `${percentOfProducts(Number(invSummary.lowStock))}%` }}
+                  />
                 </div>
                 <div className="inventory-status-legend">
                   <div className="inventory-status-item">
                     <span><i className="inventory-status-dot in-stock" />In stock</span>
-                    <strong>{inventoryReport.summary.totalProducts - inventoryReport.summary.lowStock} products</strong>
+                    <strong>{inStockCount} products</strong>
                   </div>
                   <div className="inventory-status-item">
                     <span><i className="inventory-status-dot low-stock" />Low</span>
-                    <strong>{inventoryReport.summary.lowStock} products</strong>
+                    <strong>{invSummary.lowStock} products</strong>
                   </div>
                   <div className="inventory-status-item">
                     <span><i className="inventory-status-dot out-stock" />Out of stock</span>
-                    <strong>{inventoryReport.summary.outOfStock} products</strong>
+                    <strong>{invSummary.outOfStock} products</strong>
                   </div>
                 </div>
               </section>
 
               <section className="card inventory-insights-card">
                 <h2 className="inventory-card-title">What the numbers say</h2>
-                <p>{inventoryReport.summary.lowStock} of {inventoryReport.summary.totalProducts} products are below their reorder level.</p>
-                <p>Your stock is worth R{Number(inventoryReport.summary.inventoryValue).toLocaleString()} at cost.</p>
-                <Link to="/store-owner/inventory/movement-history">See every stock movement</Link>
+                <p>
+                  {invSummary.lowStock} of {invSummary.totalProducts} products are below their reorder level.
+                </p>
+                <p>
+                  Your stock is worth R
+                  {Number(invSummary.inventoryValue).toLocaleString(undefined, { maximumFractionDigits: 0 })} at cost.
+                </p>
+                <Link
+                  to="/store-owner/inventory/movement-history"
+                  state={{ returnTo: "/store-owner/reports?tab=Inventory" }}
+                >
+                  See every stock movement
+                </Link>
               </section>
             </div>
 
             <section className="card inventory-low-stock-card">
               <h2 className="inventory-card-title">Lowest stock</h2>
               <div className="inventory-low-stock-list">
-                {inventoryReport.lowStockItems.length > 0 ? inventoryReport.lowStockItems.map((product) => (
-                  <div className="inventory-low-stock-item" key={product.name}>
-                    <div className="inventory-low-stock-heading">
-                      <span>{product.name}</span>
-                      <strong>{product.quantity}</strong>
+                {inventoryReport.lowStockItems.length > 0 ? (
+                  inventoryReport.lowStockItems.map((product) => (
+                    <div className="inventory-low-stock-item" key={product.name}>
+                      <div className="inventory-low-stock-heading">
+                        <span>{product.name}</span>
+                        <strong>{product.quantity}</strong>
+                      </div>
+                      <div className="inventory-low-stock-track" role="img">
+                        <span style={{ width: `${Math.min((product.quantity / 15) * 100, 100)}%` }} />
+                      </div>
                     </div>
-                    <div className="inventory-low-stock-track" role="img">
-                      <span style={{ width: `${(product.quantity / 15) * 100}%` }} />
-                    </div>
-                  </div>
-                )) : <p>All products are healthy!</p>}
+                  ))
+                ) : (
+                  <p>All products are healthy!</p>
+                )}
               </div>
             </section>
           </section>
@@ -390,7 +486,7 @@ const Reports = () => {
             <div className="procurement-report-main">
               <section className="card procurement-demand-card">
                 <h2 className="procurement-card-title">Combined demand by product</h2>
-                <p style={{ color: '#666' }}>Procurement module coming soon.</p>
+                <p style={{ color: "#666" }}>Procurement module coming soon.</p>
               </section>
             </div>
           </section>
@@ -402,7 +498,9 @@ const Reports = () => {
             <div className="report-stats-grid">
               <div className="stat-card">
                 <span className="stat-label">Sales</span>
-                <h3 className="stat-value">R{Number(salesReport.summary.totalSales).toLocaleString(undefined, { minimumFractionDigits: 2 })}</h3>
+                <h3 className="stat-value">
+                  R{Number(salesReport.summary.totalSales).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </h3>
                 <span className="stat-sub">Live data</span>
               </div>
               <div className="stat-card">
@@ -428,7 +526,7 @@ const Reports = () => {
                   {salesReport.chartData.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={salesReport.chartData} margin={{ top: 30, right: 0, left: 0, bottom: 0 }}>
-                        <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} dy={10} />
+                        <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: "#6b7280", fontSize: 12 }} dy={10} />
                         <YAxis hide />
                         <Bar dataKey="amount" radius={[4, 4, 0, 0]} barSize={60}>
                           {salesReport.chartData.map((entry, index) => (
@@ -438,23 +536,33 @@ const Reports = () => {
                       </BarChart>
                     </ResponsiveContainer>
                   ) : (
-                    <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#666' }}>No sales data yet.</div>
+                    <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", color: "#666" }}>
+                      No sales data yet.
+                    </div>
                   )}
                 </div>
               </div>
 
               <div className="card payment-card">
                 <h3 className="card-title">Payment methods</h3>
-                <div className="payment-legend" style={{ marginTop: '20px' }}>
-                  {salesReport.payments.length > 0 ? salesReport.payments.map((p, i) => {
-                    const percent = totalPayments > 0 ? (p.amount / totalPayments) * 100 : 0;
-                    return (
-                      <div className="legend-item" key={i} style={{ marginBottom: '15px' }}>
-                        <div className="legend-label"><span className={`legend-dot dot-${p.method.toLowerCase()}`}></span> {p.method}</div>
-                        <div className="legend-value">R{Number(p.amount).toLocaleString()} ({percent.toFixed(1)}%)</div>
-                      </div>
-                    );
-                  }) : <p>No payment data.</p>}
+                <div className="payment-legend" style={{ marginTop: "20px" }}>
+                  {salesReport.payments.length > 0 ? (
+                    salesReport.payments.map((p, i) => {
+                      const percent = totalPayments > 0 ? (p.amount / totalPayments) * 100 : 0;
+                      return (
+                        <div className="legend-item" key={i} style={{ marginBottom: "15px" }}>
+                          <div className="legend-label">
+                            <span className={`legend-dot dot-${String(p.method).toLowerCase()}`}></span> {p.method}
+                          </div>
+                          <div className="legend-value">
+                            R{Number(p.amount).toLocaleString()} ({percent.toFixed(1)}%)
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p>No payment data.</p>
+                  )}
                 </div>
               </div>
             </div>
@@ -463,17 +571,29 @@ const Reports = () => {
               <div className="card top-products-card">
                 <h3 className="card-title">Top products, units sold</h3>
                 <div className="products-bar-list">
-                  {salesReport.topProducts.length > 0 ? salesReport.topProducts.map((product, index) => (
-                    <div key={index} className="product-bar-item" style={{ marginBottom: '15px' }}>
-                      <div className="product-bar-header" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span className="product-name">{product.name}</span>
-                        <span className="product-units">{product.units}</span>
+                  {salesReport.topProducts.length > 0 ? (
+                    salesReport.topProducts.map((product, index) => (
+                      <div key={index} className="product-bar-item" style={{ marginBottom: "15px" }}>
+                        <div className="product-bar-header" style={{ display: "flex", justifyContent: "space-between" }}>
+                          <span className="product-name">{product.name}</span>
+                          <span className="product-units">{product.units}</span>
+                        </div>
+                        <div className="product-bar-bg" style={{ backgroundColor: "#eee", height: "8px", borderRadius: "4px", marginTop: "5px" }}>
+                          <div
+                            className="product-bar-fill"
+                            style={{
+                              width: `${(product.units / salesReport.topProducts[0].units) * 100}%`,
+                              backgroundColor: "#000",
+                              height: "100%",
+                              borderRadius: "4px",
+                            }}
+                          ></div>
+                        </div>
                       </div>
-                      <div className="product-bar-bg" style={{ backgroundColor: '#eee', height: '8px', borderRadius: '4px', marginTop: '5px' }}>
-                        <div className="product-bar-fill" style={{ width: `${(product.units / salesReport.topProducts[0].units) * 100}%`, backgroundColor: '#000', height: '100%', borderRadius: '4px' }}></div>
-                      </div>
-                    </div>
-                  )) : <p>No products sold yet.</p>}
+                    ))
+                  ) : (
+                    <p>No products sold yet.</p>
+                  )}
                 </div>
               </div>
 
@@ -481,7 +601,9 @@ const Reports = () => {
                 <h3 className="card-title">What the numbers say</h3>
                 <div className="insights-list">
                   <p className="insight-text">
-                    {salesReport.topProducts.length > 0 ? `${salesReport.topProducts[0].name} is your best seller: ${salesReport.topProducts[0].units} sold.` : "Start selling to see insights."}
+                    {salesReport.topProducts.length > 0
+                      ? `${salesReport.topProducts[0].name} is your best seller: ${salesReport.topProducts[0].units} sold.`
+                      : "Start selling to see insights."}
                   </p>
                   <p className="insight-text">
                     Your average sale is R{Number(salesReport.summary.averageSale).toFixed(2)}.

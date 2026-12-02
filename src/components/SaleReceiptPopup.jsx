@@ -1,9 +1,17 @@
 import { useState } from "react";
 import { PopupShell } from "./Store Owner/StoreOwner_StockIn_popup";
 import formatRand from "../utils/formatRand";
+import { STORES, readStoreLogo } from "../data/stores";
 import "../Style/SaleReceiptPopup.css";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const RECEIPT_STORE_PROFILE = {
+  name: "Fairview Liquor Store",
+  registration: "2015/123456/07",
+  address: "12 Main Road, Ixopo, KwaZulu-Natal, 3276, Ferass, North West",
+  phone: "0785919246",
+  email: "qinisomkhungo66@gmail.com",
+};
 
 const RECEIPT_ITEMS = {
   "SAL-016": [
@@ -39,6 +47,33 @@ const formatRecordedAt = (date) => {
 
 const displaySaleId = (saleId) => String(saleId).replace(/^SAL-/, "SALE-");
 const money = (amount) => formatRand(Number(amount) || 0);
+const getInitials = (name) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+
+const imageDataToPng = (imageData) =>
+  new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        reject(new Error("Unable to prepare the store logo for the receipt."));
+        return;
+      }
+      context.drawImage(image, 0, 0);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    image.onerror = () => reject(new Error("Unable to load the store logo for the receipt."));
+    image.src = imageData;
+  });
 
 const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
   const [downloadError, setDownloadError] = useState("");
@@ -55,13 +90,19 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       ? savedItems
       : [{ productId: null, product: "Sale items", qty: 1, price: Number(sale.total) }];
   }
+  const storeName = sale.storeName || sale.store?.name || RECEIPT_STORE_PROFILE.name;
+  const matchingStore = STORES.find(
+    (store) =>
+      String(store.id) === String(sale.storeId) ||
+      store.name === sale.storeName
+  );
+  const storeLogo = readStoreLogo(matchingStore?.id ?? sale.storeId);
   const storeDetails = [
-    sale.storeAddress,
-    sale.storePhone,
-    sale.storeEmail,
-    sale.storeRegistration && `Registration: ${sale.storeRegistration}`,
-  ].filter(Boolean);
-  const storeName = sale.storeName || sale.store?.name || "Store";
+    `Registration: ${sale.storeRegistration || RECEIPT_STORE_PROFILE.registration}`,
+    sale.storeAddress || RECEIPT_STORE_PROFILE.address,
+    `Tel: ${sale.storePhone || RECEIPT_STORE_PROFILE.phone}`,
+    sale.storeEmail || RECEIPT_STORE_PROFILE.email,
+  ];
   const cashReceived = Number(sale.cashReceived ?? sale.received ?? sale.cashPaid ?? 0);
   const cardPaid = Number(sale.cardPaid ?? 0);
   const amountPaid = sale.cashReceived != null || sale.received != null
@@ -122,18 +163,38 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
 
       let y = 17;
       pdf.setTextColor(20, 20, 20);
+      const brandX = margin + 29;
+      if (storeLogo) {
+        const logoPng = await imageDataToPng(storeLogo);
+        const logoSize = pdf.getImageProperties(logoPng);
+        const logoScale = Math.min(24 / logoSize.width, 22 / logoSize.height);
+        const logoWidth = logoSize.width * logoScale;
+        const logoHeight = logoSize.height * logoScale;
+        pdf.addImage(
+          logoPng,
+          "PNG",
+          margin,
+          y - 10 + (22 - logoHeight) / 2,
+          logoWidth,
+          logoHeight
+        );
+      } else {
+        pdf.setFillColor(232, 240, 254);
+        pdf.roundedRect(margin, y - 5, 24, 20, 2, 2, "F");
+        pdf.setTextColor(35, 75, 135);
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(11);
+        pdf.text(getInitials(storeName), margin + 12, y + 7, { align: "center" });
+      }
       pdf.setFont("helvetica", "bold");
-      pdf.setFontSize(17);
-      pdf.text(storeName, margin, y);
+      pdf.setFontSize(15);
+      pdf.text(storeName, brandX, y);
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(8);
       pdf.text("SALES RECEIPT", pageWidth - margin, y, { align: "right" });
       y += 5;
-      if (sale.storeRegistration) {
-        y = addWrapped(`Registration: ${sale.storeRegistration}`, margin, y, pageWidth - margin * 2);
-      }
-      storeDetails.filter((detail) => !detail.startsWith("Registration:")).forEach((detail) => {
-        y = addWrapped(detail, margin, y, pageWidth - margin * 2);
+      storeDetails.forEach((detail) => {
+        y = addWrapped(detail, brandX, y, pageWidth - margin - brandX);
       });
 
       y += 3;
@@ -262,8 +323,19 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       <div className="sale-receipt">
         <header className="sale-receipt-header">
           <div className="sale-receipt-brand">
-            <strong>{storeName}</strong>
-            {storeDetails.map((detail) => <span key={detail}>{detail}</span>)}
+            <div className="sale-receipt-logo">
+              {storeLogo ? (
+                <img src={storeLogo} alt={`${storeName} logo`} />
+              ) : (
+                <span role="img" aria-label={`${storeName} initials`}>
+                  {getInitials(storeName)}
+                </span>
+              )}
+            </div>
+            <div className="sale-receipt-brand-details">
+              <strong>{storeName}</strong>
+              {storeDetails.map((detail) => <span key={detail}>{detail}</span>)}
+            </div>
           </div>
           <div className="sale-receipt-title">
             <span>SALES RECEIPT</span>
