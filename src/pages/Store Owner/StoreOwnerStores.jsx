@@ -1,5 +1,6 @@
+// src/pages/Store Owner/StoreOwnerStores.jsx
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
@@ -7,6 +8,7 @@ import "../../Style/Store Owner/StoreOwnerStores.css";
 
 const Stores = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
@@ -19,42 +21,59 @@ const Stores = () => {
 
   // --- 1. FETCH STORES FROM BACKEND ---
   useEffect(() => {
+    if (!token) return undefined;
+
+    let cancelled = false;
+
     const fetchStores = async () => {
       try {
         const response = await fetch("http://localhost:5000/api/stores/my-stores", {
-          headers: { "Authorization": `Bearer ${token}` }
+          headers: { Authorization: `Bearer ${token}` },
         });
-        
+
         const data = await response.json();
+        if (cancelled) return;
         if (!response.ok) throw new Error(data.message || "Failed to load stores");
 
-        // Map the database response to the frontend's expected structure
-        const formattedStores = data.map(store => ({
+        // Map the database response to the frontend's expected structure.
+        // NOTE: we no longer fall back to "Active" — if the backend doesn't
+        // send a status, we show the store as "Pending" so a freshly registered
+        // store is never wrongly shown as approved.
+        const formattedStores = data.map((store) => ({
           id: store.StoreID,
           name: store.StoreName,
-          // Cleanly join address parts, ignoring any that are null/empty
-          location: [store.Address, store.Municipality, store.Province].filter(Boolean).join(", "),
-          type: "Grocery & essentials", // Default type for now
+          location: [store.Address, store.Municipality, store.Province]
+            .filter(Boolean)
+            .join(", "),
+          type: "Grocery & essentials",
           staffCount: store.staffCount || 0,
           phone: store.ContactNumber,
-          status: store.Status || "Active",
+          status: store.Status || "Pending",
         }));
 
         setStores(formattedStores);
+        setError("");
       } catch (err) {
-        setError(err.message);
+        if (!cancelled) setError(err.message);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    if (token) fetchStores();
-  }, [token]);
+    fetchStores();
+
+    return () => {
+      cancelled = true;
+    };
+    // Re-run the fetch every time the route changes — including the return
+    // from the Review page after a submission — so a newly created store
+    // appears immediately without needing a manual refresh.
+  }, [token, location.key]);
 
   // --- 2. DYNAMIC STAT CALCULATIONS ---
   const totalStores = stores.length;
   const totalStaff = stores.reduce((sum, store) => sum + store.staffCount, 0);
-  const activeStores = stores.filter(store => store.status === "Active").length;
+  const activeStores = stores.filter((store) => store.status === "Active").length;
 
   // --- 3. FILTERING ---
   const normalizedSearchTerm = searchTerm.trim().toLowerCase();
@@ -79,7 +98,10 @@ const Stores = () => {
     return (
       <div className="app-layout">
         <StoreOwnerSidebar />
-        <main className="main-content" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+        <main
+          className="main-content"
+          style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh" }}
+        >
           <p>Loading your stores...</p>
         </main>
       </div>
@@ -91,14 +113,13 @@ const Stores = () => {
       <StoreOwnerSidebar />
 
       <main className="main-content">
-        
         {/* Page Header */}
         <header className="page-header">
           <div>
             <h1 className="page-title">Stores</h1>
             <p className="page-subtitle">Manage your stores, details and team in one place.</p>
           </div>
-          
+
           <div className="header-actions">
             <StoreOwner_StoreSwitcher stores={stores} />
             <StoreOwner_UserMenu />
@@ -106,7 +127,7 @@ const Stores = () => {
         </header>
 
         {error && (
-          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
+          <div style={{ color: "red", backgroundColor: "#ffebee", padding: "10px", borderRadius: "5px", marginBottom: "15px" }}>
             {error}
           </div>
         )}
@@ -145,10 +166,10 @@ const Stores = () => {
         </div>
 
         <div className="filters-row stores-filters-row">
-          <input 
-            type="search" 
-            className="search-input" 
-            placeholder="Search by store name or location" 
+          <input
+            type="search"
+            className="search-input"
+            placeholder="Search by store name or location"
             aria-label="Search stores by name or location"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
@@ -168,45 +189,41 @@ const Stores = () => {
 
         {/* Stores Grid */}
         <div className="stores-grid">
-          
-          {/* Map through existing stores */}
           {filteredStores.length === 0 ? (
-            <p className="stores-empty" style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '40px', color: '#666' }}>
+            <p className="stores-empty" style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px", color: "#666" }}>
               No stores match your filters.
             </p>
-          ) : filteredStores.map((store) => (
-            <div key={store.id} className="card store-card">
-              
-              {/* Card Header */}
-              <div className="store-card-header">
-                <h3 className="store-name">{store.name}</h3>
-                <span className={`status-pill ${getStatusClass(store.status)}`}>
-                  {store.status}
-                </span>
-              </div>
-              
-              <p className="store-location">{store.location}</p>
-              <p className="store-type">{store.type}</p>
-              
-              {/* Divider */}
-              <div className="store-card-divider"></div>
-              
-              {/* Card Footer */}
-              <div className="store-card-footer">
-                <div className="store-meta">
-                  <span className="store-staff">{store.staffCount} staff members</span>
-                  <span className="store-phone">{store.phone}</span>
+          ) : (
+            filteredStores.map((store) => (
+              <div key={store.id} className="card store-card">
+                <div className="store-card-header">
+                  <h3 className="store-name">{store.name}</h3>
+                  <span className={`status-pill ${getStatusClass(store.status)}`}>
+                    {store.status}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={() => navigate(`/store-owner/stores/edit/${store.id}`)}
-                >
-                  Edit store
-                </button>
+
+                <p className="store-location">{store.location}</p>
+                <p className="store-type">{store.type}</p>
+
+                <div className="store-card-divider"></div>
+
+                <div className="store-card-footer">
+                  <div className="store-meta">
+                    <span className="store-staff">{store.staffCount} staff members</span>
+                    <span className="store-phone">{store.phone}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={() => navigate(`/store-owner/stores/edit/${store.id}`)}
+                  >
+                    Edit store
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
 
           {/* Special "Register Store" Card */}
           <div className="card register-store-card">
@@ -222,9 +239,7 @@ const Stores = () => {
               + Register a store
             </button>
           </div>
-
         </div>
-
       </main>
     </div>
   );

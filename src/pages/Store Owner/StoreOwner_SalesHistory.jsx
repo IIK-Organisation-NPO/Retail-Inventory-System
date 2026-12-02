@@ -9,7 +9,6 @@ import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
-import { STORES, readSavedStoreId } from "../../data/stores";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
 import "../../Style/Staff/Staff_Sidebar.css";
@@ -31,7 +30,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const hasToken = Boolean(token && token !== "undefined" && token !== "null");
 
   const [sales, setSales] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(hasToken);
   const [globalError, setGlobalError] = useState("");
   const [saleQuery, setSaleQuery] = useState("");
   const [staffQuery, setStaffQuery] = useState("");
@@ -42,12 +41,18 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const [showPeriodPopup, setShowPeriodPopup] = useState(false);
   const [methodFilter, setMethodFilter] = useState("All methods");
   const [selectedSale, setSelectedSale] = useState(null);
-  const [selectedStore, setSelectedStore] = useState(() => {
-    const savedStoreId = readSavedStoreId(STORES);
-    return (
-      STORES.find((store) => String(store.id) === String(savedStoreId)) || STORES[0] || null
-    );
-  });
+
+  const [storeName, setStoreName] = useState(
+    () => localStorage.getItem("activeStoreName") || localStorage.getItem("storeName") || ""
+  );
+
+  // Plain URL — the backend now sends Cache-Control: no-store for the logo,
+  // so the browser always re-fetches the current image. No timestamp needed,
+  // which keeps this value pure and stable across renders.
+  const storeLogoUrl = useMemo(
+    () => `http://localhost:5000/api/stores/${storeId}/logo`,
+    [storeId]
+  );
 
   // --- 1. LOAD REAL SALES FROM DB ---
   const fetchSales = useCallback(async () => {
@@ -59,44 +64,96 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to load sales");
 
-      // Backend row: { id, date, time, payment, total, cashier, items, itemsText }
       setSales(
-        data.map((s) => ({
-          id: String(s.id),
-          date: s.date,
-          time: s.time,
-          payment: s.payment,
-          total: Number(s.total),
-          cashier: s.cashier || "",
-          items: (s.items || []).map((it) => ({
+        data.map((s) => {
+          const items = (s.items || []).map((it) => ({
             productId: it.productId,
             product: it.name,
             qty: it.quantity,
-            // UnitPrice may be absent until the backend returns it
             price: Number(it.price ?? it.UnitPrice ?? 0),
-          })),
-          itemsText: s.itemsText || "",
-        }))
+          }));
+
+          const total = Number(s.total) || 0;
+          const amountPaid = Number(s.amountPaid ?? s.AmountPaid ?? total);
+          const payment = String(s.payment || "Cash");
+
+          let cashPaid = 0;
+          let cardPaid = 0;
+          if (payment === "Card") {
+            cardPaid = total;
+          } else if (payment === "Cash + Card") {
+            const cashAmount = Number(s.cashAmount ?? s.CashAmount ?? 0);
+            const cardAmount = Number(s.cardAmount ?? s.CardAmount ?? 0);
+            if (cashAmount || cardAmount) {
+              cashPaid = cashAmount;
+              cardPaid = cardAmount;
+            } else {
+              cashPaid = total;
+            }
+          } else {
+            cashPaid = total;
+          }
+
+          return {
+            id: String(s.id),
+            date: s.date,
+            time: s.time,
+            payment,
+            total,
+            amountPaid,
+            cashPaid,
+            cardPaid,
+            cashReceived: cashPaid,
+            change: payment === "Cash" ? Math.max(amountPaid - total, 0) : 0,
+            cashier: s.cashier || "",
+            items,
+            itemsText: s.itemsText || "",
+          };
+        })
       );
+      setGlobalError("");
     } catch (err) {
       console.error("Load sales error:", err);
       setGlobalError(err.message || "Failed to load sales.");
     }
   }, [storeId, token]);
 
+  // --- 2. LOAD REAL STORE NAME (from the dashboard endpoint) ---
+  const fetchStoreInfo = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `http://localhost:5000/api/owner/dashboard?storeId=${storeId}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+
+      const realName =
+        data?.dashboardData?.storeName || data?.profile?.storeName || "";
+      if (realName) {
+        setStoreName(realName);
+        localStorage.setItem("activeStoreName", realName);
+      }
+    } catch {
+      // Non-fatal: fall back to whatever was saved in localStorage.
+    }
+  }, [storeId, token]);
+
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken) return undefined;
     let cancelled = false;
+
     (async () => {
-      await fetchSales();
+      await Promise.all([fetchSales(), fetchStoreInfo()]);
       if (!cancelled) setLoading(false);
     })();
+
     return () => {
       cancelled = true;
     };
-  }, [hasToken, fetchSales]);
+  }, [hasToken, fetchSales, fetchStoreInfo]);
 
-  // --- 2. FILTERS ---
+  // --- 3. FILTERS ---
   const transactions = useMemo(() => {
     const q = saleQuery.trim().toLowerCase();
     const staffQ = staffQuery.trim().toLowerCase();
@@ -114,7 +171,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const totalSales = transactions.reduce((sum, sale) => sum + sale.total, 0);
   const averageSale = transactions.length ? totalSales / transactions.length : 0;
 
-  // --- 3. EXPORT ---
+  // --- 4. EXPORT ---
   const handleExport = () => {
     const header = ["Date", "Time", "Sale ID", "Cashier", "Payment", "Items", "Total"];
     const rows = transactions.map((sale) => [
@@ -137,28 +194,23 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
     URL.revokeObjectURL(url);
   };
 
-  // --- 4. OPEN REAL RECEIPT ---
+  // --- 5. OPEN REAL RECEIPT ---
   const openReceipt = (sale) => {
     const recordedAt = new Date(`${sale.date}T${sale.time || "00:00"}:00`);
-    const hasCash = sale.payment === "Cash" || sale.payment.includes("Cash");
-    const hasCard = sale.payment === "Card" || sale.payment.includes("Card");
-
-    // We don't get the split between cash/card back from the history endpoint,
-    // so attribute the whole total to whichever method was used (or cash if both).
-    const cashPaid = hasCash ? sale.total : 0;
-    const cardPaid = !hasCash && hasCard ? sale.total : 0;
 
     setSelectedSale({
       saleId: sale.id,
+      storeId,
+      storeName: storeName || "",
+      storeLogoUrl,
       items: sale.items,
       total: sale.total,
       payment: sale.payment,
-      cashPaid,
-      cardPaid,
-      cashReceived: cashPaid, // no change stored in history; show exact tender
-      change: 0,
+      cashPaid: sale.cashPaid,
+      cardPaid: sale.cardPaid,
+      cashReceived: sale.cashReceived,
+      change: sale.change,
       cashier: sale.cashier,
-      storeName: selectedStore?.name ?? "",
       recordedAt,
     });
   };
@@ -178,7 +230,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
           <h1 className="so-page-title">{isStaff ? "My sales history" : "Sales history"}</h1>
           <div className="so-header-actions">
             <span className="sales-history-sync">Live</span>
-            <StoreOwner_StoreSwitcher onChange={setSelectedStore} />
+            <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu
               name={userName}
               role={isStaff ? "Cashier" : "Store Owner"}
@@ -244,6 +296,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
             <option>All methods</option>
             <option>Cash</option>
             <option>Card</option>
+            <option>Cash + Card</option>
           </select>
         </div>
 

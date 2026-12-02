@@ -1,3 +1,4 @@
+// controllers/storeController.js
 const db = require('../config/db');
 const { isValidRegNumber, lookupCompany } = require('../services/cipcService');
 
@@ -20,18 +21,15 @@ const getCompanyType = (registrationNumber) => {
 
 // --- CREATE A NEW STORE ---
 exports.createStore = async (req, res) => {
-  const { 
-    storeName, registrationNumber, contactNumber, email, province, address, 
-    operatingHours, logoBase64, logoName, logoType // Added logo fields
+  const {
+    storeName, registrationNumber, contactNumber, email, province, address,
+    operatingHours, logoBase64, logoName, logoType,
   } = req.body;
-  
-  // The page calls this field "storeLocation"; the database column is "Municipality"
-  const municipality = req.body.municipality || req.body.storeLocation;
 
+  const municipality = req.body.municipality || req.body.storeLocation;
   const ownerId = req.user.id;
 
   try {
-    // PART A: Check the owner sent everything and nothing is too long
     const name = (storeName || '').trim();
     const regNumber = (registrationNumber || '').trim();
     const contact = (contactNumber || '').trim();
@@ -55,7 +53,6 @@ exports.createStore = async (req, res) => {
       return res.status(400).json({ message: 'Invalid registration number. Use the format YYYY/NNNNNN/NN.' });
     }
 
-    // PART B: Stop the same owner saving the same store name twice
     const [sameName] = await db.query(
       'SELECT StoreID FROM STORES WHERE OwnerID = ? AND StoreName = ?',
       [ownerId, name]
@@ -64,7 +61,6 @@ exports.createStore = async (req, res) => {
       return res.status(409).json({ message: 'You already have a store with this name.' });
     }
 
-    // PART C: Check the company with CIPC again, on the server
     const company = await lookupCompany(regNumber);
     if (!company) {
       return res.status(404).json({ message: 'No company found for this registration number.' });
@@ -73,15 +69,12 @@ exports.createStore = async (req, res) => {
       return res.status(400).json({ message: 'This company is not in business, so a store cannot be registered.' });
     }
 
-    // PART D: Process the Logo (Convert Base64 string to Buffer for LONGBLOB)
     let logoBuffer = null;
     if (logoBase64) {
-      // Remove the data:image/png;base64, prefix
-      const base64Data = logoBase64.replace(/^data:image\/\w+;base64,/, "");
+      const base64Data = logoBase64.replace(/^data:image\/\w+;base64,/, '');
       logoBuffer = Buffer.from(base64Data, 'base64');
     }
 
-    // PART E: Save. Status is left out on purpose: the database fills in 'Pending'.
     const [result] = await db.query(
       `INSERT INTO STORES
       (OwnerID, StoreName, RegistrationNumber, ContactNumber, Email, Province, Municipality, Address, OperatingHours, StoreLogo, LogoFileName, LogoFileType)
@@ -91,24 +84,28 @@ exports.createStore = async (req, res) => {
 
     res.status(201).json({
       message: 'Store application submitted successfully!',
-      storeId: result.insertId
+      storeId: result.insertId,
     });
-
   } catch (error) {
     console.error('CREATE STORE ERROR:', error);
     res.status(500).json({ message: 'Database error while creating store.' });
   }
 };
 
-// --- GET MY STORES (For Store Switcher and Stores Page) ---
-// Returns ONLY approved stores for an OWNER, or active assigned approved stores for STAFF.
+// --- GET MY STORES ---
+// Owners see all of their own stores (Pending, Approved, Rejected, Suspended)
+// so they can track the status of a newly registered store.
+// Staff see only the stores they are actively assigned to and that are approved.
 exports.getMyStores = async (req, res) => {
   try {
     const role = String(req.user.role || '').trim().toUpperCase();
 
     if (role === 'OWNER') {
       const [stores] = await db.query(
-        "SELECT StoreID, StoreName, LogoFileName FROM Stores WHERE OwnerID = ? AND Status = 'Approved'",
+        `SELECT StoreID, StoreName, LogoFileName, Status, Address, Municipality, Province, ContactNumber
+         FROM Stores
+         WHERE OwnerID = ?
+         ORDER BY StoreID DESC`,
         [req.user.id]
       );
       return res.status(200).json(stores);
@@ -116,7 +113,7 @@ exports.getMyStores = async (req, res) => {
 
     if (role === 'STAFF') {
       const [stores] = await db.query(
-        `SELECT DISTINCT s.StoreID, s.StoreName, s.LogoFileName
+        `SELECT DISTINCT s.StoreID, s.StoreName, s.LogoFileName, s.Status, s.Address, s.Municipality, s.Province, s.ContactNumber
          FROM StoreUsers su
          JOIN Stores s ON s.StoreID = su.StoreID
          WHERE su.StaffID = ?
@@ -130,8 +127,8 @@ exports.getMyStores = async (req, res) => {
 
     return res.status(403).json({ message: 'Access denied.' });
   } catch (error) {
-    console.error("GET STORES ERROR:", error);
-    res.status(500).json({ message: "Database error" });
+    console.error('GET STORES ERROR:', error);
+    res.status(500).json({ message: 'Database error' });
   }
 };
 
@@ -141,11 +138,9 @@ exports.getStoreById = async (req, res) => {
   const ownerId = req.user.id;
 
   try {
-    // We don't select StoreLogo (LONGBLOB) here to prevent sending a massive file to the frontend.
-    // We only send the metadata. If the frontend needs the image, it can hit a separate endpoint.
     const [stores] = await db.query(
-      `SELECT StoreID, OwnerID, StoreName, RegistrationNumber, ContactNumber, Email, 
-              Province, Municipality, Address, OperatingHours, Status, LogoFileName, LogoFileType 
+      `SELECT StoreID, OwnerID, StoreName, RegistrationNumber, ContactNumber, Email,
+              Province, Municipality, Address, OperatingHours, Status, LogoFileName, LogoFileType
        FROM STORES WHERE StoreID = ? AND OwnerID = ?`,
       [storeId, ownerId]
     );
@@ -160,13 +155,13 @@ exports.getStoreById = async (req, res) => {
       companyType: getCompanyType(store.RegistrationNumber),
     });
   } catch (error) {
-    console.error("GET STORE BY ID ERROR:", error);
-    res.status(500).json({ message: "Database error" });
+    console.error('GET STORE BY ID ERROR:', error);
+    res.status(500).json({ message: 'Database error' });
   }
 };
 
 // --- UPDATE AN EXISTING STORE ---
-// Status rules (so an owner cannot undo an admin's decision by editing):
+// Status rules:
 //   Suspended -> cannot be edited; the owner must contact support.
 //   Rejected  -> goes back to Pending (this is the owner sending it again).
 //   Pending / Approved -> keep their current status.
@@ -174,13 +169,12 @@ exports.updateStore = async (req, res) => {
   const { storeId } = req.params;
   const {
     storeName, contactNumber, email, province, municipality, address, operatingHours,
-    logoBase64, logoName, logoType // Added logo fields for updating
+    logoBase64, logoName, logoType,
   } = req.body;
 
   const ownerId = req.user.id;
 
   try {
-    // 1. Verify the owner owns this store
     const [existing] = await db.query(
       'SELECT * FROM STORES WHERE StoreID = ? AND OwnerID = ?',
       [storeId, ownerId]
@@ -202,18 +196,16 @@ exports.updateStore = async (req, res) => {
 
     const nextStatus = currentStatus === 'Rejected' ? 'Pending' : currentStatus;
 
-    // 2. Prepare the update query
     let updateQuery = `
       UPDATE STORES
       SET StoreName = ?, ContactNumber = ?, Email = ?, Province = ?, Municipality = ?, Address = ?, OperatingHours = ?, Status = ?
     `;
     let queryParams = [storeName, contactNumber, email, province, municipality, address, operatingHours, nextStatus];
 
-    // 3. If a new logo was uploaded, add it to the query
     if (logoBase64) {
-      const base64Data = logoBase64.replace(/^data:image\/\w+;base64,/, "");
+      const base64Data = logoBase64.replace(/^data:image\/\w+;base64,/, '');
       const logoBuffer = Buffer.from(base64Data, 'base64');
-      
+
       updateQuery += `, StoreLogo = ?, LogoFileName = ?, LogoFileType = ?`;
       queryParams.push(logoBuffer, logoName || null, logoType || null);
     }
@@ -221,7 +213,6 @@ exports.updateStore = async (req, res) => {
     updateQuery += ` WHERE StoreID = ?`;
     queryParams.push(storeId);
 
-    // 4. Execute the update
     await db.query(updateQuery, queryParams);
 
     res.status(200).json({
@@ -231,15 +222,15 @@ exports.updateStore = async (req, res) => {
           : 'Store updated successfully.',
       status: nextStatus,
     });
-
   } catch (error) {
-    console.error("UPDATE STORE ERROR:", error);
-    res.status(500).json({ message: "Database error while updating store." });
+    console.error('UPDATE STORE ERROR:', error);
+    res.status(500).json({ message: 'Database error while updating store.' });
   }
 };
 
 // --- GET STORE LOGO IMAGE ---
-// This streams the binary image directly to the browser so <img> tags can display it.
+// Streams the binary image directly to the browser and tells every cache
+// layer (browser, service worker, proxy) to never reuse a previous copy.
 exports.getStoreLogo = async (req, res) => {
   const { storeId } = req.params;
   try {
@@ -252,13 +243,51 @@ exports.getStoreLogo = async (req, res) => {
       return res.status(404).send('No logo found');
     }
 
-    // Set the correct image type (e.g., image/png) so the browser displays it
     res.setHeader('Content-Type', rows[0].LogoFileType || 'image/png');
-    
-    // Send the binary buffer directly
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.send(rows[0].StoreLogo);
   } catch (error) {
-    console.error("GET STORE LOGO ERROR:", error);
+    console.error('GET STORE LOGO ERROR:', error);
     res.status(500).send('Server error');
+  }
+};
+
+// --- UPDATE / REMOVE STORE LOGO ---
+// Body: { logoBase64, logoName, logoType }
+// If logoBase64 is null/empty → removes the logo from the DB.
+exports.updateStoreLogo = async (req, res) => {
+  const { storeId } = req.params;
+  const ownerId = req.user.id;
+  const { logoBase64, logoName, logoType } = req.body;
+
+  try {
+    const [existing] = await db.query(
+      "SELECT StoreID FROM STORES WHERE StoreID = ? AND OwnerID = ?",
+      [storeId, ownerId]
+    );
+    if (existing.length === 0) {
+      return res.status(403).json({ message: "Store not found or you don't have permission." });
+    }
+
+    let logoBuffer = null;
+    if (logoBase64) {
+      const base64Data = logoBase64.replace(/^data:image\/\w+;base64,/, "");
+      logoBuffer = Buffer.from(base64Data, "base64");
+    }
+
+    await db.query(
+      "UPDATE STORES SET StoreLogo = ?, LogoFileName = ?, LogoFileType = ? WHERE StoreID = ?",
+      [logoBuffer, logoBuffer ? logoName || null : null, logoBuffer ? logoType || null : null, storeId]
+    );
+
+    res.status(200).json({
+      message: logoBuffer ? "Logo updated successfully." : "Logo removed successfully.",
+      hasLogo: Boolean(logoBuffer),
+    });
+  } catch (error) {
+    console.error("UPDATE STORE LOGO ERROR:", error);
+    res.status(500).json({ message: "Database error while updating the logo." });
   }
 };

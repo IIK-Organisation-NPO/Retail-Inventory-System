@@ -22,7 +22,7 @@ const adminDashboardRoutes = require('./routes/adminDashboardRoutes');
 const adminProfileRoutes = require('./routes/adminProfileRoutes');
 const adminSettingsRoutes = require('./routes/adminSettingsRoutes');
 const adminAnnouncementRoutes = require('./routes/adminAnnouncementRoutes');
-
+const cipcRoutes = require('./routes/cipcRoutes');
 
 
 
@@ -52,7 +52,7 @@ app.use('/api/admin', adminProfileRoutes);
 app.use('/api/admin', adminSettingsRoutes);
 app.use('/api/admin/announcements', adminAnnouncementRoutes);
 app.use("/api/owner", require("./routes/ownerSidebarRoutes"));
-
+app.use('/api/cipc', cipcRoutes);
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {

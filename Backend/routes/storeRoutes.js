@@ -36,7 +36,8 @@ router.get('/:storeId', verifyToken, authorizeRole('OWNER'), storeController.get
 
 // Update a specific store
 router.put('/:storeId', verifyToken, authorizeRole('OWNER'), storeController.updateStore);
-
+// Update or remove the store's logo
+router.put('/:storeId/logo', verifyToken, authorizeRole('OWNER'), storeController.updateStoreLogo);
 // Add staff to a store (TEMPORARY handler until the database is ready).
 // Only allowed on an Approved store.
 router.post(

@@ -1,39 +1,10 @@
+// src/components/SaleReceiptPopup.jsx
 import { useState } from "react";
 import { PopupShell } from "./Store Owner/StoreOwner_StockIn_popup";
 import formatRand from "../utils/formatRand";
-import { STORES, readStoreLogo } from "../data/stores";
 import "../Style/SaleReceiptPopup.css";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const RECEIPT_STORE_PROFILE = {
-  name: "Fairview Liquor Store",
-  registration: "2015/123456/07",
-  address: "12 Main Road, Ixopo, KwaZulu-Natal, 3276, Ferass, North West",
-  phone: "0785919246",
-  email: "qinisomkhungo66@gmail.com",
-};
-
-const RECEIPT_ITEMS = {
-  "SAL-016": [
-    { productId: 1, barcode: "5449000000996", product: "Coca-Cola 500ml", qty: 2, price: 26.5 },
-    { productId: 2, barcode: "6001234500028", product: "Simba Chips Original", qty: 1, price: 14.63 },
-  ],
-  "SAL-013": [
-    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 1, price: 20.55 },
-  ],
-  "SAL-009": [
-    { productId: 6, barcode: "6001234500035", product: "Sprite 500ml", qty: 3, price: 21.45 },
-  ],
-  "SAL-008": [
-    { productId: 3, barcode: "6001234500042", product: "NikNaks Cheese", qty: 2, price: 15 },
-  ],
-  "SAL-005": [
-    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
-  ],
-  "SAL-001": [
-    { productId: 5, barcode: "6001234500059", product: "Fanta Orange 500ml", qty: 2, price: 20.55 },
-  ],
-};
 
 const formatRecordedAt = (date) => {
   const recordedAt = date instanceof Date ? date : new Date(date);
@@ -47,8 +18,9 @@ const formatRecordedAt = (date) => {
 
 const displaySaleId = (saleId) => String(saleId).replace(/^SAL-/, "SALE-");
 const money = (amount) => formatRand(Number(amount) || 0);
+
 const getInitials = (name) =>
-  name
+  (name || "Store")
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -56,9 +28,11 @@ const getInitials = (name) =>
     .join("")
     .toUpperCase();
 
+// Load an image (URL or base64 data URI) as a PNG data URI for jsPDF.
 const imageDataToPng = (imageData) =>
   new Promise((resolve, reject) => {
     const image = new Image();
+    image.crossOrigin = "anonymous"; // Needed to read pixels from the backend image URL
     image.onload = () => {
       const canvas = document.createElement("canvas");
       canvas.width = image.naturalWidth;
@@ -75,41 +49,46 @@ const imageDataToPng = (imageData) =>
     image.src = imageData;
   });
 
+// Resolves a real logo URL directly from the server.
+// No localStorage fallback — the database is the single source of truth.
+const resolveStoreLogo = (sale) => {
+  if (sale.storeLogoUrl) return sale.storeLogoUrl;
+  if (sale.storeId) return `http://localhost:5000/api/stores/${sale.storeId}/logo`;
+  return "";
+};
+
 const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
   const [downloadError, setDownloadError] = useState("");
-  let items;
-  if (sale.items?.length) {
-    items = sale.items.map((item) => ({
+  const [logoBroken, setLogoBroken] = useState(false);
+
+  // Only use real items. If the sale has none, show a single "Sale items" row
+  // so the total always matches — never invent prices.
+  const items = sale.items?.length
+    ? sale.items.map((item) => ({
         ...item,
         product: item.product || item.name || "Sale item",
-    }));
-  } else {
-    const savedItems = RECEIPT_ITEMS[sale.saleId];
-    const savedItemsTotal = savedItems?.reduce((sum, item) => sum + item.price * item.qty, 0);
-    items = savedItems && Math.abs(savedItemsTotal - Number(sale.total)) < 0.01
-      ? savedItems
-      : [{ productId: null, product: "Sale items", qty: 1, price: Number(sale.total) }];
-  }
-  const storeName = sale.storeName || sale.store?.name || RECEIPT_STORE_PROFILE.name;
-  const matchingStore = STORES.find(
-    (store) =>
-      String(store.id) === String(sale.storeId) ||
-      store.name === sale.storeName
-  );
-  const storeLogo = readStoreLogo(matchingStore?.id ?? sale.storeId);
+      }))
+    : [{ productId: null, product: "Sale items", qty: 1, price: Number(sale.total) }];
+
+  const storeName = sale.storeName || "Store";
+  const storeLogo = resolveStoreLogo(sale);
+  const showLogoImage = Boolean(storeLogo) && !logoBroken;
+
   const storeDetails = [
-    `Registration: ${sale.storeRegistration || RECEIPT_STORE_PROFILE.registration}`,
-    sale.storeAddress || RECEIPT_STORE_PROFILE.address,
-    `Tel: ${sale.storePhone || RECEIPT_STORE_PROFILE.phone}`,
-    sale.storeEmail || RECEIPT_STORE_PROFILE.email,
-  ];
+    sale.storeRegistration && `Registration: ${sale.storeRegistration}`,
+    sale.storeAddress,
+    sale.storePhone && `Tel: ${sale.storePhone}`,
+    sale.storeEmail,
+  ].filter(Boolean);
+
   const cashReceived = Number(sale.cashReceived ?? sale.received ?? sale.cashPaid ?? 0);
   const cardPaid = Number(sale.cardPaid ?? 0);
-  const amountPaid = sale.cashReceived != null || sale.received != null
-    ? cashReceived + cardPaid
-    : sale.cashPaid != null || sale.cardPaid != null
-      ? Number(sale.cashPaid ?? 0) + cardPaid
-      : Number(sale.total);
+  const amountPaid =
+    sale.cashReceived != null || sale.received != null
+      ? cashReceived + cardPaid
+      : sale.cashPaid != null || sale.cardPaid != null
+        ? Number(sale.cashPaid ?? 0) + cardPaid
+        : Number(sale.total);
 
   const downloadReceipt = async () => {
     setDownloadError("");
@@ -164,21 +143,30 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
       let y = 17;
       pdf.setTextColor(20, 20, 20);
       const brandX = margin + 29;
+
+      // Logo block: real image if it loads, initials fallback otherwise
+      let logoRendered = false;
       if (storeLogo) {
-        const logoPng = await imageDataToPng(storeLogo);
-        const logoSize = pdf.getImageProperties(logoPng);
-        const logoScale = Math.min(24 / logoSize.width, 22 / logoSize.height);
-        const logoWidth = logoSize.width * logoScale;
-        const logoHeight = logoSize.height * logoScale;
-        pdf.addImage(
-          logoPng,
-          "PNG",
-          margin,
-          y - 10 + (22 - logoHeight) / 2,
-          logoWidth,
-          logoHeight
-        );
-      } else {
+        try {
+          const logoPng = await imageDataToPng(storeLogo);
+          const logoSize = pdf.getImageProperties(logoPng);
+          const logoScale = Math.min(24 / logoSize.width, 22 / logoSize.height);
+          const logoWidth = logoSize.width * logoScale;
+          const logoHeight = logoSize.height * logoScale;
+          pdf.addImage(
+            logoPng,
+            "PNG",
+            margin,
+            y - 10 + (22 - logoHeight) / 2,
+            logoWidth,
+            logoHeight
+          );
+          logoRendered = true;
+        } catch {
+          // Fall through to initials below
+        }
+      }
+      if (!logoRendered) {
         pdf.setFillColor(232, 240, 254);
         pdf.roundedRect(margin, y - 5, 24, 20, 2, 2, "F");
         pdf.setTextColor(35, 75, 135);
@@ -186,6 +174,8 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         pdf.setFontSize(11);
         pdf.text(getInitials(storeName), margin + 12, y + 7, { align: "center" });
       }
+
+      pdf.setTextColor(20, 20, 20);
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(15);
       pdf.text(storeName, brandX, y);
@@ -324,8 +314,12 @@ const SaleReceiptPopup = ({ sale, onClose, onUpdateSale }) => {
         <header className="sale-receipt-header">
           <div className="sale-receipt-brand">
             <div className="sale-receipt-logo">
-              {storeLogo ? (
-                <img src={storeLogo} alt={`${storeName} logo`} />
+              {showLogoImage ? (
+                <img
+                  src={storeLogo}
+                  alt={`${storeName} logo`}
+                  onError={() => setLogoBroken(true)}
+                />
               ) : (
                 <span role="img" aria-label={`${storeName} initials`}>
                   {getInitials(storeName)}

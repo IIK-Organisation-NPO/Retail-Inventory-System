@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+// src/pages/Store Owner/ReviewStore.jsx
+import { useState } from "react";
+import { Navigate, useNavigate } from "react-router-dom";
 
 // Shared Components
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -31,14 +32,14 @@ const ReviewStore = () => {
   const [accepted, setAccepted] = useState({ terms: false, accuracy: false });
   const [checkErrors, setCheckErrors] = useState({});
 
-  // If someone lands here directly without finishing the earlier steps, send them back
-  useEffect(() => {
-    if (!draftStore) {
-      navigate("/store-owner/stores/register/store-profile", { replace: true });
-    } else if (!company) {
-      navigate("/store-owner/stores/register", { replace: true });
-    }
-  }, [draftStore, company, navigate]);
+  // Hard guards run during render via <Navigate>, so a missing draft
+  // never produces a blank page — the redirect happens immediately.
+  if (!draftStore) {
+    return <Navigate to="/store-owner/stores/register/store-profile" replace />;
+  }
+  if (!company) {
+    return <Navigate to="/store-owner/stores/register" replace />;
+  }
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -68,21 +69,31 @@ const ReviewStore = () => {
 
     try {
       // Send the draft data to the backend API
-      // Note: The spread operator (...draftStore) automatically includes the new logoBase64 data
       const response = await fetch("http://localhost:5000/api/stores", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           ...draftStore,
-          // The backend re-checks the company with this number
           registrationNumber: draftStore.registrationNumber || localStorage.getItem("draftCipc"),
-        })
+        }),
       });
 
-      const data = await response.json();
+      // --- FIX: Handle HTML errors gracefully ---
+      const contentType = response.headers.get("content-type");
+      let data = {};
+
+      if (contentType && contentType.indexOf("application/json") !== -1) {
+        data = await response.json();
+      } else {
+        throw new Error(
+          response.status === 413
+            ? "The uploaded logo is too large for the server to process."
+            : "A server error occurred. Please check the backend console."
+        );
+      }
 
       if (!response.ok) {
         throw new Error(data.message || "Failed to submit store application");
@@ -92,14 +103,13 @@ const ReviewStore = () => {
       localStorage.removeItem("draftStore");
       localStorage.removeItem("draftCompany");
       localStorage.removeItem("draftCipc");
-      
+
       // Also update the active store ID if the backend returns the new store ID
       if (data.storeId) {
         localStorage.setItem("activeStoreId", data.storeId);
       }
 
       setShowSubmittedMessage(true);
-
     } catch (err) {
       setError(err.message);
     } finally {
@@ -107,17 +117,13 @@ const ReviewStore = () => {
     }
   };
 
-  // While redirecting, show a blank screen
-  if (!draftStore || !company) return null;
-
   const registrationNumber = draftStore.registrationNumber || localStorage.getItem("draftCipc");
 
   return (
     <div className="app-layout">
-      <StoreOwnerSidebar />
+      <StoreOwnerSidebar notificationCount={3} />
 
       <main className="main-content">
-
         {/* Page Header */}
         <header className="page-header">
           <div>
@@ -134,39 +140,31 @@ const ReviewStore = () => {
         {/* Progress Stepper */}
         <div className="card stepper-card">
           <div className="stepper">
-
             <div className="step completed">
               <div className="step-circle">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
               </div>
               <span className="step-label">Company check</span>
             </div>
-
             <div className="step-divider"></div>
-
             <div className="step completed">
               <div className="step-circle">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
               </div>
               <span className="step-label">Company information</span>
             </div>
-
             <div className="step-divider"></div>
-
             <div className="step completed">
               <div className="step-circle">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
               </div>
               <span className="step-label">Store profile</span>
             </div>
-
             <div className="step-divider"></div>
-
             <div className="step active">
               <div className="step-circle">4</div>
               <span className="step-label">Review</span>
             </div>
-
           </div>
         </div>
 
@@ -176,14 +174,13 @@ const ReviewStore = () => {
         </div>
 
         {error && (
-          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '15px', borderRadius: '5px', marginBottom: '20px', fontWeight: 'bold' }}>
+          <div style={{ color: "red", backgroundColor: "#ffebee", padding: "15px", borderRadius: "5px", marginBottom: "20px", fontWeight: "bold" }}>
             {error}
           </div>
         )}
 
         {/* Review Grid */}
         <div className="review-grid">
-
           {/* Business Registration */}
           <div className="card review-card">
             <div className="review-card-header">
@@ -279,7 +276,6 @@ const ReviewStore = () => {
               </div>
             </div>
           </div>
-
         </div>
 
         {/* Additional Details */}
@@ -292,10 +288,10 @@ const ReviewStore = () => {
             <span className="bullet-separator">•</span>
             <span>Website: {draftStore.website || "Not provided"}</span>
           </div>
-          {/* UPDATED LOGO LOGIC HERE */}
           <p className="logo-note">
-            Store logo: {draftStore.hasLogo 
-              ? `${draftStore.logoName} (Uploaded)` 
+            Store logo:{" "}
+            {draftStore.hasLogo
+              ? `${draftStore.logoName} (Uploaded)`
               : "Not uploaded — you can add a logo after registration."}
           </p>
         </div>
@@ -385,7 +381,6 @@ const ReviewStore = () => {
             </section>
           </div>
         )}
-
       </main>
     </div>
   );
