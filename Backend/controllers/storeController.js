@@ -131,8 +131,9 @@ exports.getStoreById = async (req, res) => {
     // We don't select StoreLogo (LONGBLOB) here to prevent sending a massive file to the frontend.
     // We only send the metadata. If the frontend needs the image, it can hit a separate endpoint.
     const [stores] = await db.query(
-      `SELECT StoreID, OwnerID, StoreName, RegistrationNumber, ContactNumber, Email, 
-              Province, Municipality, Address, OperatingHours, Status, LogoFileName, LogoFileType 
+      `SELECT StoreID, OwnerID, StoreName, StoreCategory, StoreDescription, RegistrationNumber,
+              ContactNumber, Email, Province, Municipality, Address, OperatingHours, Status,
+              LogoFileName, LogoFileType
        FROM STORES WHERE StoreID = ? AND OwnerID = ?`,
       [storeId, ownerId]
     );
@@ -205,6 +206,8 @@ exports.updateStore = async (req, res) => {
       
       updateQuery += `, StoreLogo = ?, LogoFileName = ?, LogoFileType = ?`;
       queryParams.push(logoBuffer, logoName || null, logoType || null);
+    } else if (req.body.removeLogo) {
+      updateQuery += ', StoreLogo = NULL, LogoFileName = NULL, LogoFileType = NULL';
     }
 
     updateQuery += ` WHERE StoreID = ?`;

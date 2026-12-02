@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
 // Shared Components
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -27,46 +27,93 @@ const ALLOWED_LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml"];
 
 const EditStore = () => {
   const navigate = useNavigate();
+  const { storeId } = useParams();
   const [logoFile, setLogoFile] = useState(null);
   const [logoPreview, setLogoPreview] = useState("");
   const [logoBase64, setLogoBase64] = useState(""); // Added for DB storage
   const [logoError, setLogoError] = useState("");
   const [imageError, setImageError] = useState(false); // Tracks if the backend image fails to load
+  const [removeLogo, setRemoveLogo] = useState(false);
   const [sameAsRegisteredAddress, setSameAsRegisteredAddress] = useState(false);
   const [physicalAddress, setPhysicalAddress] = useState("Pietermaritzburg, KwaZulu-Natal");
   
   // State for Operating Hours
   const [operatingHours, setOperatingHours] = useState({
-    fromDay: "Monday",
-    toDay: "Friday",
-    openTime: "08:00",
-    closeTime: "17:00",
+    fromDay: "",
+    toDay: "",
+    openTime: "",
+    closeTime: "",
   });
   const [operatingHoursError, setOperatingHoursError] = useState("");
   
   const [showSaveConfirmation, setShowSaveConfirmation] = useState(false);
   const [showSaveSuccess, setShowSaveSuccess] = useState(false);
-  
+  const [store, setStore] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadFailure, setLoadFailure] = useState(null);
+  const [saveError, setSaveError] = useState("");
+  const [pendingUpdate, setPendingUpdate] = useState(null);
+  const [saving, setSaving] = useState(false);
+
   // State for validation errors
   const [validationErrors, setValidationErrors] = useState({});
   
   const logoPreviewUrl = useRef("");
 
-  // Load any previously saved draft data on mount AND fetch existing logo from backend
+  const token = localStorage.getItem("token");
+
   useEffect(() => {
-    const savedDraft = localStorage.getItem("draftStore");
-    if (savedDraft) {
-      const parsed = JSON.parse(savedDraft);
-      if (parsed.address) setPhysicalAddress(parsed.address);
+    if (!token) {
+      navigate("/login/store-owner-staff", { replace: true });
+      return undefined;
     }
 
-    // Fetch logo from backend if an active store is selected
-    const activeStoreId = localStorage.getItem("activeStoreId");
-    if (activeStoreId) {
-      // We add a timestamp so the browser doesn't cache an old image if they just updated it
-      setLogoPreview(`http://localhost:5000/api/stores/${activeStoreId}/logo?t=${Date.now()}`);
-    }
-  }, []);
+    localStorage.setItem("activeStoreId", storeId);
+    localStorage.setItem("spazanet.selectedStoreId", storeId);
+
+    const controller = new AbortController();
+    const loadStore = async () => {
+      try {
+        const response = await fetch(
+          `http://localhost:5000/api/stores/${encodeURIComponent(storeId)}`,
+          {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          }
+        );
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Failed to load store details.");
+
+        setStore(data);
+        setPhysicalAddress(data.Address || "");
+        setLogoPreview(
+          `http://localhost:5000/api/stores/${encodeURIComponent(storeId)}/logo?t=${Date.now()}`
+        );
+
+        const hours = String(data.OperatingHours || "").match(
+          /^(\w+) - (\w+), (\d{2}:\d{2}) - (\d{2}:\d{2})$/
+        );
+        if (hours) {
+          setOperatingHours({
+            fromDay: hours[1],
+            toDay: hours[2],
+            openTime: hours[3],
+            closeTime: hours[4],
+          });
+        }
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          setLoadFailure({ storeId, message: error.message });
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+
+    loadStore();
+    return () => controller.abort();
+  }, [navigate, storeId, token]);
 
   useEffect(
     () => () => {
@@ -96,6 +143,7 @@ const EditStore = () => {
     logoPreviewUrl.current = previewUrl;
     setLogoPreview(previewUrl);
     setLogoFile(file);
+    setRemoveLogo(false);
     setImageError(false); // Reset error state for new image
     
     // Convert file to Base64 for the Backend LONGBLOB
@@ -114,6 +162,7 @@ const EditStore = () => {
     setLogoPreview("");
     setLogoFile(null);
     setLogoBase64(""); // Clear base64 data
+    setRemoveLogo(true);
     setImageError(false);
     setLogoError("");
   };
@@ -129,16 +178,12 @@ const EditStore = () => {
     const errors = {};
     const storeName = formData.get("storeName")?.trim();
     const storeDescription = formData.get("storeDescription")?.trim();
-    const contactPerson = formData.get("contactPerson")?.trim();
     const contactNumber = formData.get("contactNumber")?.trim();
     const email = formData.get("email")?.trim();
-    const postalAddress = formData.get("postalAddress")?.trim();
-    const storeLocation = formData.get("storeLocation")?.trim();
+    const municipality = formData.get("municipality")?.trim();
     
     if (!storeName) errors.storeName = "Enter required name";
     if (!storeDescription) errors.storeDescription = "Please enter a description";
-    if (!contactPerson) errors.contactPerson = "Please enter contact name";
-
     if (!contactNumber) {
       errors.contactNumber = "Please enter contact number";
     } else {
@@ -150,8 +195,7 @@ const EditStore = () => {
 
     if (!email) errors.email = "Enter a required email address";
     if (!physicalAddress.trim()) errors.address = "Enter a required physical address";
-    if (!postalAddress) errors.postalAddress = "Enter a required postal address";
-    if (!storeLocation) errors.storeLocation = "Enter a required store location";
+    if (!municipality) errors.municipality = "Enter a required municipality";
 
     return errors;
   };
@@ -171,6 +215,9 @@ const EditStore = () => {
     } else if (operatingHours.fromDay === operatingHours.toDay) {
       setOperatingHoursError("Can not approve same days");
       hasError = true;
+    } else if (!operatingHours.openTime || !operatingHours.closeTime) {
+      setOperatingHoursError("Choose both opening and closing times.");
+      hasError = true;
     } else {
       setOperatingHoursError("");
     }
@@ -189,10 +236,8 @@ const EditStore = () => {
       return;
     }
 
-    // 5. Build the draft object (Including Base64 Logo Data for the Review page & Backend)
-    const draftStore = {
+    const update = {
       storeName: formData.get("storeName"),
-      registrationNumber: "2024/123456/07", 
       contactNumber: formData.get("contactNumber"),
       email: formData.get("email"),
       province: formData.get("province"),
@@ -200,33 +245,78 @@ const EditStore = () => {
       address: physicalAddress,
       category: formData.get("storeCategory"),
       description: formData.get("storeDescription"),
-      contactPerson: formData.get("contactPerson"),
-      postalAddress: formData.get("postalAddress"),
-      storeLocation: formData.get("storeLocation"),
       operatingHours: `${operatingHours.fromDay} - ${operatingHours.toDay}, ${operatingHours.openTime} - ${operatingHours.closeTime}`,
-      gpsCoordinates: formData.get("gpsCoordinates"),
-      
-      // NEW LOGO DATA FOR BACKEND & REVIEW PAGE
-      hasLogo: !!logoFile,
-      logoName: logoFile ? logoFile.name : null,
-      logoType: logoFile ? logoFile.type : null,
-      logoBase64: logoBase64 // The actual image data string
+      removeLogo,
+      ...(logoFile ? {
+        logoName: logoFile.name,
+        logoType: logoFile.type,
+        logoBase64,
+      } : {}),
     };
 
-    // 6. Save to localStorage for the Review page
-    localStorage.setItem("draftStore", JSON.stringify(draftStore));
-    
+    setPendingUpdate(update);
+    setSaveError("");
     setShowSaveConfirmation(true);
   };
 
-  const confirmSaveChanges = () => {
-    setShowSaveConfirmation(false);
-    setShowSaveSuccess(true);
+  const confirmSaveChanges = async () => {
+    if (!pendingUpdate) return;
+
+    setSaving(true);
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/stores/${encodeURIComponent(storeId)}`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(pendingUpdate),
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to save store changes.");
+
+      setStore((current) => ({ ...current, ...pendingUpdate }));
+      setShowSaveConfirmation(false);
+      setShowSaveSuccess(true);
+    } catch (error) {
+      setShowSaveConfirmation(false);
+      setSaveError(error.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const closeSaveSuccess = () => {
-    navigate("/store-owner/stores/register/review");
+    navigate("/store-owner/stores");
   };
+
+  const loadError = loadFailure?.storeId === storeId ? loadFailure.message : "";
+
+  if (loading || (!loadError && store && String(store.StoreID) !== storeId)) {
+    return (
+      <div className="app-layout">
+        <StoreOwnerSidebar />
+        <main className="main-content"><p>Loading store details...</p></main>
+      </div>
+    );
+  }
+
+  if (loadError || !store) {
+    return (
+      <div className="app-layout">
+        <StoreOwnerSidebar />
+        <main className="main-content">
+          <p role="alert">{loadError || "Store details could not be loaded."}</p>
+          <button type="button" className="btn-outline" onClick={() => navigate("/store-owner/stores")}>
+            Back to stores
+          </button>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="app-layout">
@@ -242,13 +332,19 @@ const EditStore = () => {
           </div>
           
           <div className="header-actions">
-            <StoreOwner_StoreSwitcher />
+            <StoreOwner_StoreSwitcher key={storeId} readOnly />
             <StoreOwner_UserMenu />
           </div>
         </header>
 
+        {saveError && (
+          <div role="alert" className="upload-error" style={{ marginBottom: "16px" }}>
+            {saveError}
+          </div>
+        )}
+
         {/* Main Content Grid */}
-        <div className="store-profile-grid">
+        <div className="store-profile-grid" key={store.StoreID}>
           
           {/* LEFT COLUMN (Form) */}
           <div className="profile-form-column">
@@ -267,7 +363,9 @@ const EditStore = () => {
                     onError={() => setImageError(true)} // Fallback if backend returns 404
                   />
                 ) : (
-                  <div className="avatar-large-initials">MT</div>
+                  <div className="avatar-large-initials">
+                    {String(store.StoreName || "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}
+                  </div>
                 )}
 
                 <div className="upload-actions">
@@ -284,9 +382,9 @@ const EditStore = () => {
                   <span className="upload-hint">
                     PNG, JPG or SVG • Maximum 2 MB
                   </span>
-                  {logoFile && (
+                  {(logoFile || logoPreview) && (
                     <div className="logo-file-details">
-                      <span className="upload-hint">{logoFile.name}</span>
+                      {logoFile && <span className="upload-hint">{logoFile.name}</span>}
                       <button type="button" className="logo-remove-btn" onClick={handleRemoveLogo}>
                         Remove logo
                       </button>
@@ -311,17 +409,20 @@ const EditStore = () => {
                       type="text" 
                       name="storeName" 
                       className="form-input" 
-                      defaultValue="Mseleku Tuckshop" 
+                      defaultValue={store.StoreName || ""}
                       onChange={() => clearError("storeName")}
                     />
                     {validationErrors.storeName && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.storeName}</span>}
                   </div>
                   <div className="input-group">
                     <label>Store category *</label>
-                    <select name="storeCategory" className="form-input select-input" defaultValue="Grocery & essentials">
+                    <select name="storeCategory" className="form-input select-input" defaultValue={store.StoreCategory || "Grocery & essentials"}>
                       <option>Grocery & essentials</option>
                       <option>General dealer</option>
                       <option>Spaza shop</option>
+                      {store.StoreCategory && !["Grocery & essentials", "General dealer", "Spaza shop"].includes(store.StoreCategory) && (
+                        <option>{store.StoreCategory}</option>
+                      )}
                     </select>
                   </div>
                 </div>
@@ -333,7 +434,7 @@ const EditStore = () => {
                     name="storeDescription" 
                     className="form-input" 
                     rows="2" 
-                    defaultValue="Everyday groceries and household essentials." 
+                    defaultValue={store.StoreDescription || ""}
                     onChange={() => clearError("storeDescription")}
                   />
                   {validationErrors.storeDescription && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.storeDescription}</span>}
@@ -342,23 +443,12 @@ const EditStore = () => {
                 {/* Row 2 */}
                 <div className="form-row">
                   <div className="input-group">
-                    <label>Contact person *</label>
-                    <input 
-                      type="text" 
-                      name="contactPerson" 
-                      className="form-input" 
-                      defaultValue="Sipho Dlamini" 
-                      onChange={() => clearError("contactPerson")}
-                    />
-                    {validationErrors.contactPerson && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.contactPerson}</span>}
-                  </div>
-                  <div className="input-group">
                     <label>Store contact number *</label>
                     <input 
                       type="tel" 
                       name="contactNumber" 
                       className="form-input" 
-                      defaultValue="082 000 0001" 
+                      defaultValue={store.ContactNumber || ""}
                       onChange={() => clearError("contactNumber")}
                     />
                     {validationErrors.contactNumber && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.contactNumber}</span>}
@@ -373,14 +463,10 @@ const EditStore = () => {
                       type="email" 
                       name="email" 
                       className="form-input" 
-                      defaultValue="sipho@example.co.za" 
+                      defaultValue={store.Email || ""}
                       onChange={() => clearError("email")}
                     />
                     {validationErrors.email && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.email}</span>}
-                  </div>
-                  <div className="input-group">
-                    <label>Website (optional)</label>
-                    <input type="text" name="website" className="form-input" defaultValue="Not provided" />
                   </div>
                 </div>
 
@@ -418,37 +504,11 @@ const EditStore = () => {
                   {validationErrors.address && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.address}</span>}
                 </div>
 
-                {/* Row 4 */}
-                <div className="form-row">
-                  <div className="input-group">
-                    <label>Postal address *</label>
-                    <input 
-                      type="text" 
-                      name="postalAddress" 
-                      className="form-input" 
-                      defaultValue="Pietermaritzburg" 
-                      onChange={() => clearError("postalAddress")}
-                    />
-                    {validationErrors.postalAddress && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.postalAddress}</span>}
-                  </div>
-                  <div className="input-group">
-                    <label>Store location / area *</label>
-                    <input 
-                      type="text" 
-                      name="storeLocation" 
-                      className="form-input" 
-                      defaultValue="Pietermaritzburg" 
-                      onChange={() => clearError("storeLocation")}
-                    />
-                    {validationErrors.storeLocation && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.storeLocation}</span>}
-                  </div>
-                </div>
-
-                {/* Row 5 */}
+                {/* Province */}
                 <div className="form-row">
                   <div className="input-group">
                     <label>Province *</label>
-                    <select name="province" className="form-input select-input" defaultValue="KwaZulu-Natal">
+                    <select name="province" className="form-input select-input" defaultValue={store.Province || "KwaZulu-Natal"}>
                       {SOUTH_AFRICAN_PROVINCES.map((province) => (
                         <option key={province}>{province}</option>
                       ))}
@@ -486,16 +546,16 @@ const EditStore = () => {
               <h3 className="info-title">Registration details</h3>
               <a href="#" className="cipc-link">Existing store</a>
               
-              <h4 className="company-name-small">Mseleku Tuckshop</h4>
+              <h4 className="company-name-small">{store.StoreName}</h4>
               
               <div className="company-meta">
                 <span className="meta-label">Registration number</span>
-                <span className="meta-value">2024/123456/07</span>
+                <span className="meta-value">{store.RegistrationNumber || "Not provided"}</span>
               </div>
               
               <div className="company-meta">
                 <span className="meta-label">Store status</span>
-                <span className="meta-value">Active</span>
+                <span className="meta-value">{store.Status || "Unknown"}</span>
               </div>
               
               <p className="company-disclaimer">
@@ -519,16 +579,17 @@ const EditStore = () => {
               <h3 className="info-title">Location information</h3>
               
               <div className="input-group mt-4">
-                <label>Municipality</label>
-                <input type="text" name="municipality" className="form-input" defaultValue="Msunduzi Local Municipality" />
+                <label>Municipality *</label>
+                <input
+                  type="text"
+                  name="municipality"
+                  form="edit-store-form"
+                  className="form-input"
+                  defaultValue={store.Municipality || ""}
+                  onChange={() => clearError("municipality")}
+                />
+                {validationErrors.municipality && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.municipality}</span>}
               </div>
-              
-              <div className="input-group">
-                <label>GPS coordinates</label>
-                <input type="text" name="gpsCoordinates" className="form-input" defaultValue="-29.6008, 30.3794" />
-              </div>
-              
-              <button className="btn-outline w-full">Use my location</button>
             </div>
 
           </div>
@@ -539,9 +600,9 @@ const EditStore = () => {
           <button 
             type="button"
             className="btn-outline" 
-            onClick={() => navigate("/store-owner/stores/register/company-information")}
+            onClick={() => navigate("/store-owner/stores")}
           >
-            Back
+            Back to stores
           </button>
           
           <button 
@@ -549,7 +610,7 @@ const EditStore = () => {
             form="edit-store-form"
             className="btn-primary"
           >
-            Save and Continue
+            Save changes
           </button>
         </div>
 
@@ -580,13 +641,13 @@ const EditStore = () => {
                     >
                       Cancel
                     </button>
-                    <button type="button" className="btn-primary" autoFocus onClick={confirmSaveChanges}>
-                      Yes, save changes
+                    <button type="button" className="btn-primary" autoFocus onClick={confirmSaveChanges} disabled={saving}>
+                      {saving ? "Saving..." : "Yes, save changes"}
                     </button>
                   </>
                 ) : (
                   <button type="button" className="btn-primary" autoFocus onClick={closeSaveSuccess}>
-                    Continue to Review
+                    Back to stores
                   </button>
                 )}
               </div>
