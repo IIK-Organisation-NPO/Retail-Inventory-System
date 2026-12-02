@@ -10,6 +10,12 @@ import formatRand from "../../utils/formatRand";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
+const getStoreLogo = (storeId, hasLogo) => {
+  const cachedLogo = readStoreLogo(storeId);
+  return cachedLogo || (hasLogo
+    ? `${API}/stores/${encodeURIComponent(storeId)}/logo`
+    : "");
+};
 const DEFAULT_STATS = {
   todaySales: 0,
   todayTransactions: 0,
@@ -42,6 +48,7 @@ const Dashboard = () => {
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [addedStaff, setAddedStaff] = useState([]);
   const [storeLogo, setStoreLogo] = useState("");
+  const [failedLogoSource, setFailedLogoSource] = useState("");
   const [storesLoaded, setStoresLoaded] = useState(false);
   const selectedStore = stores.find((store) => String(store.id) === String(storeId)) || {
     id: storeId,
@@ -68,6 +75,7 @@ const Dashboard = () => {
         const list = data.map((store) => ({
           id: String(store.StoreID),
           name: store.StoreName,
+          hasLogo: Boolean(store.LogoFileName),
         }));
         if (cancelled) return;
         setStores(list);
@@ -82,9 +90,10 @@ const Dashboard = () => {
 
         const savedId = localStorage.getItem("activeStoreId");
         const chosenId = list.some((store) => store.id === savedId) ? savedId : list[0].id;
+        const chosenStore = list.find((store) => store.id === chosenId);
         localStorage.setItem("activeStoreId", chosenId);
         setStoreId(chosenId);
-        setStoreLogo(readStoreLogo(chosenId));
+        setStoreLogo(getStoreLogo(chosenId, chosenStore?.hasLogo));
         setStoresLoaded(true);
       } catch (err) {
         if (!cancelled) {
@@ -134,7 +143,8 @@ const Dashboard = () => {
             staff: Array.isArray(dashboardData.staff) ? dashboardData.staff : [],
           });
           setFetchError("");
-          setStoreLogo(readStoreLogo(storeId));
+          const currentStore = stores.find((store) => store.id === String(storeId));
+          setStoreLogo(getStoreLogo(storeId, currentStore?.hasLogo));
         }
       } catch (err) {
         if (!cancelled) setFetchError(err.message || "Could not load the dashboard.");
@@ -147,7 +157,7 @@ const Dashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [storesLoaded, storeId, token]);
+  }, [stores, storesLoaded, storeId, token]);
 
   if (!token) return null;
   if (loading && !dashboard) {
@@ -195,8 +205,13 @@ const Dashboard = () => {
         <header className="dashboard-header">
           <div className="header-left">
             <div className="brand-logo-wrap">
-              {storeLogo ? (
-                <img src={storeLogo} alt={`${selectedStore.name} logo`} className="brand-logo" />
+              {storeLogo && failedLogoSource !== storeLogo ? (
+                <img
+                  src={storeLogo}
+                  alt={`${selectedStore.name} logo`}
+                  className="brand-logo"
+                  onError={() => setFailedLogoSource(storeLogo)}
+                />
               ) : (
                 <span className="brand-store-initials" role="img" aria-label={`${selectedStore.name} logo`}>
                   {storeInitials}
@@ -213,7 +228,7 @@ const Dashboard = () => {
             <StoreOwner_StoreSwitcher
               onChange={(store) => {
                 setStoreId(String(store.id));
-                setStoreLogo(readStoreLogo(store.id));
+                setStoreLogo(getStoreLogo(store.id, store.hasLogo));
               }}
             />
             <span className="sync-status">Synced 2 min ago</span>

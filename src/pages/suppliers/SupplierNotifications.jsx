@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { notifySupplierNotificationsChanged } from "../../hooks/useUnreadSupplierNotifications";
 import "../../Style/components/Supplier/SupplierDashboard.css";
 import "../../Style/components/Supplier/SupplierNotifications.css";
 
@@ -10,6 +11,7 @@ const FILTERS = [
   { key: "all", label: "All" },
   { key: "requests", label: "Requests" },
   { key: "orders", label: "Orders" },
+  { key: "application", label: "Application" },
   { key: "system", label: "System" },
 ];
 
@@ -23,7 +25,7 @@ const SupplierNotifications = () => {
   useEffect(() => {
     const fetchNotifications = async () => {
       try {
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
         const response = await fetch("http://localhost:5000/api/supplier/notifications", {
           headers: { Authorization: `Bearer ${token}` }
         });
@@ -52,34 +54,48 @@ const SupplierNotifications = () => {
 
   // --- 3. HANDLE MARK AS READ (SINGLE) ---
   const markAsRead = async (id) => {
+    const previousReadState = notifications.find((item) => item.id === id)?.read ?? false;
+
     // Optimistic UI update: instantly show it as read in the UI
     setNotifications((items) =>
       items.map((item) => (item.id === id ? { ...item, read: true } : item))
     );
 
     try {
-      const token = localStorage.getItem("token");
-      await fetch(`http://localhost:5000/api/supplier/notifications/${id}/read`, {
+      const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
+      const response = await fetch(`http://localhost:5000/api/supplier/notifications/${id}/read`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!response.ok) throw new Error("Failed to mark notification as read.");
+      notifySupplierNotificationsChanged();
     } catch (err) {
+      setNotifications((items) =>
+        items.map((item) => (item.id === id ? { ...item, read: previousReadState } : item))
+      );
       console.error("Failed to mark notification as read:", err);
     }
   };
 
   // --- 4. HANDLE MARK ALL AS READ ---
   const markAllAsRead = async () => {
+    const unreadIds = new Set(notifications.filter((item) => !item.read).map((item) => item.id));
+
     // Optimistic UI update
     setNotifications((items) => items.map((item) => ({ ...item, read: true })));
 
     try {
-      const token = localStorage.getItem("token");
-      await fetch("http://localhost:5000/api/supplier/notifications/read-all", {
+      const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
+      const response = await fetch("http://localhost:5000/api/supplier/notifications/read-all", {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!response.ok) throw new Error("Failed to mark notifications as read.");
+      notifySupplierNotificationsChanged();
     } catch (err) {
+      setNotifications((items) =>
+        items.map((item) => (unreadIds.has(item.id) ? { ...item, read: false } : item))
+      );
       console.error("Failed to mark all notifications as read:", err);
     }
   };

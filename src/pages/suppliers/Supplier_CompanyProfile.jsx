@@ -32,6 +32,7 @@ const EMPTY_PROFILE = {
   email: "",
   mobile: "",
   categories: [],
+  hasLogo: false,
 };
 
 const PROFILE_FIELDS = [
@@ -84,6 +85,7 @@ const toProfile = (supplier) => ({
   email: supplier?.email || "",
   mobile: supplier?.mobileNumber || "",
   categories: [],
+  hasLogo: Boolean(supplier?.hasLogo),
 });
 
 const sameProfile = (a, b) =>
@@ -106,6 +108,7 @@ const Supplier_CompanyProfile = () => {
   const navigate = useNavigate();
   const [savedProfile, setSavedProfile] = useState(EMPTY_PROFILE);
   const [profile, setProfile] = useState(EMPTY_PROFILE);
+  const [companyLogoUrl, setCompanyLogoUrl] = useState("");
   const [errors, setErrors] = useState({});
   const [savedMessage, setSavedMessage] = useState("");
   const [saving, setSaving] = useState(false);
@@ -129,8 +132,54 @@ const Supplier_CompanyProfile = () => {
   const [otpError, setOtpError] = useState("");
   const [verifying, setVerifying] = useState(false);
   const otpRefs = useRef([]);
+  const companyLogoUrlRef = useRef("");
 
   const hasChanges = !sameProfile(profile, savedProfile);
+
+  useEffect(() => {
+    if (!savedProfile.hasLogo) return undefined;
+
+    let cancelled = false;
+    let objectUrl = "";
+
+    const loadCompanyLogo = async () => {
+      try {
+        const token = getAuthToken();
+        if (!token) throw new Error("No token. Please log in again.");
+
+        const response = await fetch(`${API_BASE}/api/supplier/logo?cb=${Date.now()}`, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.message || "Failed to load company logo.");
+        }
+
+        objectUrl = URL.createObjectURL(await response.blob());
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+
+        companyLogoUrlRef.current = objectUrl;
+        setCompanyLogoUrl(objectUrl);
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Could not load supplier company logo:", error);
+        }
+      }
+    };
+
+    loadCompanyLogo();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (companyLogoUrlRef.current === objectUrl) {
+        companyLogoUrlRef.current = "";
+      }
+    };
+  }, [savedProfile.hasLogo]);
 
   useEffect(() => {
     let cancelled = false;
@@ -305,7 +354,14 @@ const Supplier_CompanyProfile = () => {
         return;
       }
 
-      const mapped = toProfile(body.supplier);
+      const mapped = toProfile(body.supplier || {
+        companyName: payload.companyName,
+        contactName: savedProfile.contactPerson,
+        email: payload.email,
+        mobileNumber: payload.mobile,
+        hasLogo: savedProfile.hasLogo,
+      });
+      mapped.hasLogo = body.supplier?.hasLogo ?? savedProfile.hasLogo;
       mapped.categories = nextCategories;
       setSavedProfile(mapped);
       setProfile(mapped);
@@ -491,9 +547,24 @@ const Supplier_CompanyProfile = () => {
           <h1>Company profile</h1>
           <div className="supplier-dashboard-account">
             <div className="supplier-company-pill">
-              <span className="supplier-company-initials">
-                {getInitials(savedProfile.companyName)}
-              </span>
+              {companyLogoUrl ? (
+                <img
+                  className="supplier-company-logo-small"
+                  src={companyLogoUrl}
+                  alt=""
+                  onError={() => {
+                    if (companyLogoUrlRef.current) {
+                      URL.revokeObjectURL(companyLogoUrlRef.current);
+                      companyLogoUrlRef.current = "";
+                    }
+                    setCompanyLogoUrl("");
+                  }}
+                />
+              ) : (
+                <span className="supplier-company-initials">
+                  {getInitials(savedProfile.companyName)}
+                </span>
+              )}
               <span>{savedProfile.companyName || "Supplier"}</span>
             </div>
             <SupplierUserMenu />
@@ -508,8 +579,23 @@ const Supplier_CompanyProfile = () => {
 
         <section className="scp-card" aria-labelledby="scp-company-title">
           <div className="scp-identity">
-            <span className="scp-avatar" aria-hidden="true">
-              {getInitials(savedProfile.companyName)}
+            <span className="scp-avatar">
+              {companyLogoUrl ? (
+                <img
+                  className="scp-avatar-img"
+                  src={companyLogoUrl}
+                  alt={`${savedProfile.companyName || "Company"} logo`}
+                  onError={() => {
+                    if (companyLogoUrlRef.current) {
+                      URL.revokeObjectURL(companyLogoUrlRef.current);
+                      companyLogoUrlRef.current = "";
+                    }
+                    setCompanyLogoUrl("");
+                  }}
+                />
+              ) : (
+                <span aria-hidden="true">{getInitials(savedProfile.companyName)}</span>
+              )}
             </span>
             <div>
               <h2 id="scp-company-title" className="scp-identity-name">

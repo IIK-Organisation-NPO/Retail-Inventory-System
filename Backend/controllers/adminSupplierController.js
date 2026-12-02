@@ -71,28 +71,55 @@ exports.getAllSuppliers = async (req, res) => {
 exports.updateSupplierStatus = async (req, res) => {
   const { id } = req.params;
   const { status, action, detail } = req.body;
+  let connection;
 
   try {
-    // 1. Get current history
-    const [[supplier]] = await db.query('SELECT HistoryJSON FROM supplier WHERE SupplierID = ?', [id]);
-    if (!supplier) return res.status(404).json({ message: "Supplier not found" });
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [[supplier]] = await connection.query(
+      'SELECT HistoryJSON, Status FROM supplier WHERE SupplierID = ? FOR UPDATE',
+      [id]
+    );
+    if (!supplier) {
+      await connection.rollback();
+      return res.status(404).json({ message: "Supplier not found" });
+    }
 
     let history = parseSafeJSON(supplier.HistoryJSON, []);
-    
-    // 2. Add new history record to the top
     history.unshift({ title: action, detail: detail, date: new Date().toISOString() });
 
-    // 3. Update Status and History
     const isActive = status === 'Approved' ? 1 : 0;
-
-    await db.query(
+    await connection.query(
       'UPDATE supplier SET Status = ?, IsActive = ?, HistoryJSON = ? WHERE SupplierID = ?',
       [status, isActive, JSON.stringify(history), id]
     );
 
+    if (
+      ['Approved', 'Rejected'].includes(status) &&
+      supplier.Status !== status
+    ) {
+      const isApproved = status === 'Approved';
+      await connection.query(
+        `INSERT INTO Notifications (SupplierID, Type, Title, Message)
+         VALUES (?, 'application', ?, ?)`,
+        [
+          id,
+          `Supplier application ${status.toLowerCase()}`,
+          isApproved
+            ? 'Your supplier application has been approved. You can now browse demand requests and submit quotations.'
+            : `Your supplier application was rejected.${detail ? ` Reason: ${detail}` : ' Please contact support for more information.'}`,
+        ]
+      );
+    }
+
+    await connection.commit();
     res.status(200).json({ message: "Supplier status updated successfully" });
   } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
     console.error("UPDATE SUPPLIER STATUS ERROR:", error);
     res.status(500).json({ message: "Database error" });
+  } finally {
+    if (connection) connection.release();
   }
 };

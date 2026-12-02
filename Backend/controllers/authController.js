@@ -276,6 +276,9 @@ const processLogin = async (user, actualRole, providedPassword, res) => {
         surname: user.Surname,
         email: user.Email,
         companyName: user.CompanyName || null,
+        applicationApproved:
+          actualRole === 'SUPPLIER' &&
+          String(user.Status || '').trim().toLowerCase() === 'approved',
       },
     });
   } catch (error) {

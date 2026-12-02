@@ -1,6 +1,6 @@
 const PENDING_STATUS = "Pending approval";
 const CHANGE_EVENT = "spazanet:admin-approval-status-change";
-const DEFAULT_PENDING_COUNTS = { stores: 1, suppliers: 1 };
+const DEFAULT_PENDING_COUNTS = { stores: 0, suppliers: 0 };
 const statusOverrides = {
   stores: new Map(),
   suppliers: new Map(),

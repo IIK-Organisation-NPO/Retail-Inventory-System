@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { notifyStoreOwnerNotificationsChanged } from "../../data/storeOwnerNotifications";
 import "../../Style/Store Owner/StoreOwnerNotifications.css";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -90,6 +91,7 @@ const Notifications = () => {
       setNotifications((current) => current.map((item) => (
         item.id === notification.id ? { ...item, read: true } : item
       )));
+      notifyStoreOwnerNotificationsChanged();
     } catch (err) {
       setReadError(err.message || "Could not mark this notification as read.");
     } finally {
@@ -111,6 +113,7 @@ const Notifications = () => {
         throw new Error(data.message || "Could not mark notifications as read.");
       }
       setNotifications((current) => current.map((notification) => ({ ...notification, read: true })));
+      notifyStoreOwnerNotificationsChanged();
     } catch (err) {
       setReadError(err.message || "Could not mark notifications as read.");
     } finally {

@@ -114,6 +114,10 @@ const LoginSupplier = () => {
       localStorage.setItem("userSurname", data.user.surname || "");
       localStorage.setItem("userEmail", data.user.email || "");
       localStorage.setItem("companyName", data.user.companyName || "");
+      localStorage.setItem(
+        "supplierApplicationApproved",
+        String(data.user.applicationApproved === true)
+      );
 
       // Redirect to the Supplier Dashboard
       navigate("/supplier/dashboard"); 

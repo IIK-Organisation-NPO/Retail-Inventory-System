@@ -9,6 +9,7 @@ router.use(verifyToken, authorizeRole('SUPPLIER'));
 router.get('/dashboard', supplierController.getDashboard);
 router.get('/orders', supplierController.getOrders);
 router.get('/profile', supplierController.getProfile);
+router.get('/logo', supplierController.getLogo);
 router.put('/profile', supplierController.updateProfile);
 router.post('/resend-email-otp', supplierController.resendEmailOTP);
 router.get('/demand-requests', supplierController.getDemandRequests);

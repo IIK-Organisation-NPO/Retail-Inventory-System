@@ -35,7 +35,7 @@ const Stores = () => {
           // Cleanly join address parts, ignoring any that are null/empty
           location: [store.Address, store.Municipality, store.Province].filter(Boolean).join(", "),
           type: "Grocery & essentials", // Default type for now
-          staffCount: store.staffCount || 0,
+          staffCount: Number(store.staffCount ?? store.StaffCount ?? 0),
           phone: store.ContactNumber,
           status: store.Status || "Active",
         }));

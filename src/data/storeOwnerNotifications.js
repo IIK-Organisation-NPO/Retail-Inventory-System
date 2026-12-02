@@ -44,6 +44,12 @@ export const STORE_OWNER_NOTIFICATIONS = [
 const READ_NOTIFICATION_IDS_KEY = "spazanet.storeOwner.readNotificationIds";
 export const STORE_OWNER_NOTIFICATIONS_CHANGED = "store-owner-notifications-changed";
 
+export const notifyStoreOwnerNotificationsChanged = () => {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(STORE_OWNER_NOTIFICATIONS_CHANGED));
+  }
+};
+
 const readNotificationIds = () => {
   try {
     const savedIds = localStorage.getItem(READ_NOTIFICATION_IDS_KEY);

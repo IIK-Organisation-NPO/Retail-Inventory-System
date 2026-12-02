@@ -10,6 +10,26 @@ const {
 const generateOTP = () =>
   Math.floor(100000 + Math.random() * 900000).toString();
 
+const parseSupplierLogo = (logoBase64) => {
+  if (typeof logoBase64 !== 'string') throw new Error('Logo data is invalid.');
+
+  const match = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/]+={0,2})$/.exec(logoBase64);
+  if (!match) throw new Error('Upload a PNG or JPG logo.');
+
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
+    throw new Error('The logo must be non-empty and 2 MB or smaller.');
+  }
+
+  const isPng = match[1] === 'image/png' &&
+    buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isJpeg = match[1] === 'image/jpeg' &&
+    buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (!isPng && !isJpeg) throw new Error('The uploaded logo is not a valid PNG or JPG image.');
+
+  return { buffer, type: match[1] };
+};
+
 // ==========================================
 // DASHBOARD & ORDERS
 // ==========================================
@@ -30,7 +50,7 @@ exports.getDashboard = async (req, res) => {
 
     const [[profile]] = await db.query(
       `SELECT SupplierID, CompanyName, Name, Surname, Email, MobileNumber,
-              IsActive, IsEmailVerified, CreatedAt
+              IsActive, IsEmailVerified, CreatedAt, LogoFileName
          FROM supplier
         WHERE SupplierID = ?`,
       [supplierId]
@@ -81,6 +101,7 @@ exports.getDashboard = async (req, res) => {
         mobileNumber: profile.MobileNumber,
         isActive: !!profile.IsActive,
         isEmailVerified: !!profile.IsEmailVerified,
+        hasLogo: Boolean(profile.LogoFileName),
         memberSince: profile.CreatedAt,
       },
       stats: {
@@ -134,7 +155,7 @@ exports.getProfile = async (req, res) => {
   try {
     const [[profile]] = await db.query(
       `SELECT SupplierID, CompanyName, Name, Surname, Email, MobileNumber,
-              IsActive, IsEmailVerified, CreatedAt
+              IsActive, IsEmailVerified, Status, CreatedAt, LogoFileName
          FROM supplier WHERE SupplierID = ?`,
       [req.user.id]
     );
@@ -150,11 +171,34 @@ exports.getProfile = async (req, res) => {
       MobileNumber: profile.MobileNumber,
       IsActive: !!profile.IsActive,
       IsEmailVerified: !!profile.IsEmailVerified,
+      Status: profile.Status,
+      hasLogo: Boolean(profile.LogoFileName),
       CreatedAt: profile.CreatedAt,
     });
   } catch (err) {
     console.error('SUPPLIER GET PROFILE ERROR:', err);
     return res.status(500).json({ message: 'Server error.' });
+  }
+};
+
+// GET /api/supplier/logo
+exports.getLogo = async (req, res) => {
+  try {
+    const [[logo]] = await db.query(
+      'SELECT CompanyLogo, LogoFileType FROM supplier WHERE SupplierID = ?',
+      [req.user.id]
+    );
+
+    if (!logo || !logo.CompanyLogo) {
+      return res.status(404).json({ message: 'Company logo not found.' });
+    }
+
+    res.setHeader('Content-Type', logo.LogoFileType || 'image/png');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(logo.CompanyLogo);
+  } catch (err) {
+    console.error('SUPPLIER GET LOGO ERROR:', err);
+    return res.status(500).json({ message: 'Could not load company logo.' });
   }
 };
 
@@ -338,30 +382,78 @@ exports.verifyCipc = async (req, res) => {
 
 // POST /api/supplier/register
 exports.registerSupplier = async (req, res) => {
-  const { companyName, contactPerson, contactMobile, contactEmail, categories, deliveryAreas } = req.body;
+  const {
+    companyName,
+    contactPerson,
+    contactMobile,
+    contactEmail,
+    categories,
+    deliveryAreas,
+    logoBase64,
+    logoName,
+  } = req.body;
   const supplierId = req.user.id;
-  const conn = await db.getConnection();
+  let logo = null;
+  if (logoBase64) {
+    try {
+      logo = parseSupplierLogo(logoBase64);
+    } catch (error) {
+      return res.status(400).json({ message: error.message });
+    }
+  }
 
+  let conn;
   try {
+    conn = await db.getConnection();
     await conn.beginTransaction();
 
+    const updates = [
+      'CompanyName = ?',
+      'Name = ?',
+      'MobileNumber = ?',
+      'Email = ?',
+      'CategoriesJSON = ?',
+      'DeliveryAreasJSON = ?',
+    ];
+    const params = [
+      companyName,
+      contactPerson,
+      contactMobile,
+      contactEmail,
+      JSON.stringify(categories || []),
+      JSON.stringify(deliveryAreas || []),
+    ];
+
+    if (logo) {
+      updates.push('CompanyLogo = ?', 'LogoFileName = ?', 'LogoFileType = ?');
+      params.push(
+        logo.buffer,
+        typeof logoName === 'string' ? logoName.trim().slice(0, 255) : null,
+        logo.type
+      );
+    }
+
+    params.push(supplierId);
     await conn.query(
-      `UPDATE supplier 
-       SET CompanyName = ?, Name = ?, MobileNumber = ?, Email = ?, 
-           CategoriesJSON = ?, DeliveryAreasJSON = ?
-       WHERE SupplierID = ?`,
-      [companyName, contactPerson, contactMobile, contactEmail, JSON.stringify(categories || []), JSON.stringify(deliveryAreas || []), supplierId]
+      `UPDATE supplier SET ${updates.join(', ')} WHERE SupplierID = ?`,
+      params
     );
 
     await conn.commit();
     res.status(200).json({ message: "Application submitted successfully." });
 
   } catch (error) {
-    await conn.rollback();
+    if (conn) {
+      try {
+        await conn.rollback();
+      } catch (rollbackError) {
+        console.error('SUPPLIER REGISTRATION ROLLBACK ERROR:', rollbackError);
+      }
+    }
     console.error("REGISTRATION ERROR:", error);
     res.status(500).json({ message: "Failed to submit application." });
   } finally {
-    conn.release();
+    if (conn) conn.release();
   }
 };
 
@@ -489,6 +581,12 @@ exports.getNotifications = async (req, res) => {
       let frontendCategory = n.category;
       if (n.category === 'quotes') frontendCategory = 'orders'; 
       if (n.category === 'stock') frontendCategory = 'requests';
+      if (
+        n.category === 'system' &&
+        /^Supplier application (approved|rejected)$/i.test(n.title || '')
+      ) {
+        frontendCategory = 'application';
+      }
 
       return {
         ...n,

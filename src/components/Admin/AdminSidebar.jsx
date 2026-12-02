@@ -20,10 +20,54 @@ const ADMIN_NAV_ITEMS = [
 const AdminSidebar = () => {
   const [approvalCounts, setApprovalCounts] = useState(getAdminApprovalCounts);
 
-  useEffect(
-    () => subscribeToAdminApprovalChanges(() => setApprovalCounts(getAdminApprovalCounts())),
-    []
-  );
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshCounts = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        if (!token) return;
+
+        const [storesResponse, suppliersResponse] = await Promise.all([
+          fetch("http://localhost:5000/api/admin/stores", {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch("http://localhost:5000/api/admin/suppliers", {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ]);
+        const [stores, suppliers] = await Promise.all([
+          storesResponse.json(),
+          suppliersResponse.json(),
+        ]);
+        if (!storesResponse.ok || !suppliersResponse.ok) return;
+
+        const isPending = (item) =>
+          ["Pending", "Pending approval"].includes(String(item.status || ""));
+
+        if (!cancelled) {
+          setApprovalCounts({
+            stores: Array.isArray(stores) ? stores.filter(isPending).length : 0,
+            suppliers: Array.isArray(suppliers) ? suppliers.filter(isPending).length : 0,
+          });
+        }
+      } catch {
+        if (!cancelled) setApprovalCounts({ stores: 0, suppliers: 0 });
+      }
+    };
+
+    refreshCounts();
+    const intervalId = window.setInterval(refreshCounts, 30_000);
+    const unsubscribe = subscribeToAdminApprovalChanges(refreshCounts);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      unsubscribe();
+    };
+  }, []);
 
   return (
     <aside className="admin-sidebar">

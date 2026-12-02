@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
-  getUnreadStoreOwnerNotificationCount,
   STORE_OWNER_NOTIFICATIONS_CHANGED,
 } from "../../data/storeOwnerNotifications";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
@@ -23,7 +22,7 @@ const NAV_ITEMS = [
 
 const StoreOwnerSidebar = () => {
   const navigate = useNavigate();
-  const [notificationCount, setNotificationCount] = useState(getUnreadStoreOwnerNotificationCount);
+  const [notificationCount, setNotificationCount] = useState(0);
 
   const handleLogout = async () => {
     const token = localStorage.getItem("token");
@@ -52,13 +51,41 @@ const StoreOwnerSidebar = () => {
   };
 
   useEffect(() => {
-    const updateNotificationCount = () => {
-      setNotificationCount(getUnreadStoreOwnerNotificationCount());
+    let cancelled = false;
+    let fetching = false;
+
+    const updateNotificationCount = async () => {
+      if (fetching) return;
+      fetching = true;
+      try {
+        const token = localStorage.getItem("token");
+        if (!token) {
+          if (!cancelled) setNotificationCount(0);
+          return;
+        }
+        const response = await fetch("http://localhost:5000/api/notifications", {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const notifications = await response.json();
+        if (!response.ok || !Array.isArray(notifications)) return;
+        if (!cancelled) {
+          setNotificationCount(notifications.filter((item) => !item.IsRead).length);
+        }
+      } catch {
+        if (!cancelled) setNotificationCount(0);
+      } finally {
+        fetching = false;
+      }
     };
 
+    updateNotificationCount();
+    const intervalId = window.setInterval(updateNotificationCount, 30_000);
     window.addEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, updateNotificationCount);
     window.addEventListener("storage", updateNotificationCount);
     return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
       window.removeEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, updateNotificationCount);
       window.removeEventListener("storage", updateNotificationCount);
     };

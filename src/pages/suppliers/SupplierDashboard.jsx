@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
@@ -59,35 +59,91 @@ const formatDate = (iso) => {
   }
 };
 
+const readLogoAsDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error("Could not read the selected logo."));
+        return;
+      }
+      resolve(reader.result);
+    };
+    reader.onerror = () => reject(reader.error || new Error("Could not read the selected logo."));
+    reader.readAsDataURL(file);
+  });
+
 // --- APPROVED (post-login) DASHBOARD ---
 const SupplierApprovedDashboard = ({
+  companyName,
+  logoUrl,
+  logoError,
+  onLogoError,
   onOpenRequest,
   data,
   loading,
   error,
+  approvalStatusError,
+  showApprovalNotice,
+  onDismissApprovalNotice,
   onRetry,
 }) => {
   const stats = data?.stats;
   const recentQuotes = data?.recentQuotes ?? [];
+  const displayCompanyName = companyName || "Supplier";
 
   return (
     <main className="supplier-dashboard-main supplier-approved-dashboard">
       <header className="supplier-dashboard-header">
         <h1>Dashboard</h1>
         <div className="supplier-dashboard-account">
+          {logoError && (
+            <span className="supplier-visually-hidden" role="status">
+              {logoError}
+            </span>
+          )}
           <Link
             to="/supplier/company-profile"
             className="supplier-company-pill"
             aria-label="Company profile"
           >
-            <span className="supplier-company-initials" aria-hidden="true">
-              {localStorage.getItem("companyName")?.[0] || "S"}
-            </span>
-            <span>{localStorage.getItem("companyName") || "Supplier"}</span>
+            {logoUrl ? (
+              <img
+                className="supplier-company-logo-small"
+                src={logoUrl}
+                alt=""
+                onError={onLogoError}
+              />
+            ) : (
+              <span className="supplier-company-initials" aria-hidden="true">
+                {displayCompanyName[0] || "S"}
+              </span>
+            )}
+            <span>{displayCompanyName}</span>
           </Link>
           <SupplierUserMenu />
         </div>
       </header>
+
+      {showApprovalNotice && (
+        <p className="supplier-approved-notice" role="status">
+          Your supplier application has been approved.{" "}
+          <Link to="/supplier/notifications">View notification</Link>{" "}
+          <button
+            type="button"
+            className="supplier-dashboard-text-button"
+            onClick={onDismissApprovalNotice}
+          >
+            Dismiss
+          </button>
+        </p>
+      )}
+
+      {approvalStatusError && (
+        <p className="supplier-registration-notice" role="alert">
+          Could not refresh your approval status. We’ll retry automatically.
+        </p>
+      )}
 
       {loading && (
         <p className="supplier-approved-notice" role="status">
@@ -263,6 +319,7 @@ const SupplierDashboard = () => {
   const [showCompanyDetails, setShowCompanyDetails] = useState(false);
   const [logoFile, setLogoFile] = useState(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState("");
+  const [logoError, setLogoError] = useState("");
   const logoPreviewRef = useRef("");
   const [contactPerson, setContactPerson] = useState("");
   const [contactMobile, setContactMobile] = useState("");
@@ -284,10 +341,21 @@ const SupplierDashboard = () => {
   const [submittingApplication, setSubmittingApplication] = useState(false);
   const [companyDetailsErrors, setCompanyDetailsErrors] = useState({});
 
-  // Determine if they are approved based on user session (set during login)
   const [applicationApproved, setApplicationApproved] = useState(
     () => localStorage.getItem("supplierApplicationApproved") === "true"
   );
+  const [supplierStatus, setSupplierStatus] = useState("");
+  const [approvalStatusLoading, setApprovalStatusLoading] = useState(true);
+  const [approvalStatusResolved, setApprovalStatusResolved] = useState(false);
+  const [approvalStatusError, setApprovalStatusError] = useState("");
+  const [approvalCheckKey, setApprovalCheckKey] = useState(0);
+  const [showApprovalNotice, setShowApprovalNotice] = useState(false);
+  const [supplierCompanyName, setSupplierCompanyName] = useState(
+    () => localStorage.getItem("companyName") || "Supplier"
+  );
+  const [supplierHasLogo, setSupplierHasLogo] = useState(false);
+  const [companyLogoUrl, setCompanyLogoUrl] = useState("");
+  const [companyLogoError, setCompanyLogoError] = useState("");
 
   // --- dashboard data from API ---
   const [dashboard, setDashboard] = useState(null);
@@ -298,7 +366,113 @@ const SupplierDashboard = () => {
     if (logoPreviewRef.current) URL.revokeObjectURL(logoPreviewRef.current);
   }, []);
 
-  const loadDashboard = async () => {
+  useEffect(() => {
+    if (!supplierHasLogo) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let objectUrl = "";
+
+    const loadCompanyLogo = async () => {
+      try {
+        const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
+        if (!token) throw new Error("Please log in again to load the company logo.");
+
+        const response = await fetch(`${API_BASE}/api/supplier/logo?cb=${Date.now()}`, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.message || "Failed to load the company logo.");
+        }
+
+        objectUrl = URL.createObjectURL(await response.blob());
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+
+        setCompanyLogoUrl(objectUrl);
+        setCompanyLogoError("");
+      } catch (error) {
+        if (!cancelled) {
+          setCompanyLogoUrl("");
+          setCompanyLogoError(error.message || "Failed to load the company logo.");
+          console.error("Could not load supplier company logo:", error);
+        }
+      }
+    };
+
+    loadCompanyLogo();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [supplierHasLogo]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const syncApprovalStatus = async () => {
+      try {
+        const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
+        if (!token) throw new Error("Please log in again.");
+
+        const response = await fetch(
+          `${API_BASE}/api/supplier/profile?cb=${Date.now()}`,
+          {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        const profile = await response.json();
+        if (!response.ok) throw new Error(profile.message || "Failed to check supplier approval.");
+
+        const status = String(profile.Status || "").trim();
+        if (!status) throw new Error("The server did not return supplier approval status.");
+
+        const approved = status.toLowerCase() === "approved";
+        const companyName = String(profile.CompanyName || "").trim();
+        const wasApproved = localStorage.getItem("supplierApplicationApproved") === "true";
+
+        if (!cancelled) {
+          localStorage.setItem("supplierApplicationApproved", String(approved));
+          localStorage.setItem("companyName", companyName);
+          setSupplierStatus(status);
+          setSupplierCompanyName(companyName || "Supplier");
+          const hasLogo = Boolean(profile.hasLogo);
+          setSupplierHasLogo(hasLogo);
+          if (!hasLogo) {
+            setCompanyLogoUrl("");
+            setCompanyLogoError("");
+          }
+          setApplicationApproved(approved);
+          setApplicationSubmitted(status.toLowerCase() === "pending");
+          setShowApprovalNotice((current) => current || (approved && !wasApproved));
+          setApprovalStatusError("");
+          setApprovalStatusResolved(true);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setApprovalStatusError(error.message || "Failed to check supplier approval.");
+        }
+      } finally {
+        if (!cancelled) setApprovalStatusLoading(false);
+      }
+    };
+
+    syncApprovalStatus();
+    const intervalId = window.setInterval(syncApprovalStatus, 30_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [approvalCheckKey]);
+
+  const loadDashboard = useCallback(async () => {
     setDashLoading(true);
     setDashError("");
     try {
@@ -315,15 +489,26 @@ const SupplierDashboard = () => {
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || "Failed to load dashboard.");
       setDashboard(body);
+      const hasLogo = Boolean(body.supplier?.hasLogo);
+      setSupplierHasLogo(hasLogo);
+      if (!hasLogo) {
+        setCompanyLogoUrl("");
+        setCompanyLogoError("");
+      }
+      if (typeof body.supplier?.companyName === "string") {
+        const companyName = body.supplier.companyName.trim();
+        localStorage.setItem("companyName", companyName);
+        setSupplierCompanyName(companyName || "Supplier");
+      }
     } catch (err) {
       setDashError(err.message || "Failed to load dashboard.");
     } finally {
       setDashLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (!applicationApproved) return;
+    if (!approvalStatusResolved || !applicationApproved) return;
     let cancelled = false;
     const run = async () => {
       await Promise.resolve();
@@ -334,7 +519,7 @@ const SupplierDashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [applicationApproved]);
+  }, [applicationApproved, approvalStatusResolved, loadDashboard]);
 
   // --- REAL CIPC API CALL ---
   const handleVerifyCompany = async (event) => {
@@ -403,6 +588,18 @@ const SupplierDashboard = () => {
 
   const handleLogoChange = (event) => {
     const file = event.target.files?.[0] ?? null;
+    setLogoError("");
+    if (file && !["image/png", "image/jpeg"].includes(file.type)) {
+      setLogoError("Choose a PNG or JPG image.");
+      event.target.value = "";
+      return;
+    }
+    if (file && file.size > 2 * 1024 * 1024) {
+      setLogoError("The logo must be 2 MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+
     if (logoPreviewRef.current) URL.revokeObjectURL(logoPreviewRef.current);
     const previewUrl = file ? URL.createObjectURL(file) : "";
     logoPreviewRef.current = previewUrl;
@@ -448,6 +645,14 @@ const SupplierDashboard = () => {
     .map((word) => word[0])
     .join("")
     .toUpperCase();
+  const hasPendingApplication =
+    applicationSubmitted || supplierStatus.toLowerCase() === "pending";
+  const handleCompanyLogoError = () => {
+    if (companyLogoUrl) URL.revokeObjectURL(companyLogoUrl);
+    setCompanyLogoUrl("");
+    setCompanyLogoError("The company logo could not be displayed.");
+    console.error("The supplier company logo could not be displayed.");
+  };
 
   // --- REAL SUBMIT APPLICATION API CALL ---
   const handleSubmitApplication = async () => {
@@ -468,6 +673,10 @@ const SupplierDashboard = () => {
         postalAddress,
         province,
       };
+      if (logoFile) {
+        payload.logoBase64 = await readLogoAsDataUrl(logoFile);
+        payload.logoName = logoFile.name;
+      }
 
       const res = await fetch(`${API_BASE}/api/supplier/register`, {
         method: "POST",
@@ -482,6 +691,7 @@ const SupplierDashboard = () => {
       if (!res.ok) throw new Error(data.message || "Failed to submit application.");
 
       setApplicationSubmitted(true);
+      if (logoFile) setSupplierHasLogo(true);
       setShowApplicationReview(false);
       setShowCompanyDetails(false);
     } catch (err) {
@@ -493,8 +703,35 @@ const SupplierDashboard = () => {
 
   const handleBackToAccount = () => {
     closeVerification();
-    setApplicationApproved(true);
   };
+
+  if (!approvalStatusResolved) {
+    return (
+      <div className="supplier-dashboard-layout">
+        <SupplierSidebar />
+        <main className="supplier-dashboard-main">
+          {approvalStatusLoading ? (
+            <p role="status">Checking your supplier approval status...</p>
+          ) : (
+            <div role="alert">
+              <p>{approvalStatusError || "Could not verify your supplier approval status."}</p>
+              <button
+                type="button"
+                className="supplier-dashboard-text-button"
+                onClick={() => {
+                  setApprovalStatusLoading(true);
+                  setApprovalStatusError("");
+                  setApprovalCheckKey((current) => current + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="supplier-dashboard-layout">
@@ -502,9 +739,16 @@ const SupplierDashboard = () => {
 
       {applicationApproved ? (
         <SupplierApprovedDashboard
+          companyName={supplierCompanyName}
+          logoUrl={companyLogoUrl}
+          logoError={companyLogoError}
+          onLogoError={handleCompanyLogoError}
           data={dashboard}
           loading={dashLoading}
           error={dashError}
+          approvalStatusError={approvalStatusError}
+          showApprovalNotice={showApprovalNotice}
+          onDismissApprovalNotice={() => setShowApprovalNotice(false)}
           onRetry={loadDashboard}
           onOpenRequest={(requestId) => {
             const query = requestId
@@ -515,24 +759,43 @@ const SupplierDashboard = () => {
         />
       ) : (
         <main className="supplier-dashboard-main">
+          {approvalStatusError && (
+            <p className="supplier-registration-notice" role="alert">
+              Could not refresh your approval status. We’ll retry automatically.
+            </p>
+          )}
           <header className="supplier-dashboard-header">
             <h1>Welcome</h1>
             <div className="supplier-dashboard-account">
+              {companyLogoError && (
+                <span className="supplier-visually-hidden" role="status">
+                  {companyLogoError}
+                </span>
+              )}
               <Link
                 to="/supplier/company-profile"
                 className="supplier-company-pill"
               >
-                <span className="supplier-company-initials" aria-hidden="true">
-                  {localStorage.getItem("companyName")?.[0] || "S"}
-                </span>
-                <span>{localStorage.getItem("companyName") || "Supplier"}</span>
+                {companyLogoUrl ? (
+                  <img
+                    className="supplier-company-logo-small"
+                    src={companyLogoUrl}
+                    alt=""
+                    onError={handleCompanyLogoError}
+                  />
+                ) : (
+                  <span className="supplier-company-initials" aria-hidden="true">
+                    {supplierCompanyName[0] || "S"}
+                  </span>
+                )}
+                <span>{supplierCompanyName}</span>
               </Link>
               <SupplierUserMenu />
             </div>
           </header>
 
           <p className="supplier-registration-notice" role="status">
-            {applicationSubmitted
+            {hasPendingApplication
               ? "Your application is pending approval. You will be notified when it is approved."
               : "Your company is not registered yet. You cannot see demand requests until it is approved."}
           </p>
@@ -541,7 +804,7 @@ const SupplierDashboard = () => {
             className="supplier-register-card"
             aria-labelledby="supplier-register-title"
           >
-            {applicationSubmitted ? (
+            {hasPendingApplication ? (
               <>
                 <h2 id="supplier-register-title">Application submitted</h2>
                 <p className="supplier-register-description">
@@ -774,9 +1037,10 @@ const SupplierDashboard = () => {
                         </label>
                         <span className="supplier-logo-hint">
                           {logoFile
-                            ? `${logoFile.name} · preview only`
+                              ? `${logoFile.name} · ready to upload`
                             : "Logo not uploaded: initials will show"}
                         </span>
+                        {logoError && <span className="supplier-verification-error" role="alert">{logoError}</span>}
                       </div>
                     </div>
                     <dl className="supplier-review-details">
@@ -923,9 +1187,10 @@ const SupplierDashboard = () => {
                       </label>
                       <span className="supplier-logo-hint">
                         {logoFile
-                          ? `${logoFile.name} · preview only`
+                          ? `${logoFile.name} · ready to upload`
                           : "Company logo. PNG or JPG. Optional."}
                       </span>
+                      {logoError && <span className="supplier-verification-error" role="alert">{logoError}</span>}
                     </div>
                   </div>
 

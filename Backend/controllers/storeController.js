@@ -95,7 +95,14 @@ exports.getMyStores = async (req, res) => {
 
     if (role === 'OWNER') {
       const [stores] = await db.query(
-        "SELECT StoreID, StoreName, LogoFileName FROM Stores WHERE OwnerID = ? AND Status = 'Approved'",
+        `SELECT s.StoreID, s.StoreName, s.LogoFileName,
+                (SELECT COUNT(DISTINCT su.StaffID)
+                 FROM StoreUsers su
+                 WHERE su.StoreID = s.StoreID
+                   AND su.IsActive = TRUE
+                   AND su.Status = 'Active') AS staffCount
+         FROM Stores s
+         WHERE s.OwnerID = ? AND s.Status = 'Approved'`,
         [req.user.id]
       );
       return res.status(200).json(stores);
@@ -103,7 +110,12 @@ exports.getMyStores = async (req, res) => {
 
     if (role === 'STAFF') {
       const [stores] = await db.query(
-        `SELECT DISTINCT s.StoreID, s.StoreName, s.LogoFileName
+        `SELECT DISTINCT s.StoreID, s.StoreName, s.LogoFileName,
+                (SELECT COUNT(DISTINCT activeStaff.StaffID)
+                 FROM StoreUsers activeStaff
+                 WHERE activeStaff.StoreID = s.StoreID
+                   AND activeStaff.IsActive = TRUE
+                   AND activeStaff.Status = 'Active') AS staffCount
          FROM StoreUsers su
          JOIN Stores s ON s.StoreID = su.StoreID
          WHERE su.StaffID = ?
