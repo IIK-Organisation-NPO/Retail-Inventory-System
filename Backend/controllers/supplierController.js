@@ -1,7 +1,8 @@
+const fs = require('fs');
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const sendOTPEmail = require('../config/email');
-const cipcService = require('../services/cipcService'); // Make sure this path is correct
+const cipcService = require('../services/cipcService');
 const {
   validateSupplierProfileUpdate,
   validateCompanyProfileBody,
@@ -9,6 +10,15 @@ const {
 
 const generateOTP = () =>
   Math.floor(100000 + Math.random() * 900000).toString();
+
+// The supplier table's Status column defaults to 'Pending' for every new
+// account, so "never registered" is detected by RegistrationNumber being NULL.
+const deriveApprovalStatus = (row) => {
+  if (row.Status === 'Approved') return 'APPROVED';
+  if (row.Status === 'Suspended') return 'SUSPENDED';
+  if (row.Status === 'Rejected') return 'REJECTED';
+  return row.RegistrationNumber ? 'PENDING' : 'NOT_REGISTERED';
+};
 
 // GET /api/supplier/dashboard
 exports.getDashboard = async (req, res) => {
@@ -27,7 +37,8 @@ exports.getDashboard = async (req, res) => {
 
     const [[profile]] = await db.query(
       `SELECT SupplierID, CompanyName, Name, Surname, Email, MobileNumber,
-              IsActive, IsEmailVerified, CreatedAt
+              IsActive, IsEmailVerified, CreatedAt,
+              Status, RegistrationNumber
          FROM supplier
         WHERE SupplierID = ?`,
       [supplierId]
@@ -85,6 +96,8 @@ exports.getDashboard = async (req, res) => {
         isActive:        !!profile.IsActive,
         isEmailVerified: !!profile.IsEmailVerified,
         memberSince:     profile.CreatedAt,
+        approvalStatus:  deriveApprovalStatus(profile),
+        cipcNumber:      profile.RegistrationNumber,
       },
       stats: {
         totalQuotes:    Number(quoteStats.totalQuotes)    || 0,
@@ -512,161 +525,337 @@ exports.updateCompanyProfile = async (req, res) => {
 };
 
 // ------------------------------------------------------------------
-// NEW: CIPC Verification & Registration
+// Company registration: CIPC lookup -> company details -> IIK approval
 // ------------------------------------------------------------------
 
-// POST /api/supplier/verify-cipc
-exports.verifyCipc = async (req, res) => {
-  const { cipcNumber } = req.body;
+const PRODUCT_CATEGORIES = [
+  'Groceries',
+  'Drinks',
+  'Snacks',
+  'Household',
+  'Toiletries',
+  'Stationery',
+  'Agriculture',
+  'Hardware',
+];
 
-  if (!cipcNumber || !cipcService.isValidRegNumber(cipcNumber)) {
-    return res.status(400).json({ 
-      message: "Invalid CIPC format. Use YYYY/NNNNNN/NN (e.g. 2015/123456/07)." 
-    });
+const PROVINCES = [
+  'Eastern Cape',
+  'Free State',
+  'Gauteng',
+  'KwaZulu-Natal',
+  'Limpopo',
+  'Mpumalanga',
+  'Northern Cape',
+  'North West',
+  'Western Cape',
+];
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Every CIPC-number problem is returned as errors.cipcNumber so the frontend
+// can show it in red under the field.
+const failure = (status, message) => ({
+  status,
+  message,
+  errors: { cipcNumber: message },
+});
+
+const sendFailure = (res, f) =>
+  res.status(f.status).json({ message: f.message, errors: f.errors });
+
+const checkCipcFormat = (cipcNumber) => {
+  if (!cipcNumber) return failure(400, 'Enter your CIPC registration number.');
+  if (!cipcService.isValidRegNumber(cipcNumber)) {
+    return failure(400, 'Enter the CIPC number in the format YYYY/NNNNNN/NN.');
+  }
+  return null;
+};
+
+// Returns null when this supplier may register, otherwise a failure object.
+const checkCanRegister = async (supplierId) => {
+  const [[current]] = await db.query(
+    'SELECT Status, RegistrationNumber FROM supplier WHERE SupplierID = ?',
+    [supplierId]
+  );
+  if (!current) return { status: 404, message: 'Supplier profile not found.' };
+
+  const state = deriveApprovalStatus(current);
+  if (state === 'APPROVED') {
+    return failure(409, 'Your company is already approved.');
+  }
+  if (state === 'PENDING') {
+    return failure(409, 'Your application is already waiting for approval.');
+  }
+  if (state === 'SUSPENDED') {
+    return failure(403, 'Your account is suspended. Contact IIK.');
+  }
+  return null; // NOT_REGISTERED and REJECTED may (re)submit
+};
+
+// Looks the number up and applies the registration rules.
+// Returns { company } or { failure }.
+const resolveCompany = async (cipcNumber, supplierId) => {
+  let company;
+  try {
+    company = await cipcService.lookupCompany(cipcNumber);
+  } catch (err) {
+    console.error('SUPPLIER CIPC LOOKUP ERROR:', err);
+    return {
+      failure: failure(
+        502,
+        'We could not check CIPC right now. Please try again shortly.'
+      ),
+    };
   }
 
-  try {
-    const company = await cipcService.lookupCompany(cipcNumber);
+  if (!company) {
+    return {
+      failure: failure(404, 'No company found with that registration number.'),
+    };
+  }
 
-    if (!company) {
-      return res.status(404).json({ 
-        message: "Company not found in CIPC registry." 
-      });
+  if (String(company.status).trim().toLowerCase() !== 'in business') {
+    return {
+      failure: failure(
+        400,
+        `CIPC lists this company as "${company.status}". Only companies that are in business can register.`
+      ),
+    };
+  }
+
+  const [taken] = await db.query(
+    'SELECT SupplierID FROM supplier WHERE RegistrationNumber = ? AND SupplierID <> ?',
+    [cipcNumber, supplierId]
+  );
+  if (taken.length > 0) {
+    return {
+      failure: failure(
+        409,
+        'This CIPC number is already registered by another supplier.'
+      ),
+    };
+  }
+
+  return { company };
+};
+
+// POST /api/supplier/verify-cipc   body: { cipcNumber }
+exports.verifyCipc = async (req, res) => {
+  try {
+    const supplierId = req.user.id;
+    const cipcNumber = String((req.body && req.body.cipcNumber) || '').trim();
+
+    const blocked =
+      checkCipcFormat(cipcNumber) || (await checkCanRegister(supplierId));
+    if (blocked) return sendFailure(res, blocked);
+
+    const result = await resolveCompany(cipcNumber, supplierId);
+    if (result.failure) return sendFailure(res, result.failure);
+
+    const { company } = result;
+    return res.status(200).json({
+      registrationNumber: cipcNumber,
+      companyName: company.companyName,
+      companyType: company.companyType || null,
+      registrationDate: company.registrationDate || null,
+      status: company.status,
+      address: company.address || null,
+      source: company.source, // 'mock' or 'live'
+    });
+  } catch (err) {
+    console.error('SUPPLIER VERIFY CIPC ERROR:', err);
+    return res.status(500).json({ message: 'Failed to verify CIPC number.' });
+  }
+};
+
+const parseStringArray = (raw) => {
+  if (Array.isArray(raw)) return raw.map((v) => String(v));
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((v) => String(v)) : null;
+  } catch {
+    return null;
+  }
+};
+
+const validateRegistrationDetails = (body, company) => {
+  const errors = {};
+
+  const contactPerson = String(body.contactPerson || '').trim();
+  if (!contactPerson) errors.contactPerson = 'Enter the contact person’s name.';
+  else if (contactPerson.length > 100) {
+    errors.contactPerson = 'Contact person must be 100 characters or fewer.';
+  }
+
+  const contactMobile = String(body.contactMobile || '').replace(/[\s-]/g, '');
+  if (!contactMobile) errors.contactMobile = 'Enter a contact mobile number.';
+  else if (!/^\+?\d{9,15}$/.test(contactMobile)) {
+    errors.contactMobile = 'Enter a valid mobile number.';
+  }
+
+  const contactEmail = String(body.contactEmail || '').trim();
+  if (!contactEmail) errors.contactEmail = 'Enter a contact email address.';
+  else if (!EMAIL_PATTERN.test(contactEmail) || contactEmail.length > 100) {
+    errors.contactEmail = 'Enter a valid email address.';
+  }
+
+  const website = String(body.website || '').trim();
+  if (website) {
+    let validUrl = false;
+    try {
+      const url = new URL(website);
+      validUrl = url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+      validUrl = false;
+    }
+    if (!validUrl || website.length > 100) {
+      errors.website =
+        'Enter a full web address starting with http:// or https://';
+    }
+  }
+
+  const categories = parseStringArray(body.categories);
+  if (!categories || categories.length === 0) {
+    errors.categories = 'Choose at least one product category.';
+  } else if (categories.some((c) => !PRODUCT_CATEGORIES.includes(c))) {
+    errors.categories = 'One of the product categories is not valid.';
+  }
+
+  let deliveryAreas = parseStringArray(body.deliveryAreas);
+  if (!deliveryAreas || deliveryAreas.length === 0) {
+    errors.deliveryAreas = 'Add at least one delivery area.';
+  } else {
+    deliveryAreas = [...new Set(deliveryAreas.map((a) => a.trim()).filter(Boolean))];
+    if (deliveryAreas.length === 0) {
+      errors.deliveryAreas = 'Add at least one delivery area.';
+    } else if (deliveryAreas.length > 30 || deliveryAreas.some((a) => a.length > 50)) {
+      errors.deliveryAreas =
+        'Use up to 30 delivery areas of 50 characters or fewer.';
+    }
+  }
+
+  const sameAsRegistered =
+    body.sameRegisteredAddress === true || body.sameRegisteredAddress === 'true';
+  const businessAddress = sameAsRegistered
+    ? String(company.address || '').trim()
+    : String(body.businessAddress || '').trim();
+  if (!businessAddress) {
+    errors.businessAddress = sameAsRegistered
+      ? 'CIPC did not return a registered address. Enter the business address.'
+      : 'Enter the business address.';
+  } else if (businessAddress.length > 255) {
+    errors.businessAddress = 'Business address must be 255 characters or fewer.';
+  }
+
+  const postalAddress = String(body.postalAddress || '').trim();
+  if (postalAddress.length > 255) {
+    errors.postalAddress = 'Postal address must be 255 characters or fewer.';
+  }
+
+  const province = String(body.province || '').trim();
+  if (!PROVINCES.includes(province)) errors.province = 'Select a province.';
+
+  return {
+    errors,
+    cleaned: {
+      contactPerson,
+      contactMobile,
+      contactEmail,
+      website: website || null,
+      categories,
+      deliveryAreas,
+      businessAddress,
+      postalAddress: postalAddress || null,
+      province,
+    },
+  };
+};
+
+const removeUpload = (file) => {
+  if (file && file.path) fs.unlink(file.path, () => {});
+};
+
+// POST /api/supplier/register   (multipart/form-data)
+exports.registerSupplier = async (req, res) => {
+  try {
+    const supplierId = req.user.id;
+    const body = req.body || {};
+    const cipcNumber = String(body.cipcNumber || '').trim();
+
+    const blocked =
+      checkCipcFormat(cipcNumber) || (await checkCanRegister(supplierId));
+    if (blocked) {
+      removeUpload(req.file);
+      return sendFailure(res, blocked);
     }
 
-    res.status(200).json({
-      companyName: company.companyName,
-      companyType: "Private Company",
-      registrationDate: "Unknown",
-      status: company.status,
-      address: company.address,
-    });
-  } catch (error) {
-    console.error("CIPC LOOKUP ERROR:", error);
-    res.status(500).json({ message: "Failed to verify CIPC number." });
-  }
-};
+    // The company data is fetched again here: the server never trusts
+    // company details sent by the browser.
+    const result = await resolveCompany(cipcNumber, supplierId);
+    if (result.failure) {
+      removeUpload(req.file);
+      return sendFailure(res, result.failure);
+    }
+    const { company } = result;
 
-// POST /api/supplier/register
-exports.registerSupplier = async (req, res) => {
-  const { 
-    cipcNumber, companyName, contactPerson, contactMobile, contactEmail, 
-    website, categories, deliveryAreas, businessAddress, postalAddress, province 
-  } = req.body;
-
-  const supplierId = req.user.id;
-  const conn = await db.getConnection();
-
-  try {
-    await conn.beginTransaction();
-
-    // 1. Update main profile (Assuming you have these columns. If not, add them).
-    // We save categories/areas into the JSON columns based on your existing code.
-    await conn.query(
-      `UPDATE supplier 
-       SET CompanyName = ?, ContactPerson = ?, MobileNumber = ?, Email = ?, 
-           Website = ?, BusinessAddress = ?, PostalAddress = ?, Province = ?, 
-           CipcNumber = ?, Status = 'Pending',
-           CategoriesJSON = ?, DeliveryAreasJSON = ?
-       WHERE SupplierID = ?`,
-      [companyName, contactPerson, contactMobile, contactEmail, website, 
-       businessAddress, postalAddress, province, cipcNumber, 
-       JSON.stringify(categories), JSON.stringify(deliveryAreas), supplierId]
-    );
-
-    await conn.commit();
-    res.status(200).json({ message: "Application submitted successfully." });
-
-  } catch (error) {
-    await conn.rollback();
-    console.error("REGISTRATION ERROR:", error);
-    res.status(500).json({ message: "Failed to submit application." });
-  } finally {
-    conn.release();
-  }
-};
-
-// ... (Keep all your existing functions above this line: getDashboard, getProfile, updateProfile, etc.) ...
-
-// ------------------------------------------------------------------
-// NEW: CIPC Verification & Registration (Using ONLY existing DB columns)
-// ------------------------------------------------------------------
-
-// POST /api/supplier/verify-cipc
-exports.verifyCipc = async (req, res) => {
-  const { cipcNumber } = req.body;
-
-  if (!cipcNumber || !cipcService.isValidRegNumber(cipcNumber)) {
-    return res.status(400).json({ 
-      message: "Invalid CIPC format. Use YYYY/NNNNNN/NN (e.g. 2015/123456/07)." 
-    });
-  }
-
-  try {
-    const company = await cipcService.lookupCompany(cipcNumber);
-
-    if (!company) {
-      return res.status(404).json({ 
-        message: "Company not found in CIPC registry." 
-      });
+    const { errors, cleaned } = validateRegistrationDetails(body, company);
+    if (Object.keys(errors).length > 0) {
+      removeUpload(req.file);
+      return res.status(400).json({ message: 'Validation failed.', errors });
     }
 
-    res.status(200).json({
-      companyName: company.companyName,
-      companyType: "Private Company",
-      registrationDate: "Unknown",
-      status: company.status,
-      address: company.address,
-    });
-  } catch (error) {
-    console.error("CIPC LOOKUP ERROR:", error);
-    res.status(500).json({ message: "Failed to verify CIPC number." });
-  }
-};
+    const logoUrl = req.file
+      ? `/uploads/supplier-logos/${req.file.filename}`
+      : null;
 
-// POST /api/supplier/register
-exports.registerSupplier = async (req, res) => {
-  const { 
-    companyName, contactPerson, contactMobile, contactEmail, 
-    categories, deliveryAreas 
-  } = req.body;
-
-  const supplierId = req.user.id;
-  const conn = await db.getConnection();
-
-  try {
-    await conn.beginTransaction();
-
-    // We only update columns that actually exist in your current database.
-    // We save the categories and areas into the existing JSON columns.
-    await conn.query(
-      `UPDATE supplier 
-       SET CompanyName = ?, 
-           Name = ?, 
-           MobileNumber = ?, 
-           Email = ?, 
-           CategoriesJSON = ?, 
-           DeliveryAreasJSON = ?
-       WHERE SupplierID = ?`,
+    await db.query(
+      `UPDATE supplier
+          SET RegistrationNumber = ?,
+              CompanyType        = ?,
+              RegistrationDate   = ?,
+              CipcStatus         = ?,
+              RegisteredAddress  = ?,
+              ContactPerson      = ?,
+              ContactMobile      = ?,
+              ContactEmail       = ?,
+              Website            = ?,
+              BusinessAddress    = ?,
+              PostalAddress      = ?,
+              Province           = ?,
+              CategoriesJSON     = ?,
+              DeliveryAreasJSON  = ?,
+              LogoUrl            = COALESCE(?, LogoUrl),
+              Status             = 'Pending'
+        WHERE SupplierID = ?`,
       [
-        companyName, 
-        contactPerson, 
-        contactMobile, 
-        contactEmail, 
-        JSON.stringify(categories || []), 
-        JSON.stringify(deliveryAreas || []), 
-        supplierId
+        cipcNumber,
+        company.companyType || null,
+        company.registrationDate || null,
+        company.status,
+        company.address || null,
+        cleaned.contactPerson,
+        cleaned.contactMobile,
+        cleaned.contactEmail,
+        cleaned.website,
+        cleaned.businessAddress,
+        cleaned.postalAddress,
+        cleaned.province,
+        JSON.stringify(cleaned.categories),
+        JSON.stringify(cleaned.deliveryAreas),
+        logoUrl,
+        supplierId,
       ]
     );
 
-    await conn.commit();
-    res.status(200).json({ message: "Application submitted successfully." });
-
-  } catch (error) {
-    await conn.rollback();
-    console.error("REGISTRATION ERROR:", error);
-    res.status(500).json({ message: "Failed to submit application." });
-  } finally {
-    conn.release();
+    return res.status(200).json({
+      message: 'Application submitted. IIK will review it.',
+      approvalStatus: 'PENDING',
+      cipcNumber,
+    });
+  } catch (err) {
+    removeUpload(req.file);
+    console.error('SUPPLIER REGISTER ERROR:', err);
+    return res.status(500).json({ message: 'Failed to submit application.' });
   }
 };

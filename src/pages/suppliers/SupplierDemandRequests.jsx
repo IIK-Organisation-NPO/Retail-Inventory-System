@@ -1,62 +1,84 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierDemandRequests.css";
 
-const DEMAND_REQUESTS = [
-  {
-    id: "coca-cola-500",
-    product: "Coca-Cola 500ml",
-    category: "Groceries",
-    units: 72,
-    demand: "72 units",
-    stores: 2,
-    closes: "Sun 22 Nov",
-    closesOn: "2026-11-22",
-    area: "Msunduzi",
-    status: "New",
-  },
-  {
-    id: "ace-maize-meal-25",
-    product: "Ace Maize Meal 2.5kg",
-    category: "Drinks",
-    units: 100,
-    demand: "100 units",
-    stores: 3,
-    closes: "Fri 20 Nov",
-    closesOn: "2026-11-20",
-    area: "Mkhambathini",
-    status: "Quote submitted",
-    quote: {
-      unitPrice: "52.00",
-      quantity: "100",
-      minimumOrder: "30",
-      deliveryDate: "2026-11-27",
-    },
-  },
-  {
-    id: "sunflower-oil-5l",
-    product: "Sunflower oil 5L",
-    category: "Groceries",
-    units: 60,
-    demand: "60 L",
-    stores: 4,
-    closes: "Wed 25 Nov",
-    closesOn: "2026-11-25",
-    area: "uMngeni",
-    status: "New",
-  },
-];
+const API_BASE = "http://localhost:5000";
 
-const INITIAL_QUOTE = {
-  unitPrice: "18.50",
-  quantity: "72",
-  deliveryDate: "2026-11-27",
-  minimumOrder: "30",
+const EMPTY_QUOTE = {
+  unitPrice: "",
+  quantity: "",
+  deliveryDate: "",
+  minimumOrder: "",
   notes: "",
-  confirmed: true,
+  confirmed: false,
 };
+
+const apiRequest = async (path = "", options = {}) => {
+  const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
+  const res = await fetch(`${API_BASE}/api/supplier/demand-requests${path}`, {
+    ...options,
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(body.message || `Request failed (${res.status}).`);
+    error.fields = body.errors || {};
+    throw error;
+  }
+  return body;
+};
+
+const formatDate = (value) =>
+  value
+    ? new Date(`${value}T00:00:00`).toLocaleDateString("en-GB", {
+        day: "2-digit", month: "short", year: "numeric",
+      })
+    : "—";
+
+const tomorrow = () => {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+
+// Returns { field: message }. The server checks the same rules again.
+const validateQuote = (form, available) => {
+  const errors = {};
+  const price = String(form.unitPrice).trim();
+  const quantity = Number(form.quantity);
+  const minimum = Number(form.minimumOrder);
+  const quantityOk = Number.isInteger(quantity) && quantity >= 1 && quantity <= available;
+
+  if (!price) errors.unitPrice = "Enter a unit price.";
+  else if (!(Number(price) >= 0.01)) errors.unitPrice = "Unit price must be at least R0.01.";
+  else if (!/^\d+(\.\d{1,2})?$/.test(price)) errors.unitPrice = "Use no more than 2 decimal places.";
+  else if (quantityOk && Number(price) * quantity > 99999999.99) errors.unitPrice = "The total is too large.";
+
+  if (!form.quantity) errors.quantity = "Enter the quantity you can supply.";
+  else if (!quantityOk) errors.quantity = `Enter a whole number from 1 to ${available}.`;
+
+  if (!form.deliveryDate) errors.deliveryDate = "Choose a delivery date.";
+  else if (form.deliveryDate < tomorrow()) errors.deliveryDate = "Choose a delivery date after today.";
+
+  if (!form.minimumOrder) errors.minimumOrder = "Enter a minimum order quantity.";
+  else if (!Number.isInteger(minimum) || minimum < 1) errors.minimumOrder = "Enter a whole number of 1 or more.";
+  else if (quantityOk && minimum > quantity) errors.minimumOrder = "Cannot be more than the quantity you can supply.";
+
+  if (form.notes.trim().length > 500) errors.notes = "Notes must be 500 characters or fewer.";
+  if (!form.confirmed) errors.confirmed = "Tick the box to confirm you can supply this.";
+
+  return errors;
+};
+
+const errorBorder = (message) => (message ? { borderColor: "#b00020" } : undefined);
+
+const quoteLabel = (request) => (request.quote ? "Quote submitted" : "New");
+
+const FieldError = ({ message }) =>
+  message ? <span role="alert" style={{ color: "#b00020", fontSize: "0.875rem" }}>{message}</span> : null;
 
 const formatRand = (value) => `R${Number(value).toLocaleString("en-US", {
   minimumFractionDigits: 2,
@@ -65,40 +87,63 @@ const formatRand = (value) => `R${Number(value).toLocaleString("en-US", {
 
 const SupplierDemandRequests = () => {
   const [statusFilter, setStatusFilter] = useState("All");
-  const [categoryFilter, setCategoryFilter] = useState("All my categories");
-  const [sortOrder, setSortOrder] = useState("Closing soonest");
+  const [categoryFilter, setCategoryFilter] = useState("All categories");
+  const [sortOrder, setSortOrder] = useState("Newest first");
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedRequest = DEMAND_REQUESTS.find((request) => request.id === searchParams.get("request")) ?? null;
-  const [quoteForm, setQuoteForm] = useState(INITIAL_QUOTE);
-  const [submittedQuotes, setSubmittedQuotes] = useState(
-    Object.fromEntries(DEMAND_REQUESTS.filter((request) => request.quote).map((request) => [request.id, request.quote]))
-  );
+  const [data, setData] = useState({ companyName: "", requests: [] });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [quoteForm, setQuoteForm] = useState(EMPTY_QUOTE);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [submitError, setSubmitError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
   const [showSubmissionConfirmation, setShowSubmissionConfirmation] = useState(false);
 
-  const visibleRequests = DEMAND_REQUESTS
-    .filter((request) => {
-      const currentStatus = submittedQuotes[request.id] ? "Quote submitted" : "New";
-      return statusFilter === "All" || currentStatus === statusFilter;
-    })
-    .filter((request) => categoryFilter === "All my categories" || request.category === categoryFilter)
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest()
+      .then((body) => { if (!cancelled) setData(body); })
+      .catch((err) => { if (!cancelled) setLoadError(err.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const reload = async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      setData(await apiRequest());
+    } catch (err) {
+      setLoadError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const { requests, companyName } = data;
+  const selectedRequest =
+    requests.find((request) => String(request.id) === searchParams.get("request")) ?? null;
+  const categories = [...new Set(requests.map((request) => request.category))].sort();
+
+  const visibleRequests = requests
+    .filter((request) => statusFilter === "All" || quoteLabel(request) === statusFilter)
+    .filter((request) => categoryFilter === "All categories" || request.category === categoryFilter)
     .slice()
-    .sort((left, right) => {
-      if (sortOrder === "Highest demand") return right.units - left.units;
-      return DEMAND_REQUESTS.findIndex((request) => request.id === left.id) -
-        DEMAND_REQUESTS.findIndex((request) => request.id === right.id);
-    });
+    .sort((left, right) => (sortOrder === "Highest demand" ? right.units - left.units : 0));
 
   const openRequest = (request) => {
-    setSearchParams({ request: request.id });
+    setSearchParams({ request: String(request.id) });
     setShowSubmissionConfirmation(false);
   };
 
   const openQuotationForm = () => {
     setQuoteForm({
-      ...INITIAL_QUOTE,
+      ...EMPTY_QUOTE,
       quantity: String(selectedRequest.units),
     });
+    setFieldErrors({});
+    setSubmitError("");
     setShowSubmissionConfirmation(false);
     setIsQuoteModalOpen(true);
   };
@@ -113,21 +158,38 @@ const SupplierDemandRequests = () => {
     setSearchParams({}, { replace: true });
   };
 
-  const handleQuoteSubmit = (event) => {
+  const handleQuoteSubmit = async (event) => {
     event.preventDefault();
-    const submittedQuote = { ...quoteForm };
-    setSubmittedQuotes((current) => ({ ...current, [selectedRequest.id]: submittedQuote }));
-    setShowSubmissionConfirmation(true);
+    if (submitting) return;
+    setSubmitError("");
+    const found = validateQuote(quoteForm, selectedRequest.units);
+    setFieldErrors(found);
+    if (Object.keys(found).length > 0) return;
+    setSubmitting(true);
+    try {
+      await apiRequest(`/${selectedRequest.id}/quotes`, {
+        method: "POST",
+        body: JSON.stringify(quoteForm),
+      });
+      setShowSubmissionConfirmation(true);
+      await reload();
+    } catch (err) {
+      setFieldErrors(err.fields || {});
+      setSubmitError(Object.keys(err.fields || {}).length ? "Check the fields marked in red." : err.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const updateQuoteField = (field, value) => {
     setQuoteForm((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => ({ ...current, [field]: undefined }));
   };
 
-  const quotedDetails = selectedRequest ? submittedQuotes[selectedRequest.id] : null;
-  const totalIfAccepted = selectedRequest
-    ? formatRand(Number(quoteForm.unitPrice || 0) * selectedRequest.units)
-    : "";
+  const quotedDetails = selectedRequest?.quote ?? null;
+  const totalIfAccepted = formatRand(
+    Number(quoteForm.unitPrice || 0) * Number(quoteForm.quantity || 0)
+  );
 
   return (
     <div className="supplier-demand-layout">
@@ -140,16 +202,23 @@ const SupplierDemandRequests = () => {
             <Link
               to="/supplier/company-profile"
               className="supplier-demand-company-pill"
-              aria-label="Tiger Brands Ltd company profile"
+              aria-label="Company profile"
             >
-              <span className="supplier-demand-company-initials" aria-hidden="true">TB</span>
-              <span>Tiger Brands Ltd</span>
+              <span className="supplier-demand-company-initials" aria-hidden="true">{companyName?.[0]?.toUpperCase() || "S"}</span>
+              <span>{companyName || "Supplier"}</span>
             </Link>
             <SupplierUserMenu />
           </div>
         </header>
 
-        {selectedRequest ? (
+        {loading && requests.length === 0 ? (
+          <p role="status">Loading demand requests…</p>
+        ) : loadError ? (
+          <div role="alert">
+            <p>{loadError}</p>
+            <button type="button" className="supplier-demand-primary-button" onClick={reload}>Retry</button>
+          </div>
+        ) : selectedRequest ? (
           <section className="supplier-request-detail" aria-label={`${selectedRequest.product} demand details`}>
             <button
               type="button"
@@ -160,27 +229,15 @@ const SupplierDemandRequests = () => {
             </button>
 
             <div className="supplier-request-stats">
-              <article><span>Combined demand</span><strong>{selectedRequest.demand}</strong></article>
-              <article><span>Stores</span><strong>{selectedRequest.stores}</strong></article>
-              <article><span>Quotes close</span><strong>{selectedRequest.closes}</strong></article>
-              <article><span>Delivery area</span><strong>{selectedRequest.area}</strong></article>
+              <article><span>Combined demand</span><strong>{selectedRequest.units} {selectedRequest.unit}</strong></article>
+              <article><span>Category</span><strong>{selectedRequest.category}</strong></article>
+              <article><span>Posted</span><strong>{formatDate(selectedRequest.postedOn)}</strong></article>
             </div>
 
             <div className="supplier-request-detail-panels">
               <section className="supplier-demand-card">
                 <h2>Demand by area</h2>
-                <table className="supplier-demand-table">
-                  <thead>
-                    <tr><th scope="col">Area</th><th scope="col">Stores</th><th scope="col">Units</th></tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>{selectedRequest.area}, KwaZulu-Natal</td>
-                      <td>{selectedRequest.stores}</td>
-                      <td>{selectedRequest.units}</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <p>The store and area breakdown is not recorded for this request yet.</p>
               </section>
 
               <section className="supplier-demand-card supplier-your-quotation">
@@ -191,7 +248,9 @@ const SupplierDemandRequests = () => {
                     <dl className="supplier-quote-summary">
                       <div><dt>Unit price</dt><dd>{formatRand(quotedDetails.unitPrice)}</dd></div>
                       <div><dt>Quantity</dt><dd>{quotedDetails.quantity}</dd></div>
-                      <div><dt>Status</dt><dd>Quote submitted</dd></div>
+                      <div><dt>Total</dt><dd>{formatRand(quotedDetails.total)}</dd></div>
+                      <div><dt>Delivery date</dt><dd>{formatDate(quotedDetails.deliveryDate)}</dd></div>
+                      <div><dt>Status</dt><dd>{quotedDetails.status}</dd></div>
                     </dl>
                   </>
                 ) : (
@@ -228,15 +287,14 @@ const SupplierDemandRequests = () => {
               <label>
                 <span className="supplier-visually-hidden">Product category</span>
                 <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
-                  <option>All my categories</option>
-                  <option>Groceries</option>
-                  <option>Drinks</option>
+                  <option>All categories</option>
+                  {categories.map((name) => <option key={name}>{name}</option>)}
                 </select>
               </label>
               <label>
                 <span className="supplier-visually-hidden">Sort demand requests</span>
                 <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
-                  <option>Closing soonest</option>
+                  <option>Newest first</option>
                   <option>Highest demand</option>
                 </select>
               </label>
@@ -252,21 +310,21 @@ const SupplierDemandRequests = () => {
                       <th scope="col">Category</th>
                       <th scope="col">Combined demand</th>
                       <th scope="col">Stores</th>
-                      <th scope="col">Closes</th>
+                      <th scope="col">Posted</th>
                       <th scope="col">Status</th>
                       <th scope="col"><span className="supplier-visually-hidden">Action</span></th>
                     </tr>
                   </thead>
                   <tbody>
                     {visibleRequests.map((request) => {
-                      const hasQuote = Boolean(submittedQuotes[request.id]);
+                      const hasQuote = Boolean(request.quote);
                       return (
                         <tr key={request.id}>
                           <td>{request.product}</td>
                           <td>{request.category}</td>
-                          <td>{request.demand}</td>
-                          <td>{request.stores}</td>
-                          <td>{request.closes}</td>
+                          <td>{request.units} {request.unit}</td>
+                          <td>—</td>
+                          <td>{formatDate(request.postedOn)}</td>
                           <td>
                             <span className={`supplier-demand-status${hasQuote ? "" : " new"}`}>
                               {hasQuote ? "Quote submitted" : "New"}
@@ -281,7 +339,7 @@ const SupplierDemandRequests = () => {
                       );
                     })}
                     {visibleRequests.length === 0 && (
-                      <tr><td className="supplier-demand-empty" colSpan="7">No requests match these filters.</td></tr>
+                      <tr><td className="supplier-demand-empty" colSpan="7">{requests.length === 0 ? "No open demand requests yet." : "No requests match these filters."}</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -314,21 +372,14 @@ const SupplierDemandRequests = () => {
 
             {showSubmissionConfirmation ? (
               <div className="supplier-quotation-success">
-                <p>Each store will see its own share of your quotation. You will be told when stores accept.</p>
+                <p>Your quotation has been saved.</p>
                 <dl className="supplier-quote-summary">
                   <div><dt>Product</dt><dd>{selectedRequest.product}</dd></div>
                   <div><dt>Unit price</dt><dd>{formatRand(quoteForm.unitPrice)}</dd></div>
                   <div><dt>Quantity</dt><dd>{quoteForm.quantity}</dd></div>
                   <div><dt>Minimum order</dt><dd>{quoteForm.minimumOrder} units</dd></div>
-                  <div><dt>Total if all accepted</dt><dd>{totalIfAccepted}</dd></div>
-                  <div>
-                    <dt>Delivery date</dt>
-                    <dd>{new Date(`${quoteForm.deliveryDate}T00:00:00`).toLocaleDateString("en-GB", {
-                      day: "2-digit",
-                      month: "short",
-                      year: "numeric",
-                    })}</dd>
-                  </div>
+                  <div><dt>Total</dt><dd>{totalIfAccepted}</dd></div>
+                  <div><dt>Delivery date</dt><dd>{formatDate(quoteForm.deliveryDate)}</dd></div>
                 </dl>
                 <span className="supplier-demand-status">Submitted</span>
                 <button type="button" className="supplier-demand-primary-button" onClick={returnToRequests}>
@@ -336,10 +387,10 @@ const SupplierDemandRequests = () => {
                 </button>
               </div>
             ) : (
-              <form className="supplier-quotation-form" onSubmit={handleQuoteSubmit}>
+              <form className="supplier-quotation-form" onSubmit={handleQuoteSubmit} noValidate>
                 <div className="supplier-quotation-product">
                   <strong>{selectedRequest.product}</strong>
-                  <span>Combined demand: {selectedRequest.demand}</span>
+                  <span>Combined demand: {selectedRequest.units} {selectedRequest.unit}</span>
                 </div>
 
                 <div className="supplier-quotation-fields">
@@ -350,9 +401,12 @@ const SupplierDemandRequests = () => {
                       min="0.01"
                       step="0.01"
                       value={quoteForm.unitPrice}
+                      style={errorBorder(fieldErrors.unitPrice)}
+                      aria-invalid={Boolean(fieldErrors.unitPrice)}
                       onChange={(event) => updateQuoteField("unitPrice", event.target.value)}
                       required
                     />
+                    <FieldError message={fieldErrors.unitPrice} />
                   </label>
                   <label>
                     Quantity you can supply *
@@ -362,19 +416,25 @@ const SupplierDemandRequests = () => {
                       max={selectedRequest.units}
                       step="1"
                       value={quoteForm.quantity}
+                      style={errorBorder(fieldErrors.quantity)}
+                      aria-invalid={Boolean(fieldErrors.quantity)}
                       onChange={(event) => updateQuoteField("quantity", event.target.value)}
                       required
                     />
+                    <FieldError message={fieldErrors.quantity} />
                   </label>
                   <label>
                     Delivery date *
                     <input
                       type="date"
-                      min="2026-11-23"
+                      min={tomorrow()}
                       value={quoteForm.deliveryDate}
+                      style={errorBorder(fieldErrors.deliveryDate)}
+                      aria-invalid={Boolean(fieldErrors.deliveryDate)}
                       onChange={(event) => updateQuoteField("deliveryDate", event.target.value)}
                       required
                     />
+                    <FieldError message={fieldErrors.deliveryDate} />
                   </label>
                   <label>
                     Minimum order quantity *
@@ -384,9 +444,12 @@ const SupplierDemandRequests = () => {
                       max={quoteForm.quantity || selectedRequest.units}
                       step="1"
                       value={quoteForm.minimumOrder}
+                      style={errorBorder(fieldErrors.minimumOrder)}
+                      aria-invalid={Boolean(fieldErrors.minimumOrder)}
                       onChange={(event) => updateQuoteField("minimumOrder", event.target.value)}
                       required
                     />
+                    <FieldError message={fieldErrors.minimumOrder} />
                   </label>
                 </div>
 
@@ -398,6 +461,7 @@ const SupplierDemandRequests = () => {
                   Notes (optional)
                   <textarea
                     rows="3"
+                    maxLength={500}
                     value={quoteForm.notes}
                     onChange={(event) => updateQuoteField("notes", event.target.value)}
                   />
@@ -414,13 +478,17 @@ const SupplierDemandRequests = () => {
                 </label>
 
                 <p className="supplier-quotation-total">
-                  <strong>Total if all {selectedRequest.units} units are accepted</strong>
+                  <strong>Total for your quantity</strong>
                   <strong>{totalIfAccepted}</strong>
                 </p>
 
+                <FieldError message={fieldErrors.notes} />
+                <FieldError message={fieldErrors.confirmed} />
+                <FieldError message={submitError} />
+
                 <div className="supplier-quotation-actions">
-                  <button type="submit" className="supplier-demand-primary-button">
-                    Submit quotation
+                  <button type="submit" disabled={submitting} className="supplier-demand-primary-button">
+                    {submitting ? "Submitting..." : "Submit quotation"}
                   </button>
                   <button type="button" className="supplier-demand-secondary-button" onClick={closeQuotationModal}>
                     Cancel

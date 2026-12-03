@@ -1,10 +1,16 @@
 // src/pages/suppliers/SupplierNotifications.jsx
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { notifyCountsChanged } from "../../utils/supplierCounts";
 import "../../Style/components/Supplier/SupplierDashboard.css";
 import "../../Style/components/Supplier/SupplierNotifications.css";
+
+// ---- MATCH THESE TWO LINES TO SupplierQuotations.jsx ----
+const API_URL = "http://localhost:5000"; // same base URL your other pages use
+const getToken = () => localStorage.getItem("token"); // same token key your other pages use
+// ----------------------------------------------------------
 
 const FILTERS = [
   { key: "all", label: "All" },
@@ -13,71 +19,104 @@ const FILTERS = [
   { key: "system", label: "System" },
 ];
 
-// Mock notifications. Replace with data from the API.
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 1,
-    category: "requests",
-    title: "New demand request",
-    message: "Coca-Cola 500ml, 72 units. Quotes close Sun 22 Nov.",
-    time: "13 Nov, 08:00",
-    read: false,
-  },
-  {
-    id: 2,
-    category: "requests",
-    title: "New demand request",
-    message: "Sunflower oil 5L, 60 L. Quotes close Wed 25 Nov.",
-    time: "13 Nov, 07:30",
-    read: false,
-  },
-  {
-    id: 3,
-    category: "orders",
-    title: "Quotation accepted",
-    message: "Ace Maize Meal 2.5kg: 70 units accepted by 2 of 3 stores, at R52.00.",
-    time: "12 Nov, 15:20",
-    read: false,
-  },
-  {
-    id: 4,
-    category: "orders",
-    title: "Order to confirm",
-    message: "ORD-001 is waiting for your confirmation.",
-    time: "12 Nov, 15:20",
-    read: false,
-  },
-  {
-    id: 5,
-    category: "system",
-    title: "System announcement",
-    message: "Welcome to the pilot.",
-    time: "10 Nov, 09:00",
-    read: true,
-  },
-];
+// Which database notification types belong under each filter tab.
+// "stock" is an owner/staff type, so it only ever shows under All.
+const FILTER_TYPES = {
+  requests: ["requests"],
+  orders: ["orders", "quotes"],
+  system: ["system"],
+};
+
+const request = async (path, options = {}) => {
+  const response = await fetch(`${API_URL}/api/supplier/notifications${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${getToken()}`,
+    },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || "Something went wrong.");
+  return data;
+};
+
+const formatTime = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return `${day}, ${time}`;
+};
+
+const getInitials = (name) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0].toUpperCase())
+    .join("");
 
 const SupplierNotifications = () => {
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState([]);
+  const [companyName, setCompanyName] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((key) => key + 1);
+
+  useEffect(() => {
+    let ignore = false;
+    request("")
+      .then((data) => {
+        if (ignore) return;
+        setNotifications(data.notifications);
+        setCompanyName(data.companyName || "");
+        setError("");
+      })
+      .catch((err) => {
+        if (!ignore) setError(err.message);
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [reloadKey]);
 
   const visibleNotifications =
     activeFilter === "all"
       ? notifications
-      : notifications.filter((item) => item.category === activeFilter);
+      : notifications.filter((item) => FILTER_TYPES[activeFilter].includes(item.type));
 
   const hasUnread = notifications.some((item) => !item.read);
 
-  const markAllAsRead = () => {
-    // TODO: tell the API all notifications are read
+  const markAllAsRead = async () => {
     setNotifications((items) => items.map((item) => ({ ...item, read: true })));
+    try {
+      await request("/read-all", { method: "PATCH" });
+      notifyCountsChanged();
+    } catch (err) {
+      setError(err.message);
+      reload();
+    }
   };
 
-  const markAsRead = (id) => {
-    // TODO: tell the API this notification is read
+  const markAsRead = async (item) => {
+    if (item.read) return;
     setNotifications((items) =>
-      items.map((item) => (item.id === id ? { ...item, read: true } : item))
+      items.map((n) => (n.id === item.id ? { ...n, read: true } : n))
     );
+    try {
+      await request(`/${item.id}/read`, { method: "PATCH" });
+      notifyCountsChanged();
+    } catch (err) {
+      setError(err.message);
+      reload();
+    }
   };
 
   return (
@@ -96,14 +135,18 @@ const SupplierNotifications = () => {
             >
               Mark all as read
             </button>
-            <Link
-              to="/supplier/company-profile"
-              className="supplier-company-pill"
-              aria-label="Tiger Brands Ltd company profile"
-            >
-              <span className="supplier-company-initials" aria-hidden="true">TB</span>
-              <span>Tiger Brands Ltd</span>
-            </Link>
+            {companyName && (
+              <Link
+                to="/supplier/company-profile"
+                className="supplier-company-pill"
+                aria-label={`${companyName} company profile`}
+              >
+                <span className="supplier-company-initials" aria-hidden="true">
+                  {getInitials(companyName)}
+                </span>
+                <span>{companyName}</span>
+              </Link>
+            )}
             <SupplierUserMenu />
           </div>
         </header>
@@ -124,7 +167,16 @@ const SupplierNotifications = () => {
         </div>
 
         <section className="supplier-notifications-card" aria-label="Notifications">
-          {visibleNotifications.length === 0 ? (
+          {loading ? (
+            <p className="supplier-notifications-empty">Loading notifications...</p>
+          ) : error && notifications.length === 0 ? (
+            <p className="supplier-notifications-empty">
+              {error}{" "}
+              <button type="button" onClick={reload}>
+                Try again
+              </button>
+            </p>
+          ) : visibleNotifications.length === 0 ? (
             <p className="supplier-notifications-empty">No notifications here yet.</p>
           ) : (
             <ul className="supplier-notifications-list">
@@ -133,7 +185,7 @@ const SupplierNotifications = () => {
                   <button
                     type="button"
                     className={`supplier-notification${item.read ? "" : " unread"}`}
-                    onClick={() => markAsRead(item.id)}
+                    onClick={() => markAsRead(item)}
                   >
                     <span className="supplier-notification-dot" aria-hidden="true" />
                     <span className="supplier-notification-body">
@@ -143,7 +195,7 @@ const SupplierNotifications = () => {
                       </span>
                       <span className="supplier-notification-message">{item.message}</span>
                     </span>
-                    <span className="supplier-notification-time">{item.time}</span>
+                    <span className="supplier-notification-time">{formatTime(item.createdAt)}</span>
                   </button>
                 </li>
               ))}

@@ -1,5 +1,5 @@
 // src/pages/suppliers/SupplierOrders.jsx
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
@@ -17,73 +17,98 @@ const FILTERS = [
   { key: "all", label: "All" },
   { key: "awaiting", label: "Awaiting confirmation" },
   { key: "confirmed", label: "Confirmed" },
+  { key: "dispatched", label: "Dispatched" },
+  { key: "delivered", label: "Delivered" },
 ];
 
 const STATUS_LABELS = {
   awaiting: "Awaiting confirmation",
   confirmed: "Confirmed",
   declined: "Can't supply",
+  dispatched: "Dispatched",
+  delivered: "Delivered",
 };
 
-// Mock orders. Replace with data from the API.
-const INITIAL_ORDERS = [
-  {
-    id: "ORD-001",
-    product: "Ace Maize Meal 2.5kg",
-    quantity: 70,
-    unitPrice: 52,
-    deliverBy: "2026-11-20",
-    status: "awaiting",
-    minimumOrder: 60,
-    storesInRequest: 3,
-    deliveries: [
-      {
-        store: "Mseleku Tuckshop",
-        address: "Pietermaritzburg, Msunduzi, KwaZulu-Natal",
-        contact: "Sipho Dlamini",
-        phone: "082 000 0001",
-        units: 50,
-      },
-      {
-        store: "Edendale Spaza",
-        address: "18 Main Road, Edendale, Pietermaritzburg, 3217",
-        contact: "Thabo Mkhize",
-        phone: "082 000 0003",
-        units: 20,
-      },
-    ],
-    notInOrder: [{ store: "Vusis Tuckshop", units: 30 }],
-  },
-  {
-    id: "ORD-000",
-    product: "Sprite 500ml",
-    quantity: 24,
-    unitPrice: 15,
-    deliverBy: "2026-11-02",
-    status: "confirmed",
-    minimumOrder: 24,
-    storesInRequest: 1,
-    deliveries: [
-      {
-        store: "Mseleku Tuckshop",
-        address: "Pietermaritzburg, Msunduzi, KwaZulu-Natal",
-        contact: "Sipho Dlamini",
-        phone: "082 000 0001",
-        units: 24,
-      },
-    ],
-    notInOrder: [],
-  },
-];
+const API_BASE = "http://localhost:5000";
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+// Database status -> status used by this page and its popups
+const PAGE_STATUS = {
+  Pending: "awaiting",
+  Accepted: "confirmed",
+  Declined: "declined",
+  Dispatched: "dispatched",
+  Delivered: "delivered",
+};
+
+const NEXT_STEP = {
+  confirmed: { action: "dispatch", label: "Mark dispatched" },
+  dispatched: { action: "deliver", label: "Mark delivered" },
+};
+
+const apiRequest = async (path = "", options = {}) => {
+  const token = localStorage.getItem("supplierToken") || localStorage.getItem("token");
+  const res = await fetch(`${API_BASE}/api/supplier/orders${path}`, {
+    ...options,
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.message || `Request failed (${res.status}).`);
+  return body;
+};
+
+// Same shape the page and popups already use
+const toViewModel = (o) => ({
+  key: o.id,
+  id: o.reference,
+  product: o.product || "—",
+  quantity: o.quantity ?? 0,
+  unitPrice: o.unitPrice ?? 0,
+  total: o.total ?? 0,
+  deliverBy: o.dueDate || o.orderedOn,
+  status: PAGE_STATUS[o.status] || "awaiting",
+  minimumOrder: o.minimumOrder ?? 0,
+  // Store details are not recorded yet
+  storesInRequest: 0,
+  deliveries: [],
+  notInOrder: [],
+});
+
+const fetchOrders = async () => {
+  const body = await apiRequest();
+  return { companyName: body.companyName, orders: body.orders.map(toViewModel) };
+};
+
 
 const SupplierOrders = () => {
-  const [orders, setOrders] = useState(INITIAL_ORDERS);
+  const [data, setData] = useState({ companyName: "", orders: [] });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [activeFilter, setActiveFilter] = useState("all");
-  const [selectedId, setSelectedId] = useState(INITIAL_ORDERS[0].id);
+  const [selectedId, setSelectedId] = useState(null);
   // Which popup is open: { type: "confirm" | "cantSupply" | "details", orderId }
   const [popup, setPopup] = useState(null);
+
+  const { companyName, orders } = data;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchOrders()
+      .then((result) => { if (!cancelled) setData(result); })
+      .catch((err) => { if (!cancelled) setError(err.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const reload = async () => {
+    setError("");
+    try {
+      setData(await fetchOrders());
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   const visibleOrders =
     activeFilter === "all" ? orders : orders.filter((order) => order.status === activeFilter);
@@ -101,20 +126,30 @@ const SupplierOrders = () => {
 
   const closePopup = () => setPopup(null);
 
-  const updateOrder = (id, changes) => {
-    setOrders((items) => items.map((order) => (order.id === id ? { ...order, ...changes } : order)));
-    setPopup(null);
+  // action is "accept", "decline", "dispatch" or "deliver"
+  const updateOrder = async (id, action, details = {}) => {
+    const order = orders.find((item) => item.id === id);
+    if (!order || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/${order.key}/${action}`, {
+        method: "PATCH",
+        body: JSON.stringify(details),
+      });
+      await reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPopup(null);
+      setSaving(false);
+    }
   };
 
-  const handleConfirm = () => {
-    // TODO: tell the API the supplier confirmed this order
-    updateOrder(popup.orderId, { status: "confirmed" });
-  };
+  const handleConfirm = () => updateOrder(popup.orderId, "accept");
 
-  const handleDecline = ({ reason, note }) => {
-    // TODO: tell the API the supplier can't supply this order, with the reason and note
-    updateOrder(popup.orderId, { status: "declined", declineReason: reason, declineNote: note });
-  };
+  const handleDecline = ({ reason, note }) =>
+    updateOrder(popup.orderId, "decline", { reason, note });
 
   return (
     <div className="supplier-dashboard-layout">
@@ -127,14 +162,22 @@ const SupplierOrders = () => {
             <Link
               to="/supplier/company-profile"
               className="supplier-company-pill"
-              aria-label="Tiger Brands Ltd company profile"
+              aria-label="Company profile"
             >
-              <span className="supplier-company-initials" aria-hidden="true">TB</span>
-              <span>Tiger Brands Ltd</span>
+              <span className="supplier-company-initials" aria-hidden="true">{companyName?.[0]?.toUpperCase() || "S"}</span>
+              <span>{companyName || "Supplier"}</span>
             </Link>
             <SupplierUserMenu />
           </div>
         </header>
+
+        {loading && <p role="status">Loading orders…</p>}
+        {error && (
+          <div role="alert" style={{ color: "#b00020" }}>
+            <p>{error}</p>
+            <button type="button" className="supplier-orders-link" onClick={reload}>Reload orders</button>
+          </div>
+        )}
 
         <div className="supplier-orders-filters" role="tablist" aria-label="Filter orders">
           {FILTERS.map((filter) => (
@@ -178,7 +221,7 @@ const SupplierOrders = () => {
                       <td>{order.product}</td>
                       <td>{order.quantity}</td>
                       <td>{formatRand(order.unitPrice)}</td>
-                      <td>{formatRand(order.quantity * order.unitPrice)}</td>
+                      <td>{formatRand(order.total)}</td>
                       <td>{formatOrderDate(order.deliverBy, false)}</td>
                       <td>
                         <span className={`supplier-dashboard-status supplier-orders-status ${order.status}`}>
@@ -204,6 +247,16 @@ const SupplierOrders = () => {
                             View
                           </button>
                         )}
+                        {NEXT_STEP[order.status] && (
+                          <button
+                            type="button"
+                            className="supplier-orders-confirm-button"
+                            disabled={saving}
+                            onClick={() => updateOrder(order.id, NEXT_STEP[order.status].action)}
+                          >
+                            {NEXT_STEP[order.status].label}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -216,16 +269,9 @@ const SupplierOrders = () => {
         {selectedOrder && (
           <>
             <p className="supplier-orders-summary">
-              <span className="supplier-orders-summary-chip">
-                {selectedOrder.id}: accepted by {selectedOrder.deliveries.length} of{" "}
-                {plural(selectedOrder.storesInRequest, "store")}
-              </span>
+              <span className="supplier-orders-summary-chip">{selectedOrder.id}</span>
               <span>
-                Your minimum order is {selectedOrder.minimumOrder} units. {selectedOrder.quantity} units were
-                accepted
-                {selectedOrder.quantity >= selectedOrder.minimumOrder
-                  ? ", so the order can go ahead."
-                  : ", which is below your minimum."}
+                {selectedOrder.quantity} units ordered. Your minimum order is {selectedOrder.minimumOrder} units.
               </span>
             </p>
 
@@ -237,61 +283,12 @@ const SupplierOrders = () => {
                 <h2 id="supplier-delivery-title">
                   Delivery list for {selectedOrder.id}: {selectedOrder.product}
                 </h2>
-                <button type="button" className="supplier-orders-link" onClick={() => window.print()}>
-                  Print list
-                </button>
               </div>
-
-              <div className="supplier-dashboard-table-wrap">
-                <table className="supplier-dashboard-table supplier-orders-delivery-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Store</th>
-                      <th scope="col">Address</th>
-                      <th scope="col">Contact person</th>
-                      <th scope="col">Phone</th>
-                      <th scope="col">Units</th>
-                      <th scope="col">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedOrder.deliveries.map((delivery) => (
-                      <tr key={delivery.store}>
-                        <td>{delivery.store}</td>
-                        <td>{delivery.address}</td>
-                        <td>{delivery.contact}</td>
-                        <td>{delivery.phone}</td>
-                        <td>{delivery.units}</td>
-                        <td>{formatRand(delivery.units * selectedOrder.unitPrice)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <th scope="row" colSpan={4}>Total</th>
-                      <td>{selectedOrder.quantity}</td>
-                      <td>{formatRand(selectedOrder.quantity * selectedOrder.unitPrice)}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-
-              {selectedOrder.notInOrder.length > 0 && (
-                <p className="supplier-orders-excluded">
-                  <strong>Not in this order:</strong>{" "}
-                  {selectedOrder.notInOrder.map((item) => `${item.store}, ${item.units} units`).join("; ")}.{" "}
-                  {selectedOrder.notInOrder.length === 1
-                    ? "This store has not accepted your quotation."
-                    : "These stores have not accepted your quotation."}
-                </p>
-              )}
+              <p className="supplier-orders-empty">Store delivery details are not recorded for this order yet.</p>
             </section>
           </>
         )}
 
-        <p className="supplier-orders-notice">
-          You can see the store names and addresses because these stores accepted your quotation.
-        </p>
         <p className="supplier-orders-footnote">
           Confirm each order to show you can supply it. If you cannot, choose Can&apos;t supply on the
           confirmation card.

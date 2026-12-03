@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
@@ -13,7 +14,10 @@ const inventoryRoutes = require('./routes/inventoryRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const ownerSettingsRoutes = require('./routes/ownerSettingsRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const ownerProfileRoutes = require('./routes/ownerProfileRoutes');
+const ownerSidebarRoutes = require('./routes/ownerSidebarRoutes');
 const supplierRoutes = require('./routes/supplierRoutes');
+const adminSupplierRoutes = require('./routes/adminSupplierRoutes');
 const adminStoreRoutes = require('./routes/adminStoreRoutes');
 const adminReportRoutes = require('./routes/adminReportRoutes');
 const adminUserRoutes = require('./routes/adminUserRoutes');
@@ -24,11 +28,12 @@ const adminSettingsRoutes = require('./routes/adminSettingsRoutes');
 const adminAnnouncementRoutes = require('./routes/adminAnnouncementRoutes');
 const cipcRoutes = require('./routes/cipcRoutes');
 
-
-
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
+
+// Uploaded files (supplier logos)
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 app.use('/api/auth', authRoutes);
 app.use('/api', dashboardRoutes);
@@ -41,8 +46,9 @@ app.use('/api/inventory', inventoryRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/settings', ownerSettingsRoutes);
 app.use('/api/notifications', notificationRoutes);
-app.use("/api/owner", require("./routes/ownerProfileRoutes"));
+app.use('/api/owner', ownerProfileRoutes);
 app.use('/api/supplier', supplierRoutes);
+app.use('/api/admin/suppliers', adminSupplierRoutes); // before the general /api/admin routes
 app.use('/api/admin/stores', adminStoreRoutes);
 app.use('/api/admin/reports', adminReportRoutes);
 app.use('/api/admin/users', adminUserRoutes);
@@ -51,7 +57,7 @@ app.use('/api/admin/dashboard', adminDashboardRoutes);
 app.use('/api/admin', adminProfileRoutes);
 app.use('/api/admin', adminSettingsRoutes);
 app.use('/api/admin/announcements', adminAnnouncementRoutes);
-app.use("/api/owner", require("./routes/ownerSidebarRoutes"));
+app.use('/api/owner', ownerSidebarRoutes);
 app.use('/api/cipc', cipcRoutes);
 
 const PORT = process.env.PORT || 5000;

@@ -1,96 +1,92 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
-import {
-  applyAdminApprovalStatusOverrides,
-  updateAdminApprovalStatus,
-} from "../../data/adminApprovalStatus";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminSuppliers.css";
 
-const INITIAL_SUPPLIERS = [
-  {
-    id: "tiger-brands",
-    name: "Tiger Brands Ltd",
-    contactPerson: "Nandi Mokoena",
-    categories: ["Groceries", "Drinks", "Snacks"],
-    deliveryAreas: ["Durban", "Pietermaritzburg", "uMngeni"],
-    deliveryAreasSummary: "3 areas",
-    status: "Active",
-    registrationNumber: "2005/012345/07",
-    registeredName: "Tiger Brands Ltd",
-    companyType: "Public Company",
-    registered: "16 June 2005",
-    cipcStatus: "In Business",
-    website: "www.tigerbrands.com",
-    mobile: "011 123 4567",
-    email: "info@tigerbrands.example",
-    registeredAddress: "1 Nollsworth Crescent, Durban, 4051",
-    businessAddress: "Same as registered",
-    postalAddress: "PO Box 123, Durban, 4000",
+const API_BASE = "http://localhost:5000";
+
+const STATUS_LABELS = {
+  Pending: "Pending approval",
+  Approved: "Active",
+  Suspended: "Suspended",
+  Rejected: "Rejected",
+};
+
+const getToken = () =>
+  localStorage.getItem("adminToken") || localStorage.getItem("token");
+
+const adminRequest = async (path, options = {}) => {
+  const res = await fetch(`${API_BASE}/api/admin/suppliers${path}`, {
+    ...options,
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${getToken()}`,
+    },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.message || `Request failed (${res.status}).`);
+  return body;
+};
+
+const formatDateTime = (value) =>
+  value
+    ? new Date(value).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })
+    : "";
+
+// Turns a database row into the shape this page displays.
+const toViewModel = (row) => {
+  const areas = row.deliveryAreas || [];
+  return {
+    id: String(row.SupplierID),
+    name: row.CompanyName,
+    contactPerson: row.ContactPerson || `${row.Name} ${row.Surname}`.trim(),
+    categories: row.categories || [],
+    deliveryAreas: areas,
+    deliveryAreasSummary: `${areas.length} area${areas.length === 1 ? "" : "s"}`,
+    status: STATUS_LABELS[row.Status] || row.Status,
+    registrationNumber: row.RegistrationNumber || "",
+    companyType: row.CompanyType || "Not provided by CIPC",
+    registered: row.RegistrationDate || "Not provided by CIPC",
+    cipcStatus: row.CipcStatus || "Not provided",
+    website: row.Website || "Not provided",
+    mobile: row.ContactMobile || row.MobileNumber,
+    email: row.ContactEmail || row.Email,
+    registeredAddress: row.RegisteredAddress || "Not provided by CIPC",
+    businessAddress: row.BusinessAddress || "Not provided",
+    postalAddress: row.PostalAddress || "Not provided",
+    province: row.Province || "Not provided",
+    logoUrl: row.LogoUrl ? `${API_BASE}${row.LogoUrl}` : null,
     history: [
-      { title: "Approved", detail: "Supplier is active" },
-      { title: "CIPC check", detail: "Found, In Business" },
+      ...[...(row.history || [])].reverse().map((entry) => ({
+        title: entry.action,
+        detail: [entry.reason, formatDateTime(entry.at)].filter(Boolean).join(" · "),
+      })),
+      { title: "CIPC check", detail: `Found, ${row.CipcStatus || "status not recorded"}` },
     ],
-  },
-  {
-    id: "pioneer-foods",
-    name: "Pioneer Foods",
-    contactPerson: "Sales desk",
-    categories: ["Groceries"],
-    deliveryAreas: ["Durban", "uMngeni"],
-    deliveryAreasSummary: "2 areas",
-    status: "Active",
-    registrationNumber: "1997/098765/07",
-    registeredName: "Pioneer Foods (Pty) Ltd",
-    companyType: "Private Company",
-    registered: "14 February 1997",
-    cipcStatus: "In Business",
-    website: "www.pioneerfoods.example",
-    mobile: "021 765 4321",
-    email: "sales@pioneerfoods.example",
-    registeredAddress: "4 Main Road, Durban, 4001",
-    businessAddress: "Same as registered",
-    postalAddress: "PO Box 84, Durban, 4000",
-    history: [
-      { title: "Approved", detail: "Supplier is active" },
-      { title: "CIPC check", detail: "Found, In Business" },
-    ],
-  },
-  {
-    id: "coastal-wholesale",
-    name: "Coastal Wholesale (Pty) Ltd",
-    contactPerson: "Pending contact",
-    categories: ["Groceries", "Household"],
-    deliveryAreas: ["Msunduzi", "uMngeni"],
-    deliveryAreasSummary: "2 areas",
-    status: "Pending approval",
-    registrationNumber: "2021/654321/07",
-    registeredName: "Coastal Wholesale (Pty) Ltd",
-    companyType: "Private Company",
-    registered: "04 June 2021",
-    cipcStatus: "In Business",
-    website: "Not provided",
-    mobile: "031 000 0100",
-    email: "info@coastal.example",
-    registeredAddress: "1 Harbour Road, Durban, 4001",
-    businessAddress: "Same as registered",
-    postalAddress: "PO Box 22, Durban, 4000",
-    history: [
-      { title: "Submitted", detail: "13 Nov, 09:10 by the applicant" },
-      { title: "CIPC check", detail: "Found, In Business" },
-    ],
-  },
-];
+  };
+};
+
+const fetchSuppliers = async () => {
+  const body = await adminRequest("");
+  return body.suppliers.map(toViewModel);
+};
 
 const STATUS_OPTIONS = ["All statuses", "Active", "Pending approval", "Suspended", "Rejected"];
-const CATEGORY_OPTIONS = ["All categories", "Groceries", "Drinks", "Snacks", "Household"];
+const CATEGORY_OPTIONS = [
+  "All categories", "Groceries", "Drinks", "Snacks", "Household",
+  "Toiletries", "Stationery", "Agriculture", "Hardware",
+];
 
 const AdminSuppliers = () => {
-  const [suppliers, setSuppliers] = useState(() =>
-    applyAdminApprovalStatusOverrides("suppliers", INITIAL_SUPPLIERS)
-  );
+  const [suppliers, setSuppliers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [cipcName, setCipcName] = useState({ id: null, value: "" });
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
@@ -103,9 +99,42 @@ const AdminSuppliers = () => {
 
   const selectedSupplierId = searchParams.get("supplier");
   const selectedSupplier = suppliers.find((supplier) => supplier.id === selectedSupplierId);
+  // First load
+  useEffect(() => {
+    let cancelled = false;
+    fetchSuppliers()
+      .then((list) => { if (!cancelled) setSuppliers(list); })
+      .catch((err) => { if (!cancelled) setLoadError(err.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  // The registered name is not stored, so it is looked up when a company is opened.
+  useEffect(() => {
+    if (!selectedSupplierId) return undefined;
+    let cancelled = false;
+    const done = (value) => { if (!cancelled) setCipcName({ id: selectedSupplierId, value }); };
+    adminRequest(`/${encodeURIComponent(selectedSupplierId)}`)
+      .then((body) => done(body.supplier.cipcName || "Not found at CIPC"))
+      .catch(() => done("Could not check CIPC"));
+    return () => { cancelled = true; };
+  }, [selectedSupplierId]);
+
+  const reloadSuppliers = async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      setSuppliers(await fetchSuppliers());
+    } catch (err) {
+      setLoadError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const normalizedSearch = search.trim().toLowerCase();
   const filteredSuppliers = suppliers.filter((supplier) => {
-    const matchesSearch = [supplier.name, supplier.registeredName, supplier.registrationNumber]
+    const matchesSearch = [supplier.name, supplier.registrationNumber]
       .some((value) => value.toLowerCase().includes(normalizedSearch));
     const matchesCategory = category === "All categories" || supplier.categories.includes(category);
     const matchesStatus = status === "All statuses" || supplier.status === status;
@@ -117,6 +146,7 @@ const AdminSuppliers = () => {
 
   const openDialog = (type, supplier) => {
     setDialog({ type, supplierId: supplier.id });
+    setActionError("");
     setRejectReason("Details do not match CIPC");
     setRejectMessage("");
     setSuspendReason("Other");
@@ -125,22 +155,23 @@ const AdminSuppliers = () => {
 
   const closeDialog = () => setDialog(null);
 
-  const updateSupplierStatus = (nextStatus, action, detail) => {
-    if (!dialog) return;
-
-    const supplier = suppliers.find((item) => item.id === dialog.supplierId);
-    if (supplier) updateAdminApprovalStatus("suppliers", supplier, nextStatus);
-
-    setSuppliers((currentSuppliers) => currentSuppliers.map((supplier) => (
-      supplier.id === dialog.supplierId
-        ? {
-          ...supplier,
-          status: nextStatus,
-          history: [{ title: action, detail }, ...supplier.history],
-        }
-        : supplier
-    )));
-    closeDialog();
+  // action is "approve", "reject", "suspend" or "reinstate"
+  const updateSupplierStatus = async (action, reason) => {
+    if (!dialog || saving) return;
+    setSaving(true);
+    setActionError("");
+    try {
+      await adminRequest(`/${dialog.supplierId}/${action}`, {
+        method: "PATCH",
+        body: JSON.stringify({ reason }),
+      });
+      closeDialog();
+      await reloadSuppliers();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const exportSuppliers = () => {
@@ -171,7 +202,7 @@ const AdminSuppliers = () => {
     const detail = rejectMessage.trim()
       ? `${rejectReason} — ${rejectMessage.trim()}`
       : rejectReason;
-    updateSupplierStatus("Rejected", "Application rejected", detail);
+    updateSupplierStatus("reject", detail);
   };
 
   const submitSuspension = (event) => {
@@ -179,7 +210,7 @@ const AdminSuppliers = () => {
     const detail = suspendNote.trim()
       ? `${suspendReason} — ${suspendNote.trim()}`
       : suspendReason;
-    updateSupplierStatus("Suspended", "Supplier suspended", detail);
+    updateSupplierStatus("suspend", detail);
   };
 
   return (
@@ -187,7 +218,14 @@ const AdminSuppliers = () => {
       <AdminSidebar />
 
       <main className="admin-stores-main">
-        {selectedSupplier ? (
+        {loading && suppliers.length === 0 ? (
+          <p role="status">Loading suppliers…</p>
+        ) : loadError ? (
+          <div role="alert">
+            <p>{loadError}</p>
+            <button type="button" className="admin-store-row-button" onClick={reloadSuppliers}>Retry</button>
+          </div>
+        ) : selectedSupplier ? (
           <>
             <header className="admin-stores-header">
               <h1>{selectedSupplier.name}</h1>
@@ -204,7 +242,10 @@ const AdminSuppliers = () => {
                 <p className="admin-store-card-subtitle">Read-only, from CIPC</p>
                 <dl className="admin-store-fields">
                   <SupplierField label="Registration number" value={selectedSupplier.registrationNumber} />
-                  <SupplierField label="Registered name" value={selectedSupplier.registeredName} />
+                  <SupplierField
+                    label="Registered name"
+                    value={cipcName.id === selectedSupplier.id ? cipcName.value : "Checking..."}
+                  />
                   <SupplierField label="Company type" value={selectedSupplier.companyType} />
                   <SupplierField label="Registered" value={selectedSupplier.registered} />
                   <SupplierField label="Status" value={selectedSupplier.cipcStatus} />
@@ -214,7 +255,11 @@ const AdminSuppliers = () => {
               <section className="admin-store-card">
                 <h2>Profile</h2>
                 <p className="admin-store-card-subtitle">Provided by the applicant</p>
+                {selectedSupplier.logoUrl && (
+                  <img src={selectedSupplier.logoUrl} alt={`${selectedSupplier.name} logo`} style={{ maxWidth: 96, maxHeight: 96 }} />
+                )}
                 <dl className="admin-store-fields">
+                  <SupplierField label="Company name on account" value={selectedSupplier.name} />
                   <SupplierField label="Categories" value={selectedSupplier.categories.join(", ")} />
                   <SupplierField label="Delivery areas" value={selectedSupplier.deliveryAreas.join(", ")} />
                   <SupplierField label="Website" value={selectedSupplier.website} />
@@ -249,7 +294,7 @@ const AdminSuppliers = () => {
                 ) : selectedSupplier.status === "Active" ? (
                   <>
                     <p className="admin-store-decision-copy">
-                      This supplier is active. Suspending it prevents its account users from signing in.
+                      This supplier is active. Suspending it locks demand requests, quotations and orders.
                     </p>
                     <button
                       type="button"
@@ -260,11 +305,22 @@ const AdminSuppliers = () => {
                     </button>
                   </>
                 ) : (
+                  <>
                   <p className="admin-store-decision-copy">
                     {selectedSupplier.status === "Suspended"
                       ? "This supplier is suspended. Existing records are kept."
                       : "This application was rejected. Its decision is recorded in the application history."}
                   </p>
+                  {selectedSupplier.status === "Suspended" && (
+                    <button
+                      type="button"
+                      className="admin-store-action-button admin-store-approve-button"
+                      onClick={() => openDialog("reinstate", selectedSupplier)}
+                    >
+                      Reinstate supplier
+                    </button>
+                  )}
+                  </>
                 )}
               </section>
 
@@ -284,6 +340,7 @@ const AdminSuppliers = () => {
                   <SupplierField label="Registered" value={selectedSupplier.registeredAddress} />
                   <SupplierField label="Business address" value={selectedSupplier.businessAddress} />
                   <SupplierField label="Postal" value={selectedSupplier.postalAddress} />
+                  <SupplierField label="Province" value={selectedSupplier.province} />
                 </dl>
               </section>
 
@@ -407,16 +464,36 @@ const AdminSuppliers = () => {
             <section className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title">
               <SupplierModalHeader title="Approve supplier?" onClose={closeDialog} />
               <p className="admin-store-modal-copy">
-                Approve {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name}? The supplier can then sign in and respond to procurement requests.
+                Approve {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name}? The supplier can then respond to procurement requests.
               </p>
-              <p className="admin-store-modal-note">The supplier is told by email and in the app.</p>
+              <p className="admin-store-modal-note">The supplier sees the approval on their dashboard.</p>
+              <ModalError message={actionError} />
               <div className="admin-store-modal-actions">
                 <button
                   type="button"
                   className="admin-store-action-button admin-store-approve-button"
-                  onClick={() => updateSupplierStatus("Active", "Approved", "Supplier approved")}
+                  disabled={saving}
+                  onClick={() => updateSupplierStatus("approve")}
                 >
                   Approve supplier
+                </button>
+                <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
+          {dialog.type === "reinstate" && (
+            <section className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title">
+              <SupplierModalHeader title="Reinstate supplier?" onClose={closeDialog} />
+              <p className="admin-store-modal-copy">
+                Reinstate {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name}? Their locked sections open again.
+              </p>
+              <ModalError message={actionError} />
+              <div className="admin-store-modal-actions">
+                <button type="button" disabled={saving} className="admin-store-action-button admin-store-approve-button" onClick={() => updateSupplierStatus("reinstate")}>
+                  Reinstate supplier
                 </button>
                 <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
                   Cancel
@@ -439,11 +516,12 @@ const AdminSuppliers = () => {
               </label>
               <label className="admin-store-modal-field">
                 Message to the applicant
-                <textarea value={rejectMessage} onChange={(event) => setRejectMessage(event.target.value)} />
+                <textarea maxLength={200} value={rejectMessage} onChange={(event) => setRejectMessage(event.target.value)} />
               </label>
-              <p className="admin-store-modal-note">The applicant sees this message and can send the application again.</p>
+              <p className="admin-store-modal-note">The reason is saved in the application history. The applicant can apply again.</p>
+              <ModalError message={actionError} />
               <div className="admin-store-modal-actions">
-                <button type="submit" className="admin-store-action-button admin-store-suspend-button">
+                <button type="submit" disabled={saving} className="admin-store-action-button admin-store-suspend-button">
                   Reject application
                 </button>
                 <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
@@ -457,7 +535,7 @@ const AdminSuppliers = () => {
             <form className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title" onSubmit={submitSuspension}>
               <SupplierModalHeader title="Suspend this supplier?" onClose={closeDialog} />
               <p className="admin-store-modal-copy">
-                Suspending {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name} stops its account users from signing in.
+                Suspending {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name} locks its demand requests, quotations and orders.
               </p>
               <label className="admin-store-modal-field">
                 Reason
@@ -469,11 +547,12 @@ const AdminSuppliers = () => {
                 </select>
               </label>
               <label className="admin-store-modal-field">
-                Note (kept in the audit log)
-                <textarea value={suspendNote} onChange={(event) => setSuspendNote(event.target.value)} />
+                Note (kept in the application history)
+                <textarea maxLength={200} value={suspendNote} onChange={(event) => setSuspendNote(event.target.value)} />
               </label>
+              <ModalError message={actionError} />
               <div className="admin-store-modal-actions">
-                <button type="submit" className="admin-store-action-button admin-store-suspend-button">
+                <button type="submit" disabled={saving} className="admin-store-action-button admin-store-suspend-button">
                   Suspend supplier
                 </button>
                 <button type="button" className="admin-store-action-button admin-store-cancel-button" onClick={closeDialog}>
@@ -494,6 +573,9 @@ const SupplierField = ({ label, value }) => (
     <dd>{value}</dd>
   </div>
 );
+
+const ModalError = ({ message }) =>
+  message ? <p role="alert" style={{ color: "#b00020" }}>{message}</p> : null;
 
 const SupplierModalHeader = ({ title, onClose }) => (
   <header className="admin-store-modal-header">
