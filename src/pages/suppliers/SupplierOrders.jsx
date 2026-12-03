@@ -39,14 +39,17 @@ const INITIAL_ORDERS = [
     deliveries: [
       {
         store: "Mseleku Tuckshop",
-        address: "Pietermaritzburg, Msunduzi, KwaZulu-Natal",
+        address: "Deliver to Pietermaritzburg, Msunduzi, KwaZulu-Natal",
+        fulfillment: "delivery",
         contact: "Sipho Dlamini",
         phone: "082 000 0001",
         units: 50,
       },
       {
         store: "Edendale Spaza",
-        address: "18 Main Road, Edendale, Pietermaritzburg, 3217",
+        address: "Collect from Pietermaritzburg depot, from 19 Nov 2026",
+        fulfillment: "collection",
+        collectionReadyFrom: "2026-11-19",
         contact: "Thabo Mkhize",
         phone: "082 000 0003",
         units: 20,
@@ -66,7 +69,8 @@ const INITIAL_ORDERS = [
     deliveries: [
       {
         store: "Mseleku Tuckshop",
-        address: "Pietermaritzburg, Msunduzi, KwaZulu-Natal",
+        address: "Deliver to Pietermaritzburg, Msunduzi, KwaZulu-Natal",
+        fulfillment: "delivery",
         contact: "Sipho Dlamini",
         phone: "082 000 0001",
         units: 24,

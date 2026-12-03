@@ -54,6 +54,9 @@ const INITIAL_QUOTE = {
   quantity: "72",
   deliveryDate: "2026-11-27",
   minimumOrder: "30",
+  collectionAvailable: true,
+  collectionDepot: "Pietermaritzburg depot",
+  collectionReadyFrom: "2026-11-26",
   notes: "",
   confirmed: true,
 };
@@ -329,6 +332,16 @@ const SupplierDemandRequests = () => {
                       year: "numeric",
                     })}</dd>
                   </div>
+                  {quoteForm.collectionAvailable && (
+                    <div>
+                      <dt>Collection</dt>
+                      <dd>{quoteForm.collectionDepot}, ready from {new Date(`${quoteForm.collectionReadyFrom}T00:00:00`).toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                      })}</dd>
+                    </div>
+                  )}
                 </dl>
                 <span className="supplier-demand-status">Submitted</span>
                 <button type="button" className="supplier-demand-primary-button" onClick={returnToRequests}>
@@ -393,6 +406,41 @@ const SupplierDemandRequests = () => {
                 <p className="supplier-quotation-help">
                   The order goes ahead only if stores accept at least this many units.
                 </p>
+
+                <section className="supplier-quotation-collection" aria-labelledby="supplier-collection-title">
+                  <h3 id="supplier-collection-title">Collection (optional)</h3>
+                  <label className="supplier-quotation-collection-toggle">
+                    <input
+                      type="checkbox"
+                      checked={quoteForm.collectionAvailable}
+                      onChange={(event) => updateQuoteField("collectionAvailable", event.target.checked)}
+                    />
+                    <span>Stores can collect this order from my depot.</span>
+                  </label>
+                  <div className="supplier-quotation-collection-fields">
+                    <label>
+                      Collection depot
+                      <select
+                        value={quoteForm.collectionDepot}
+                        onChange={(event) => updateQuoteField("collectionDepot", event.target.value)}
+                        disabled={!quoteForm.collectionAvailable}
+                      >
+                        <option>Pietermaritzburg depot</option>
+                        <option>Durban depot</option>
+                      </select>
+                    </label>
+                    <label>
+                      Ready for collection from
+                      <input
+                        type="date"
+                        value={quoteForm.collectionReadyFrom}
+                        onChange={(event) => updateQuoteField("collectionReadyFrom", event.target.value)}
+                        disabled={!quoteForm.collectionAvailable}
+                      />
+                    </label>
+                  </div>
+                  <p>Each store chooses delivery or collection when it confirms.</p>
+                </section>
 
                 <label className="supplier-quotation-notes">
                   Notes (optional)
