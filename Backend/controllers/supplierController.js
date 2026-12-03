@@ -155,7 +155,8 @@ exports.getProfile = async (req, res) => {
   try {
     const [[profile]] = await db.query(
       `SELECT SupplierID, CompanyName, Name, Surname, Email, MobileNumber,
-              IsActive, IsEmailVerified, Status, CreatedAt, LogoFileName
+              IsActive, IsEmailVerified, Status, RegistrationNumber,
+              CategoriesJSON, DeliveryAreasJSON, CreatedAt, LogoFileName
          FROM supplier WHERE SupplierID = ?`,
       [req.user.id]
     );
@@ -172,6 +173,11 @@ exports.getProfile = async (req, res) => {
       IsActive: !!profile.IsActive,
       IsEmailVerified: !!profile.IsEmailVerified,
       Status: profile.Status,
+      hasSubmittedApplication: Boolean(
+        String(profile.RegistrationNumber || '').trim() ||
+        (parseJsonColumn(profile.CategoriesJSON, []).length > 0 &&
+          parseJsonColumn(profile.DeliveryAreasJSON, []).length > 0)
+      ),
       hasLogo: Boolean(profile.LogoFileName),
       CreatedAt: profile.CreatedAt,
     });
@@ -367,8 +373,18 @@ exports.verifyCipc = async (req, res) => {
     const company = await cipcService.lookupCompany(cipcNumber);
     if (!company) return res.status(404).json({ message: "Company not found in CIPC registry." });
 
+    let companyName =
+      typeof company.companyName === 'string' ? company.companyName.trim() : '';
+    if (!companyName) {
+      const [[supplier]] = await db.query(
+        'SELECT CompanyName FROM supplier WHERE SupplierID = ?',
+        [req.user.id]
+      );
+      companyName = String(supplier?.CompanyName || '').trim();
+    }
+
     res.status(200).json({
-      companyName: company.companyName,
+      companyName,
       companyType: "Private Company",
       registrationDate: "Unknown",
       status: company.status,
@@ -383,16 +399,34 @@ exports.verifyCipc = async (req, res) => {
 // POST /api/supplier/register
 exports.registerSupplier = async (req, res) => {
   const {
+    cipcNumber,
     companyName,
+    companyType,
+    registrationDate,
+    cipcStatus,
+    registeredAddress,
     contactPerson,
     contactMobile,
     contactEmail,
+    website,
     categories,
     deliveryAreas,
+    businessAddress,
+    postalAddress,
     logoBase64,
     logoName,
   } = req.body;
   const supplierId = req.user.id;
+  const savedCompanyName =
+    typeof companyName === 'string' && companyName.trim()
+      ? companyName.trim()
+      : null;
+  const savedRegistrationDate =
+    typeof registrationDate === 'string' &&
+    registrationDate.trim() &&
+    registrationDate.trim().toLowerCase() !== 'unknown'
+      ? registrationDate.trim()
+      : null;
   let logo = null;
   if (logoBase64) {
     try {
@@ -408,18 +442,35 @@ exports.registerSupplier = async (req, res) => {
     await conn.beginTransaction();
 
     const updates = [
-      'CompanyName = ?',
-      'Name = ?',
-      'MobileNumber = ?',
-      'Email = ?',
+      'CompanyName = COALESCE(?, CompanyName)',
+      'ApplicationContactPerson = ?',
+      'ApplicationContactMobile = ?',
+      'ApplicationContactEmail = ?',
+      'RegistrationNumber = ?',
+      'CompanyType = ?',
+      'RegistrationDate = ?',
+      'CipcStatus = ?',
+      'Website = ?',
+      'RegisteredAddress = ?',
+      'BusinessAddress = ?',
+      'PostalAddress = ?',
       'CategoriesJSON = ?',
       'DeliveryAreasJSON = ?',
+      "Status = 'Pending'",
     ];
     const params = [
-      companyName,
+      savedCompanyName,
       contactPerson,
       contactMobile,
       contactEmail,
+      cipcNumber,
+      companyType,
+      savedRegistrationDate,
+      cipcStatus,
+      website || null,
+      registeredAddress,
+      businessAddress,
+      postalAddress || null,
       JSON.stringify(categories || []),
       JSON.stringify(deliveryAreas || []),
     ];

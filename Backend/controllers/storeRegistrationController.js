@@ -12,24 +12,37 @@ exports.lookupCompanyByRegNumber = async (req, res) => {
       });
     }
 
-    // 2. Look the company up
+    // 2. Try the automated CIPC lookup
+    //    In the MVP this always returns null because there is no free CIPC API.
+    //    A real provider will be wired in during Phase 2.
     const company = await lookupCompany(regNumber);
 
     if (!company) {
-      return res.status(404).json({
-        message: 'No company found for this registration number.',
+      // 3a. Format is valid but automated lookup is unavailable.
+      //     Allow the owner to proceed — the Admin verifies at approval.
+      return res.status(200).json({
+        registrationNumber: regNumber,
+        companyName: null,
+        status: 'Pending manual verification',
+        registeredAddress: null,
+        verificationMethod: 'manual',
+        message:
+          'The registration number format is valid. Your store will be verified by the Admin against the CIPC portal before approval.',
       });
     }
 
-    // 3. Send the company details back
+    // 3b. Real CIPC provider returned data (Phase 2 path)
     return res.status(200).json({
       registrationNumber: regNumber,
       companyName: company.companyName,
       status: company.status,
       registeredAddress: company.address,
+      verificationMethod: 'cipc',
     });
   } catch (error) {
-    console.error(error);
-    return res.status(500).json({ message: 'Something went wrong. Please try again.' });
+    console.error('LOOKUP COMPANY ERROR:', error);
+    return res.status(500).json({
+      message: 'Something went wrong while verifying the registration number. Please try again.',
+    });
   }
 };

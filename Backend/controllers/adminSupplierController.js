@@ -25,7 +25,7 @@ exports.getAllSuppliers = async (req, res) => {
       SELECT 
         SupplierID as id,
         CompanyName as name,
-        CONCAT(Name, ' ', Surname) as contactPerson,
+        COALESCE(NULLIF(ApplicationContactPerson, ''), CONCAT(Name, ' ', Surname)) as contactPerson,
         CategoriesJSON as categories,
         DeliveryAreasJSON as deliveryAreas,
         Status as status,
@@ -35,8 +35,8 @@ exports.getAllSuppliers = async (req, res) => {
         RegistrationDate as registered,
         CipcStatus as cipcStatus,
         Website as website,
-        MobileNumber as mobile,
-        Email as email,
+        COALESCE(NULLIF(ApplicationContactMobile, ''), MobileNumber) as mobile,
+        COALESCE(NULLIF(ApplicationContactEmail, ''), Email) as email,
         RegisteredAddress as registeredAddress,
         BusinessAddress as businessAddress,
         PostalAddress as postalAddress,
@@ -102,7 +102,7 @@ exports.updateSupplierStatus = async (req, res) => {
       const isApproved = status === 'Approved';
       await connection.query(
         `INSERT INTO Notifications (SupplierID, Type, Title, Message)
-         VALUES (?, 'application', ?, ?)`,
+         VALUES (?, 'system', ?, ?)`,
         [
           id,
           `Supplier application ${status.toLowerCase()}`,

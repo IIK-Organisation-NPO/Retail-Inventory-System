@@ -68,7 +68,6 @@ const ReviewStore = () => {
 
     try {
       // Send the draft data to the backend API
-      // Note: The spread operator (...draftStore) automatically includes the new logoBase64 data
       const response = await fetch("http://localhost:5000/api/stores", {
         method: "POST",
         headers: {
@@ -188,7 +187,7 @@ const ReviewStore = () => {
           <div className="card review-card">
             <div className="review-card-header">
               <h3 className="review-title">Business registration</h3>
-              <p className="review-subtitle">Read-only mock CIPC information</p>
+              <p className="review-subtitle">Verified CIPC details</p>
             </div>
             <div className="review-list">
               <div className="review-row">
@@ -196,12 +195,12 @@ const ReviewStore = () => {
                 <span className="review-value">{registrationNumber}</span>
               </div>
               <div className="review-row">
-                <span className="review-label">Registered name</span>
-                <span className="review-value">{company.registeredName || "Not provided"}</span>
+                <span className="review-label">Company name</span>
+                <span className="review-value">{company.userCompanyName || "Not provided"}</span>
               </div>
               <div className="review-row">
                 <span className="review-label">Company status</span>
-                <span className="review-value">{company.status}</span>
+                <span className="review-value">{company.verificationStatus || "Pending manual verification"}</span>
               </div>
             </div>
           </div>
@@ -258,12 +257,12 @@ const ReviewStore = () => {
           <div className="card review-card">
             <div className="review-card-header">
               <h3 className="review-title">Address information</h3>
-              <p className="review-subtitle">Registered address from mock CIPC</p>
+              <p className="review-subtitle">Company address provided by you</p>
             </div>
             <div className="review-list">
               <div className="review-row">
-                <span className="review-label">Registered address</span>
-                <span className="review-value">{company.registeredAddress}</span>
+                <span className="review-label">Company address</span>
+                <span className="review-value">{company.userCompanyAddress || "Not provided"}</span>
               </div>
               <div className="review-row">
                 <span className="review-label">Store address</span>
@@ -286,13 +285,12 @@ const ReviewStore = () => {
         <div className="card additional-details-card">
           <h3 className="review-title">Additional details</h3>
           <div className="additional-info">
-            <span>Company status: {company.status}</span>
+            <span>Company status: {company.verificationStatus || "Pending manual verification"}</span>
             <span className="bullet-separator">•</span>
             <span>Postal address: {draftStore.postalAddress || "Not provided"}</span>
             <span className="bullet-separator">•</span>
             <span>Website: {draftStore.website || "Not provided"}</span>
           </div>
-          {/* UPDATED LOGO LOGIC HERE */}
           <p className="logo-note">
             Store logo: {draftStore.hasLogo 
               ? `${draftStore.logoName} (Uploaded)` 

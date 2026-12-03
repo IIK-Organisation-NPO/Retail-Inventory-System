@@ -543,3 +543,54 @@
     flex-direction: column;
   }
 }
+
+/* ============================================
+   CIPC MANUAL VERIFICATION REMINDER
+   ============================================ */
+
+.admin-cipc-reminder {
+  background-color: #fff8e1;
+  border-left: 4px solid #f59e0b;
+  padding: 12px 14px;
+  border-radius: 6px;
+  margin: 12px 0 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: #78350f;
+}
+
+.admin-cipc-reminder strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #92400e;
+  font-weight: 700;
+}
+
+.admin-cipc-reminder p {
+  margin: 0;
+}
+
+.admin-cipc-reminder code {
+  background: #fff;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-family: "SF Mono", Monaco, Menlo, monospace;
+  font-size: 0.85em;
+  color: #1f2937;
+}
+
+.admin-cipc-reminder a {
+  color: #92400e;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.admin-cipc-reminder a:hover {
+  color: #78350f;
+}
+
+/* Slightly tighter spacing when inside the approve confirmation modal */
+.admin-cipc-reminder-modal {
+  margin: 12px 0;
+  font-size: 0.85rem;
+}

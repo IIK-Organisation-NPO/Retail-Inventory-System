@@ -380,6 +380,24 @@ const AdminStores = () => {
             <span className={statusClass(detailStatus)}>{detailStatus}</span>
             {detailStatus === "Pending approval" ? (
               <>
+                {/* CIPC manual verification reminder */}
+                <div className="admin-cipc-reminder">
+                  <strong>⚠️ Verify before approving</strong>
+                  <p>
+                    CIPC does not expose a public verification API. Confirm that registration
+                    number <code>{detailStore.registrationNumber}</code> is valid by checking it
+                    on the{" "}
+                    <a
+                      href="https://eservices.cipc.co.za"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      CIPC eServices portal
+                    </a>{" "}
+                    before approving.
+                  </p>
+                </div>
+
                 <p className="admin-store-decision-copy">
                   Checking the number at CIPC does not approve the account. Compare the details, then decide.
                 </p>
@@ -666,6 +684,26 @@ const AdminStores = () => {
                   ? `Reactivate ${dialog.storeName}? Its owner and staff will be able to use it again.`
                   : `Approve ${dialog.storeName}? The owner can then sign in, add products and send procurement requests.`}
               </p>
+
+              {/* CIPC manual verification reminder — also shown in the confirmation modal */}
+              {dialog.status !== "Suspended" && (
+                <div className="admin-cipc-reminder admin-cipc-reminder-modal">
+                  <strong>⚠️ Have you verified the CIPC number?</strong>
+                  <p>
+                    Open{" "}
+                    <a
+                      href="https://eservices.cipc.co.za"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      CIPC eServices
+                    </a>{" "}
+                    and confirm the registration number on this store is valid before clicking
+                    Approve.
+                  </p>
+                </div>
+              )}
+
               <p className="admin-store-modal-note">The owner is told in the app.</p>
               {formErrors.general && (
                 <p style={ERROR_STYLE} role="alert">

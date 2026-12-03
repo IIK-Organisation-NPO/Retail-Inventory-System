@@ -7,30 +7,83 @@ import "../../Style/Store Owner/CompanyInformation.css";
 
 const CompanyInformation = () => {
   const navigate = useNavigate();
-  const [cipcNumber, setCipcNumber] = useState("2024/123456/07");
 
-  // 1. Fetch the CIPC number entered in Step 1 (RegisterStore)
+  // The verified CIPC number from Step 1 (read-only)
+  const [cipcNumber, setCipcNumber] = useState("");
+  const [cipcStatus, setCipcStatus] = useState("");
+
+  // User-typed details (editable)
+  const [companyName, setCompanyName] = useState("");
+  const [companyAddress, setCompanyAddress] = useState("");
+
+  // Validation
+  const [errors, setErrors] = useState({});
+
+  // 1. On mount: load the verified CIPC number and any previously saved drafts
   useEffect(() => {
     const savedCipc = localStorage.getItem("draftCipc");
+    const savedStatus = localStorage.getItem("draftCipcStatus");
+    const savedCompany = localStorage.getItem("draftCompany");
+
     if (savedCipc) {
       setCipcNumber(savedCipc);
+    } else {
+      // No CIPC number — send user back to Step 1
+      navigate("/store-owner/stores/register");
+      return;
     }
-  }, []);
 
-  // 2. Save the mock company data to localStorage and proceed
+    if (savedStatus) {
+      setCipcStatus(savedStatus);
+    }
+
+    // If they came back to this page, restore what they typed
+    if (savedCompany) {
+      try {
+        const parsed = JSON.parse(savedCompany);
+        setCompanyName(parsed.userCompanyName || "");
+        setCompanyAddress(parsed.userCompanyAddress || "");
+      } catch {
+        // ignore bad data
+      }
+    }
+  }, [navigate]);
+
+  // 2. Validate and continue
   const handleContinue = () => {
+    const newErrors = {};
+
+    if (!companyName.trim()) {
+      newErrors.companyName = "Company name is required.";
+    } else if (companyName.trim().length < 2) {
+      newErrors.companyName = "Company name must be at least 2 characters.";
+    } else if (companyName.trim().length > 100) {
+      newErrors.companyName = "Company name must be 100 characters or less.";
+    }
+
+    if (!companyAddress.trim()) {
+      newErrors.companyAddress = "Company address is required.";
+    } else if (companyAddress.trim().length < 5) {
+      newErrors.companyAddress = "Company address must be at least 5 characters.";
+    } else if (companyAddress.trim().length > 200) {
+      newErrors.companyAddress = "Company address must be 200 characters or less.";
+    }
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
+      return;
+    }
+
+    // Save the user-typed details so Review page can show them
     const companyData = {
       registrationNumber: cipcNumber,
-      registeredName: "Mseleku Trading (Pty) Ltd",
-      companyType: "Public Company",
-      registrationDate: "12 March 2024",
-      status: "In Business",
-      registeredAddress: "18 Lagoon Drive, Umhlanga, KwaZulu-Natal, 4319"
+      verificationStatus: cipcStatus || "Pending manual verification",
+      userCompanyName: companyName.trim(),
+      userCompanyAddress: companyAddress.trim(),
     };
 
-    // Save it so the Review page can show it
     localStorage.setItem("draftCompany", JSON.stringify(companyData));
-    
+
     // Move to Step 3
     navigate("/store-owner/stores/register/store-profile");
   };
@@ -45,7 +98,9 @@ const CompanyInformation = () => {
         <header className="page-header">
           <div>
             <h1 className="page-title">Register a store</h1>
-            <p className="page-subtitle">Review the company information returned by the verification service.</p>
+            <p className="page-subtitle">
+              Confirm the registration number and enter your company details.
+            </p>
           </div>
           
           <div className="header-actions">
@@ -61,7 +116,9 @@ const CompanyInformation = () => {
             {/* Step 1: Completed */}
             <div className="step completed">
               <div className="step-circle">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
               </div>
               <span className="step-label">Company check</span>
             </div>
@@ -93,66 +150,127 @@ const CompanyInformation = () => {
           </div>
         </div>
 
-        {/* Company Information Card */}
+        {/* Company Information Form */}
         <div className="card info-display-card">
           <h2 className="form-title">Company information</h2>
           
           <p className="form-desc">
-            Check that this is the correct company. These details cannot be edited as verified facts.
+            Your CIPC registration number has been verified. Now enter the company name
+            and address as they appear on your CIPC certificate.
           </p>
 
-          {/* Data List */}
+          {/* Verified Registration Number (read-only) */}
           <div className="company-data-list">
-            
             <div className="data-row">
-              <span className="data-label">Registration number</span>
-              <span className="data-value">{cipcNumber}</span>
+              <span className="data-label">CIPC registration number</span>
+              <span className="data-value" style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                {cipcNumber}
+                <span
+                  style={{
+                    backgroundColor: "#dcfce7",
+                    color: "#166534",
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                  }}
+                >
+                  ✓ Verified
+                </span>
+              </span>
             </div>
-            
-            <div className="data-row">
-              <span className="data-label">Registered company name</span>
-              <span className="data-value">Mseleku Trading (Pty) Ltd</span>
+            {cipcStatus && (
+              <div className="data-row">
+                <span className="data-label">CIPC status</span>
+                <span className="data-value">{cipcStatus}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Editable Fields */}
+          <div style={{ marginTop: "24px" }}>
+            {/* Company Name */}
+            <div className="input-group" style={{ marginBottom: "18px" }}>
+              <label htmlFor="companyName" style={{ fontWeight: 600, display: "block", marginBottom: "6px" }}>
+                Company name <span style={{ color: "#c62828" }}>*</span>
+              </label>
+              <input
+                id="companyName"
+                type="text"
+                className="form-input"
+                placeholder="e.g. Mseleku Trading (Pty) Ltd"
+                value={companyName}
+                onChange={(e) => {
+                  setCompanyName(e.target.value);
+                  if (errors.companyName) setErrors({ ...errors, companyName: "" });
+                }}
+                maxLength={100}
+                style={{
+                  borderColor: errors.companyName ? "#c62828" : undefined,
+                }}
+              />
+              {errors.companyName && (
+                <span style={{ color: "#c62828", fontSize: "0.85rem", marginTop: "4px", display: "block" }}>
+                  {errors.companyName}
+                </span>
+              )}
+              <p style={{ fontSize: "0.8rem", color: "#6b7280", marginTop: "4px", marginBottom: 0 }}>
+                Enter the exact company name as shown on your CIPC certificate.
+              </p>
             </div>
-            
-            <div className="data-row">
-              <span className="data-label">Company type</span>
-              <span className="data-value">Public Company</span>
+
+            {/* Company Address */}
+            <div className="input-group" style={{ marginBottom: "18px" }}>
+              <label htmlFor="companyAddress" style={{ fontWeight: 600, display: "block", marginBottom: "6px" }}>
+                Registered company address <span style={{ color: "#c62828" }}>*</span>
+              </label>
+              <textarea
+                id="companyAddress"
+                className="form-input"
+                placeholder="e.g. 18 Lagoon Drive, Umhlanga, KwaZulu-Natal, 4319"
+                value={companyAddress}
+                onChange={(e) => {
+                  setCompanyAddress(e.target.value);
+                  if (errors.companyAddress) setErrors({ ...errors, companyAddress: "" });
+                }}
+                maxLength={200}
+                rows={3}
+                style={{
+                  borderColor: errors.companyAddress ? "#c62828" : undefined,
+                  resize: "vertical",
+                  fontFamily: "inherit",
+                  padding: "10px 12px",
+                }}
+              />
+              {errors.companyAddress && (
+                <span style={{ color: "#c62828", fontSize: "0.85rem", marginTop: "4px", display: "block" }}>
+                  {errors.companyAddress}
+                </span>
+              )}
+              <p style={{ fontSize: "0.8rem", color: "#6b7280", marginTop: "4px", marginBottom: 0 }}>
+                Enter the registered address as shown on your CIPC certificate.
+              </p>
             </div>
-            
-            <div className="data-row">
-              <span className="data-label">Registration date</span>
-              <span className="data-value">12 March 2024</span>
-            </div>
-            
-            <div className="data-row">
-              <span className="data-label">Company status</span>
-              <span className="data-value">In Business</span>
-            </div>
-            
-            <div className="data-row">
-              <span className="data-label">Registered address</span>
-              <span className="data-value">18 Lagoon Drive, Umhlanga, KwaZulu-Natal, 4319</span>
-            </div>
-            
           </div>
         </div>
 
         {/* Bottom Disclaimer */}
         <div className="disclaimer-banner">
-          Verification confirms company details only. It is not platform approval.
+          Verification confirms the registration number only. Company name and address are entered by you
+          and will be checked by the Admin before approval.
         </div>
 
         {/* Bottom Actions */}
         <div className="bottom-actions-row">
-          <button 
-            className="btn-outline" 
+          <button
+            className="btn-outline"
             onClick={() => navigate("/store-owner/stores/register")}
           >
             Back
           </button>
           
-          <button 
-            className="btn-primary" 
+          <button
+            className="btn-primary"
             onClick={handleContinue}
           >
             Continue to store profile

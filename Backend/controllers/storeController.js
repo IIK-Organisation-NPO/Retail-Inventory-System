@@ -51,13 +51,15 @@ exports.createStore = async (req, res) => {
       return res.status(409).json({ message: 'You already have a store with this name.' });
     }
 
-    // PART C: Check the company with CIPC again, on the server
+    // PART C: Try the automated CIPC lookup.
+    // If the company is found in our demo registry AND is deregistered, block it.
+    // If it is not found (null), allow it and defer to Admin manual verification.
     const company = await lookupCompany(regNumber);
-    if (!company) {
-      return res.status(404).json({ message: 'No company found for this registration number.' });
-    }
-    if (String(company.status).toLowerCase() !== 'in business') {
-      return res.status(400).json({ message: 'This company is not in business, so a store cannot be registered.' });
+    
+    if (company && String(company.status).toLowerCase() !== 'in business') {
+      return res.status(400).json({ 
+        message: `This company is ${company.status.toLowerCase()}, so a store cannot be registered.` 
+      });
     }
 
     // PART D: Process the Logo (Convert Base64 string to Buffer for LONGBLOB)
@@ -69,6 +71,7 @@ exports.createStore = async (req, res) => {
     }
 
     // PART E: Save. Status is left out on purpose: the database fills in 'Pending'.
+    // We are using the `name` and `addr` typed by the user in the frontend.
     const [result] = await db.query(
       `INSERT INTO STORES
       (OwnerID, StoreName, RegistrationNumber, StoreCategory, StoreDescription, ContactNumber, Email, Province, Municipality, Address, OperatingHours, StoreLogo, LogoFileName, LogoFileType)

@@ -329,7 +329,7 @@ const SupplierDashboard = () => {
   const [deliveryAreas, setDeliveryAreas] = useState([]);
   const [showAddArea, setShowAddArea] = useState(false);
   const [newDeliveryArea, setNewDeliveryArea] = useState("");
-  const [sameRegisteredAddress, setSameRegisteredAddress] = useState(true);
+  const [sameRegisteredAddress, setSameRegisteredAddress] = useState(false);
   const [businessAddress, setBusinessAddress] = useState("");
   const [postalAddress, setPostalAddress] = useState("");
   const [province, setProvince] = useState("Gauteng");
@@ -338,13 +338,13 @@ const SupplierDashboard = () => {
   const [confirmedApplicationDetails, setConfirmedApplicationDetails] =
     useState(false);
   const [applicationSubmitted, setApplicationSubmitted] = useState(false);
+  const [hasSubmittedApplication, setHasSubmittedApplication] = useState(false);
   const [submittingApplication, setSubmittingApplication] = useState(false);
   const [companyDetailsErrors, setCompanyDetailsErrors] = useState({});
 
   const [applicationApproved, setApplicationApproved] = useState(
     () => localStorage.getItem("supplierApplicationApproved") === "true"
   );
-  const [supplierStatus, setSupplierStatus] = useState("");
   const [approvalStatusLoading, setApprovalStatusLoading] = useState(true);
   const [approvalStatusResolved, setApprovalStatusResolved] = useState(false);
   const [approvalStatusError, setApprovalStatusError] = useState("");
@@ -440,7 +440,6 @@ const SupplierDashboard = () => {
         if (!cancelled) {
           localStorage.setItem("supplierApplicationApproved", String(approved));
           localStorage.setItem("companyName", companyName);
-          setSupplierStatus(status);
           setSupplierCompanyName(companyName || "Supplier");
           const hasLogo = Boolean(profile.hasLogo);
           setSupplierHasLogo(hasLogo);
@@ -449,7 +448,7 @@ const SupplierDashboard = () => {
             setCompanyLogoError("");
           }
           setApplicationApproved(approved);
-          setApplicationSubmitted(status.toLowerCase() === "pending");
+          setHasSubmittedApplication(profile.hasSubmittedApplication === true);
           setShowApprovalNotice((current) => current || (approved && !wasApproved));
           setApprovalStatusError("");
           setApprovalStatusResolved(true);
@@ -552,18 +551,25 @@ const SupplierDashboard = () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "CIPC lookup failed.");
 
+      const registeredAddress =
+        typeof data.address === "string" ? data.address.trim() : "";
+      const companyName =
+        typeof data.companyName === "string" && data.companyName.trim()
+          ? data.companyName.trim()
+          : supplierCompanyName.trim();
+
       // Assuming backend returns { companyName, companyType, registrationDate, status, address }
       setVerifiedCompany({
         registrationNumber,
-        name: data.companyName,
+        name: companyName,
         type: data.companyType,
         registrationDate: data.registrationDate,
         status: data.status,
-        registeredAddress: data.address,
+        registeredAddress,
       });
-      
-      setSameRegisteredAddress(true);
-      setBusinessAddress(data.address);
+
+      setSameRegisteredAddress(Boolean(registeredAddress));
+      setBusinessAddress(registeredAddress);
     } catch (err) {
       setVerificationError(err.message);
     } finally {
@@ -645,8 +651,7 @@ const SupplierDashboard = () => {
     .map((word) => word[0])
     .join("")
     .toUpperCase();
-  const hasPendingApplication =
-    applicationSubmitted || supplierStatus.toLowerCase() === "pending";
+  const hasPendingApplication = applicationSubmitted || hasSubmittedApplication;
   const handleCompanyLogoError = () => {
     if (companyLogoUrl) URL.revokeObjectURL(companyLogoUrl);
     setCompanyLogoUrl("");
@@ -663,6 +668,14 @@ const SupplierDashboard = () => {
       const payload = {
         cipcNumber: cipcNumber.trim(),
         companyName: verifiedCompany.name,
+        companyType: verifiedCompany.type,
+        registrationDate:
+          typeof verifiedCompany.registrationDate === "string" &&
+          verifiedCompany.registrationDate.trim().toLowerCase() !== "unknown"
+            ? verifiedCompany.registrationDate.trim()
+            : null,
+        cipcStatus: verifiedCompany.status,
+        registeredAddress: verifiedCompany.registeredAddress,
         contactPerson,
         contactMobile,
         contactEmail,
@@ -691,6 +704,7 @@ const SupplierDashboard = () => {
       if (!res.ok) throw new Error(data.message || "Failed to submit application.");
 
       setApplicationSubmitted(true);
+      setHasSubmittedApplication(true);
       if (logoFile) setSupplierHasLogo(true);
       setShowApplicationReview(false);
       setShowCompanyDetails(false);
@@ -1341,6 +1355,7 @@ const SupplierDashboard = () => {
                       id="supplier-same-address"
                       type="checkbox"
                       checked={sameRegisteredAddress}
+                      disabled={!verifiedCompany.registeredAddress}
                       onChange={(event) => {
                         const checked = event.target.checked;
                         setSameRegisteredAddress(checked);

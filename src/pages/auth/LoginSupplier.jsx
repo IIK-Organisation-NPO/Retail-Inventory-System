@@ -90,7 +90,11 @@ const LoginSupplier = () => {
 
       // Handle specific errors based on backend status codes
       if (!response.ok) {
-        if (response.status === 404) {
+        if (
+          response.status === 404 ||
+          (response.status === 401 &&
+            /no account found/i.test(data.message || ""))
+        ) {
           // Email not found in database
           setValidationErrors({ email: data.message });
           setLoading(false);
