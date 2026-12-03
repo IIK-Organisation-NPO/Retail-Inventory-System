@@ -26,6 +26,7 @@ import StoreProfile from "../pages/Store Owner/StoreProfile";
 import ReviewStore from "../pages/Store Owner/ReviewStore";
 import EditStore from "../pages/Store Owner/EditStore";
 import Reports from "../pages/Store Owner/Reports";
+import StoreOwnerProcument from "../pages/Store Owner/StoreOwnerProcument";
 // Store Owner pages
 import StoreOwnerInventory from '../pages/Store Owner/StoreOwnerInventory';
 import StoreOwner_MovementHistory from '../pages/Store Owner/StoreOwner_MovementHistory';
@@ -103,6 +104,7 @@ const AppRoutes = () => {
         <Route path="/store-owner/profile" element={<StoreOwner_Profile />} />
         <Route path="/store-owner/settings" element={<StoreOwner_Settings />} />
         <Route path="/store-owner/reports" element={<Reports />} />
+        <Route path="/store-owner/procurement" element={<StoreOwnerProcument />} />
      
        {/* Staff Routes */}
        <Route path="/staff" element={<StaffDashboard />} />

@@ -5,7 +5,9 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
+import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import { STORES, readSavedStoreId, readStoreLogo } from "../../data/stores";
+import { saveStoreOwnerProcurementRequest } from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 // Chart data
@@ -28,6 +30,7 @@ const INITIAL_STAFF = [
 const Dashboard = () => {
   const navigate = useNavigate();
   const [showAddStaff, setShowAddStaff] = useState(false);
+  const [showProcurementRequest, setShowProcurementRequest] = useState(false);
   const [staff, setStaff] = useState(INITIAL_STAFF);
   const [storeId, setStoreId] = useState(() => readSavedStoreId(STORES));
   const [storeLogo, setStoreLogo] = useState(() => readStoreLogo(readSavedStoreId(STORES)));
@@ -89,7 +92,13 @@ const Dashboard = () => {
             >
               Stock in
             </button>
-            <button className="btn-secondary">Request stock</button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowProcurementRequest(true)}
+            >
+              Request stock
+            </button>
             <StoreOwner_UserMenu />
           </div>
         </header>
@@ -275,7 +284,13 @@ const Dashboard = () => {
         <div className="card">
           <div className="card-header">
             <h3>Procurement network</h3>
-            <button className="btn-outline">New Request</button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => setShowProcurementRequest(true)}
+            >
+              New Request
+            </button>
           </div>
           <table className="data-table">
             <thead>
@@ -314,6 +329,12 @@ const Dashboard = () => {
             { ...member, id: Date.now(), status: "Active" },
           ])}
           onClose={() => setShowAddStaff(false)}
+        />
+      )}
+      {showProcurementRequest && (
+        <StoreOwnerProcurementRequestPopup
+          onClose={() => setShowProcurementRequest(false)}
+          onSave={saveStoreOwnerProcurementRequest}
         />
       )}
     </div>
