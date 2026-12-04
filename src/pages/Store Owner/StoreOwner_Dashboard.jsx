@@ -6,7 +6,9 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
+import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import { readStoreLogo } from "../../data/stores";
+import { saveStoreOwnerProcurementRequest } from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
@@ -50,13 +52,21 @@ const rand = (amount) =>
     maximumFractionDigits: 2,
   });
 
+const getInitials = (name) =>
+  String(name || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
 const Dashboard = () => {
   const navigate = useNavigate();
   const token = localStorage.getItem("token");
   const storeId = localStorage.getItem("activeStoreId") || 1;
 
-  // NOTE: we no longer keep a separate `staff` state — the dashboard payload
-  // already includes `staff`, so we use it from `dashboard.staff` below.
+  // All hooks live at the top, before any early return.
   const [dashboard, setDashboard] = useState(null);
   const [stores, setStores] = useState([]);
 
@@ -65,6 +75,7 @@ const Dashboard = () => {
   const [updatedAt, setUpdatedAt] = useState("");
 
   const [showAddStaff, setShowAddStaff] = useState(false);
+  const [showProcurementRequest, setShowProcurementRequest] = useState(false);
 
   // --- 1. LOAD DASHBOARD NUMBERS ---
   const loadDashboard = useCallback(
@@ -152,6 +163,15 @@ const Dashboard = () => {
     await loadDashboard();
   };
 
+  // --- 4. SAVE PROCUREMENT / DEMAND REQUEST (kgotso's popup) ---
+  const handleSaveProcurementRequest = async (request) => {
+    // Pass the active store along in case the save function uses it
+    const result = await saveStoreOwnerProcurementRequest(request, String(storeId));
+    // Refresh so "Open requests" and the procurement table stay current
+    await loadDashboard();
+    return result;
+  };
+
   if (!token) {
     return <Navigate to="/login/store-owner-staff" replace />;
   }
@@ -177,7 +197,7 @@ const Dashboard = () => {
   const salesData = data.salesData || [];
   const topSelling = data.topSelling || [];
   const lowStock = data.lowStock || [];
-  const staff = data.staff || [];        // real staff from the dashboard payload
+  const staff = data.staff || []; // real staff from the dashboard payload
   const procurement = data.procurement || [];
 
   const avgSale =
@@ -192,15 +212,12 @@ const Dashboard = () => {
 
   const storeName = data.storeName || "";
   const storeLogo = readStoreLogo(String(storeId));
-  const storeInitials = storeName
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const storeInitials = getInitials(storeName);
 
-  const isMobileTaken = (mobile) => staff.some((member) => member.mobile === mobile);
+  // The dashboard staff payload may not include mobile numbers, so only
+  // compare when one is present. The backend should still reject duplicates.
+  const isMobileTaken = (mobile) =>
+    staff.some((member) => member.mobile && member.mobile === mobile);
 
   return (
     <div className="app-layout">
@@ -243,7 +260,13 @@ const Dashboard = () => {
             >
               Stock in
             </button>
-            <button className="btn-secondary">Request stock</button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowProcurementRequest(true)}
+            >
+              Request stock
+            </button>
             <StoreOwner_UserMenu />
           </div>
         </header>
@@ -478,7 +501,13 @@ const Dashboard = () => {
         <div className="card">
           <div className="card-header">
             <h3>Procurement network</h3>
-            <button className="btn-outline">New Request</button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => setShowProcurementRequest(true)}
+            >
+              New Request
+            </button>
           </div>
           <table className="data-table">
             <thead>
@@ -518,6 +547,12 @@ const Dashboard = () => {
           isMobileTaken={isMobileTaken}
           onSave={handleAddStaff}
           onClose={() => setShowAddStaff(false)}
+        />
+      )}
+      {showProcurementRequest && (
+        <StoreOwnerProcurementRequestPopup
+          onClose={() => setShowProcurementRequest(false)}
+          onSave={handleSaveProcurementRequest}
         />
       )}
     </div>

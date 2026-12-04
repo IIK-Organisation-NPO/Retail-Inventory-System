@@ -17,45 +17,56 @@ const CANT_SUPPLY_REASONS = [
 ];
 
 /* Shared: order summary shown on the Confirm and Details popups */
-const OrderSummary = ({ order }) => (
-  <>
-    <span className="sop-chip">
-      Accepted by {order.deliveries.length} of {plural(order.storesInRequest, "store")}
-    </span>
+const OrderSummary = ({ order }) => {
+  const deliveryCount = order.deliveries.filter((delivery) => delivery.fulfillment === "delivery").length;
+  const collectionCount = order.deliveries.filter((delivery) => delivery.fulfillment === "collection").length;
+  const collectionReadyFrom = order.deliveries.find((delivery) => delivery.collectionReadyFrom)?.collectionReadyFrom;
 
-    <dl className="sop-rows">
-      <div><dt>Order</dt><dd>{order.id}</dd></div>
-      <div><dt>Product</dt><dd>{order.product}</dd></div>
-      <div><dt>Quantity accepted</dt><dd>{order.quantity} units</dd></div>
-      <div><dt>Unit price</dt><dd>{formatRand(order.unitPrice)}</dd></div>
-      <div><dt>Total</dt><dd>{formatRand(order.quantity * order.unitPrice)}</dd></div>
-      <div><dt>Your minimum order</dt><dd>{order.minimumOrder} units</dd></div>
-      <div><dt>Deliver by</dt><dd>{formatOrderDate(order.deliverBy)}</dd></div>
-    </dl>
+  return (
+    <>
+      <span className="sop-chip">
+        Accepted by {order.deliveries.length} of {plural(order.storesInRequest, "store")}
+      </span>
 
-    <h3 className="sop-subtitle">Deliver to {plural(order.deliveries.length, "store")}</h3>
-    <ul className="sop-stores">
-      {order.deliveries.map((delivery) => (
-        <li key={delivery.store}>
-          <div>
-            <strong>{delivery.store}</strong>
-            <span>{delivery.address}</span>
-          </div>
-          <div className="sop-stores-amount">
-            <strong>{delivery.units} units</strong>
-            <span>{formatRand(delivery.units * order.unitPrice)}</span>
-          </div>
-        </li>
+      <dl className="sop-rows">
+        <div><dt>Order</dt><dd>{order.id}</dd></div>
+        <div><dt>Product</dt><dd>{order.product}</dd></div>
+        <div><dt>Quantity accepted</dt><dd>{order.quantity} units</dd></div>
+        <div><dt>Unit price</dt><dd>{formatRand(order.unitPrice)}</dd></div>
+        <div><dt>Total</dt><dd>{formatRand(order.quantity * order.unitPrice)}</dd></div>
+        <div><dt>Your minimum order</dt><dd>{order.minimumOrder} units</dd></div>
+        <div><dt>Deliver by</dt><dd>{formatOrderDate(order.deliverBy)}</dd></div>
+        {collectionReadyFrom && (
+          <div><dt>Collection ready from</dt><dd>{formatOrderDate(collectionReadyFrom)}</dd></div>
+        )}
+      </dl>
+
+      <h3 className="sop-subtitle">
+        Delivery and collection: {plural(deliveryCount, "delivery")}, {plural(collectionCount, "collection")}
+      </h3>
+      <ul className="sop-stores">
+        {order.deliveries.map((delivery) => (
+          <li key={delivery.store}>
+            <div>
+              <strong>{delivery.store}</strong>
+              <span>{delivery.fulfillmentDetails ?? delivery.address}</span>
+            </div>
+            <div className="sop-stores-amount">
+              <strong>{delivery.units} units</strong>
+              <span>{formatRand(delivery.units * order.unitPrice)}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {order.notInOrder.map((item) => (
+        <p key={item.store} className="sop-excluded">
+          {item.store} ({item.units} units) has not accepted and is not part of this order.
+        </p>
       ))}
-    </ul>
-
-    {order.notInOrder.map((item) => (
-      <p key={item.store} className="sop-excluded">
-        {item.store} ({item.units} units) has not accepted and is not part of this order.
-      </p>
-    ))}
-  </>
-);
+    </>
+  );
+};
 
 /* Popup 1: Confirm order */
 export const SupplierConfirmOrderPopup = ({ order, onClose, onConfirm, onCantSupply }) => {

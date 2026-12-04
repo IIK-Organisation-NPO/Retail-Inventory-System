@@ -79,7 +79,6 @@ const fetchOrders = async () => {
   return { companyName: body.companyName, orders: body.orders.map(toViewModel) };
 };
 
-
 const SupplierOrders = () => {
   const [data, setData] = useState({ companyName: "", orders: [] });
   const [loading, setLoading] = useState(true);

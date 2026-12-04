@@ -6,11 +6,16 @@ import "../../Style/components/Supplier/SupplierDemandRequests.css";
 
 const API_BASE = "http://localhost:5000";
 
+const DEPOTS = ["Pietermaritzburg depot", "Durban depot"];
+
 const EMPTY_QUOTE = {
   unitPrice: "",
   quantity: "",
   deliveryDate: "",
   minimumOrder: "",
+  collectionAvailable: false,
+  collectionDepot: "",
+  collectionReadyFrom: "",
   notes: "",
   confirmed: false,
 };
@@ -66,6 +71,11 @@ const validateQuote = (form, available) => {
   if (!form.minimumOrder) errors.minimumOrder = "Enter a minimum order quantity.";
   else if (!Number.isInteger(minimum) || minimum < 1) errors.minimumOrder = "Enter a whole number of 1 or more.";
   else if (quantityOk && minimum > quantity) errors.minimumOrder = "Cannot be more than the quantity you can supply.";
+
+  if (form.collectionAvailable) {
+    if (!form.collectionDepot) errors.collectionDepot = "Choose a collection depot.";
+    if (!form.collectionReadyFrom) errors.collectionReadyFrom = "Choose the date it is ready for collection.";
+  }
 
   if (form.notes.trim().length > 500) errors.notes = "Notes must be 500 characters or fewer.";
   if (!form.confirmed) errors.confirmed = "Tick the box to confirm you can supply this.";
@@ -167,9 +177,15 @@ const SupplierDemandRequests = () => {
     if (Object.keys(found).length > 0) return;
     setSubmitting(true);
     try {
+      // Only send collection details when collection is ticked
+      const payload = {
+        ...quoteForm,
+        collectionDepot: quoteForm.collectionAvailable ? quoteForm.collectionDepot : "",
+        collectionReadyFrom: quoteForm.collectionAvailable ? quoteForm.collectionReadyFrom : "",
+      };
       await apiRequest(`/${selectedRequest.id}/quotes`, {
         method: "POST",
-        body: JSON.stringify(quoteForm),
+        body: JSON.stringify(payload),
       });
       setShowSubmissionConfirmation(true);
       await reload();
@@ -184,6 +200,16 @@ const SupplierDemandRequests = () => {
   const updateQuoteField = (field, value) => {
     setQuoteForm((current) => ({ ...current, [field]: value }));
     setFieldErrors((current) => ({ ...current, [field]: undefined }));
+  };
+
+  const toggleCollection = (checked) => {
+    setQuoteForm((current) => ({ ...current, collectionAvailable: checked }));
+    setFieldErrors((current) => ({
+      ...current,
+      collectionAvailable: undefined,
+      collectionDepot: undefined,
+      collectionReadyFrom: undefined,
+    }));
   };
 
   const quotedDetails = selectedRequest?.quote ?? null;
@@ -250,6 +276,17 @@ const SupplierDemandRequests = () => {
                       <div><dt>Quantity</dt><dd>{quotedDetails.quantity}</dd></div>
                       <div><dt>Total</dt><dd>{formatRand(quotedDetails.total)}</dd></div>
                       <div><dt>Delivery date</dt><dd>{formatDate(quotedDetails.deliveryDate)}</dd></div>
+                      {quotedDetails.collectionDepot && (
+                        <div>
+                          <dt>Collection</dt>
+                          <dd>
+                            {quotedDetails.collectionDepot}
+                            {quotedDetails.collectionReadyFrom
+                              ? `, ready from ${formatDate(quotedDetails.collectionReadyFrom)}`
+                              : ""}
+                          </dd>
+                        </div>
+                      )}
                       <div><dt>Status</dt><dd>{quotedDetails.status}</dd></div>
                     </dl>
                   </>
@@ -380,6 +417,14 @@ const SupplierDemandRequests = () => {
                   <div><dt>Minimum order</dt><dd>{quoteForm.minimumOrder} units</dd></div>
                   <div><dt>Total</dt><dd>{totalIfAccepted}</dd></div>
                   <div><dt>Delivery date</dt><dd>{formatDate(quoteForm.deliveryDate)}</dd></div>
+                  {quoteForm.collectionAvailable && (
+                    <div>
+                      <dt>Collection</dt>
+                      <dd>
+                        {quoteForm.collectionDepot}, ready from {formatDate(quoteForm.collectionReadyFrom)}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
                 <span className="supplier-demand-status">Submitted</span>
                 <button type="button" className="supplier-demand-primary-button" onClick={returnToRequests}>
@@ -457,33 +502,79 @@ const SupplierDemandRequests = () => {
                   The order goes ahead only if stores accept at least this many units.
                 </p>
 
+                <section className="supplier-quotation-collection" aria-labelledby="supplier-collection-title">
+                  <h3 id="supplier-collection-title">Collection (optional)</h3>
+                  <label className="supplier-quotation-collection-toggle">
+                    <input
+                      type="checkbox"
+                      checked={quoteForm.collectionAvailable}
+                      onChange={(event) => toggleCollection(event.target.checked)}
+                    />
+                    <span>Stores can collect this order from my depot.</span>
+                  </label>
+                  <div className="supplier-quotation-collection-fields">
+                    <label>
+                      Collection depot
+                      <select
+                        value={quoteForm.collectionDepot}
+                        style={errorBorder(fieldErrors.collectionDepot)}
+                        aria-invalid={Boolean(fieldErrors.collectionDepot)}
+                        onChange={(event) => updateQuoteField("collectionDepot", event.target.value)}
+                        disabled={!quoteForm.collectionAvailable}
+                      >
+                        <option value="">Select a depot</option>
+                        {DEPOTS.map((depot) => (
+                          <option key={depot} value={depot}>{depot}</option>
+                        ))}
+                      </select>
+                      <FieldError message={fieldErrors.collectionDepot} />
+                    </label>
+                    <label>
+                      Ready for collection from
+                      <input
+                        type="date"
+                        value={quoteForm.collectionReadyFrom}
+                        style={errorBorder(fieldErrors.collectionReadyFrom)}
+                        aria-invalid={Boolean(fieldErrors.collectionReadyFrom)}
+                        onChange={(event) => updateQuoteField("collectionReadyFrom", event.target.value)}
+                        disabled={!quoteForm.collectionAvailable}
+                      />
+                      <FieldError message={fieldErrors.collectionReadyFrom} />
+                    </label>
+                  </div>
+                  <p>Each store chooses delivery or collection when it confirms.</p>
+                </section>
+
                 <label className="supplier-quotation-notes">
                   Notes (optional)
                   <textarea
                     rows="3"
                     maxLength={500}
                     value={quoteForm.notes}
+                    style={errorBorder(fieldErrors.notes)}
+                    aria-invalid={Boolean(fieldErrors.notes)}
                     onChange={(event) => updateQuoteField("notes", event.target.value)}
                   />
+                  <FieldError message={fieldErrors.notes} />
                 </label>
 
                 <label className="supplier-quotation-confirm">
                   <input
                     type="checkbox"
                     checked={quoteForm.confirmed}
+                    aria-invalid={Boolean(fieldErrors.confirmed)}
                     onChange={(event) => updateQuoteField("confirmed", event.target.checked)}
                     required
                   />
                   <span>I confirm I can supply this quantity by the delivery date.</span>
                 </label>
+                <FieldError message={fieldErrors.confirmed} />
 
                 <p className="supplier-quotation-total">
                   <strong>Total for your quantity</strong>
                   <strong>{totalIfAccepted}</strong>
                 </p>
 
-                <FieldError message={fieldErrors.notes} />
-                <FieldError message={fieldErrors.confirmed} />
                 <FieldError message={submitError} />
 
                 <div className="supplier-quotation-actions">

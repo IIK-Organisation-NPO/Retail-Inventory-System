@@ -168,7 +168,13 @@ const LoginSupplier = () => {
               >
                 Store
               </button>
-              <button type="button" className="role-btn active">Supplier</button>
+              <button
+                type="button"
+                className="role-btn active"
+                onClick={() => navigate("/login")}
+              >
+                Supplier
+              </button>
             </div>
 
             {/* Added noValidate to prevent browser default popups */}
