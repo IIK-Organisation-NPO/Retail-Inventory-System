@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import StoreOwner_ConfirmModal from "./StoreOwner_ConfirmModal";
 
 const PRODUCTS = [
   "Ace Maize Meal 2.5kg",
@@ -16,9 +17,23 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   const [quantity, setQuantity] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [confirmation, setConfirmation] = useState(null);
+
+  const closeConfirmation = useCallback(() => setConfirmation(null), []);
+
+  const requestClose = () => setConfirmation("cancel");
 
   const submitRequest = (event) => {
     event.preventDefault();
+    if (!PRODUCTS.includes(product)) {
+      setError("Select a product from the suggestions.");
+      return;
+    }
+
+    setConfirmation("save");
+  };
+
+  const confirmSave = useCallback(() => {
     const saved = onSave({
       id: Date.now(),
       product,
@@ -30,17 +45,24 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
 
     if (!saved) {
       setError("Could not save your request. Please try again.");
+      setConfirmation(null);
       return;
     }
 
+    setConfirmation(null);
     onClose();
-  };
+  }, [note, onClose, onSave, product, quantity]);
+
+  const confirmCancel = useCallback(() => {
+    setConfirmation(null);
+    onClose();
+  }, [onClose]);
 
   return (
     <div
       className="procurement-modal-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       <section
@@ -51,14 +73,26 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       >
         <div className="procurement-modal-heading">
           <h2 id="new-procurement-title">New procurement request</h2>
-          <button type="button" className="procurement-close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="procurement-close" aria-label="Close" onClick={requestClose}>×</button>
         </div>
         <form onSubmit={submitRequest} className="procurement-form">
           <label>
             Product
-            <select value={product} onChange={(event) => setProduct(event.target.value)}>
-              {PRODUCTS.map((item) => <option key={item}>{item}</option>)}
-            </select>
+            <input
+              type="text"
+              list="procurement-product-options"
+              value={product}
+              onChange={(event) => {
+                setProduct(event.target.value);
+                setError("");
+              }}
+              placeholder="Search or select a product"
+              autoComplete="off"
+              required
+            />
+            <datalist id="procurement-product-options">
+              {PRODUCTS.map((item) => <option key={item} value={item} />)}
+            </datalist>
           </label>
           <label>
             Quantity needed
@@ -81,10 +115,32 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
           {error && <p className="procurement-request-error" role="alert">{error}</p>}
           <div className="procurement-modal-actions">
             <button type="submit" className="so-btn so-btn-primary">Submit request</button>
-            <button type="button" className="so-btn so-btn-outline" onClick={onClose}>Cancel</button>
+            <button type="button" className="so-btn so-btn-outline" onClick={requestClose}>Cancel</button>
           </div>
         </form>
       </section>
+      {confirmation === "cancel" && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Discard request?"
+          question="Are you sure you want to cancel this procurement request? Any information entered will be lost."
+          confirmLabel="Yes, discard"
+          cancelLabel="Keep editing"
+          onConfirm={confirmCancel}
+          onCancel={closeConfirmation}
+        />
+      )}
+      {confirmation === "save" && (
+        <StoreOwner_ConfirmModal
+          variant="primary"
+          title="Submit request?"
+          question={`Are you sure you want to submit a request for ${product}?`}
+          confirmLabel="Yes, submit"
+          cancelLabel="Keep editing"
+          onConfirm={confirmSave}
+          onCancel={closeConfirmation}
+        />
+      )}
     </div>
   );
 };

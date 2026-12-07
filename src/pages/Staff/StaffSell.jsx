@@ -4,6 +4,7 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import { STAFF_STORE } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
@@ -18,6 +19,7 @@ const INITIAL_PRODUCTS = [
 ];
 
 const StaffSell = () => {
+  const confirm = useConfirmation();
   const [products, setProducts] = useState(INITIAL_PRODUCTS);
   const [cart, setCart] = useState([
     { productId: 1, qty: 2 },
@@ -113,7 +115,7 @@ const StaffSell = () => {
     setNotice(`${product.product} added to current sale.`);
   };
 
-  const handleCompleteSale = (event) => {
+  const handleCompleteSale = async (event) => {
     event.preventDefault();
     if (!cart.length) {
       setError("Add at least one product to the sale.");
@@ -123,6 +125,14 @@ const StaffSell = () => {
       setError(`Collect the remaining ${formatRand(remaining)} before completing the sale.`);
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Complete sale?",
+      question: `Are you sure you want to complete this sale for ${formatRand(total)}?`,
+      confirmLabel: "Complete sale",
+    });
+    if (!confirmed) return;
 
     const paymentMethods = [
       cashPaid > 0 ? "Cash" : null,
@@ -168,7 +178,15 @@ const StaffSell = () => {
     setNotice("");
   };
 
-  const clearSale = () => {
+  const clearSale = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Clear current sale?",
+      question: "Are you sure you want to remove all items and payment details from this sale?",
+      confirmLabel: "Clear sale",
+    });
+    if (!confirmed) return;
+
     setCart([]);
     setReceived("");
     setCardAmount("");

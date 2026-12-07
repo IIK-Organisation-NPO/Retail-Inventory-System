@@ -1,6 +1,7 @@
 import { useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminProfile.css";
 
 const INITIAL_PROFILE = {
@@ -11,6 +12,7 @@ const INITIAL_PROFILE = {
 };
 
 const AdminProfile = () => {
+  const confirm = useConfirmation();
   const [profile, setProfile] = useState(INITIAL_PROFILE);
   const [draft, setDraft] = useState(INITIAL_PROFILE);
   const [feedback, setFeedback] = useState("");
@@ -23,7 +25,7 @@ const AdminProfile = () => {
     setFormError("");
   };
 
-  const saveProfile = (event) => {
+  const saveProfile = async (event) => {
     event.preventDefault();
     const updatedProfile = {
       ...draft,
@@ -36,13 +38,29 @@ const AdminProfile = () => {
       return;
     }
 
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save profile changes?",
+      question: "Are you sure you want to save these profile changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
+
     setProfile(updatedProfile);
     setDraft(updatedProfile);
     setFormError("");
     setFeedback("Profile saved for this session.");
   };
 
-  const cancelChanges = () => {
+  const cancelChanges = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard profile changes?",
+      question: "Are you sure you want to discard your unsaved profile changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (!confirmed) return;
+
     setDraft(profile);
     setFeedback("");
     setFormError("");

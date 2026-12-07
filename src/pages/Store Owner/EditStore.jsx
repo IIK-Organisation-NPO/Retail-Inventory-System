@@ -6,6 +6,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import OperatingHoursField from "../../components/Store Owner/OperatingHoursField";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 // Styles
 import "../../Style/Store Owner/EditStore.css";
@@ -26,6 +27,7 @@ const MAX_LOGO_SIZE = 2 * 1024 * 1024;
 const ALLOWED_LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml"];
 
 const EditStore = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const [logoFile, setLogoFile] = useState(null);
   const [logoPreview, setLogoPreview] = useState("");
@@ -74,7 +76,15 @@ const EditStore = () => {
     setLogoError("");
   };
 
-  const handleRemoveLogo = () => {
+  const handleRemoveLogo = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Remove store logo?",
+      question: "Are you sure you want to remove the selected store logo?",
+      confirmLabel: "Remove logo",
+    });
+    if (!confirmed) return;
+
     if (logoPreviewUrl.current) URL.revokeObjectURL(logoPreviewUrl.current);
     logoPreviewUrl.current = "";
     setLogoPreview("");
@@ -98,6 +108,16 @@ const EditStore = () => {
 
   const closeSaveSuccess = () => {
     navigate("/store-owner/stores");
+  };
+
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard store changes?",
+      question: "Are you sure you want to leave without saving your store changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (confirmed) navigate("/store-owner/stores");
   };
 
   return (
@@ -340,7 +360,7 @@ const EditStore = () => {
           <button 
             type="button"
             className="btn-outline" 
-            onClick={() => navigate("/store-owner/stores")}
+            onClick={handleCancel}
           >
             Cancel
           </button>

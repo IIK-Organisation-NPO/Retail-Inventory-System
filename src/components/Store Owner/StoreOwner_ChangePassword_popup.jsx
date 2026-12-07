@@ -2,6 +2,7 @@
 // "Change password" popup — opened from the Profile page
 import { useState } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import PasswordInput from "../common/PasswordInput";
 import PasswordRequirements from "../common/PasswordRequirements";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
@@ -20,6 +21,11 @@ const isStrongPassword = (password) =>
  * onClose: closes the popup
  */
 const StoreOwner_ChangePassword_popup = ({ onSave, onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Cancel password change?",
+    question: "Are you sure you want to discard your password change?",
+  });
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
   const [error, setError] = useState("");
 
@@ -36,13 +42,21 @@ const StoreOwner_ChangePassword_popup = ({ onSave, onClose }) => {
     return "";
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const problem = validate();
     if (problem) {
       setError(problem);
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Change password?",
+      question: "Are you sure you want to change your password?",
+      confirmLabel: "Change password",
+    });
+    if (!confirmed) return;
 
     // TODO: send the current and new password to the API, which checks the
     // current one and stores the new one securely (hashed).
@@ -51,7 +65,7 @@ const StoreOwner_ChangePassword_popup = ({ onSave, onClose }) => {
   };
 
   return (
-    <PopupShell title="Change password" onClose={onClose}>
+    <PopupShell title="Change password" onClose={requestClose}>
       <form className="cp-form" onSubmit={handleSubmit} noValidate>
         <div className="sp-field">
           <label htmlFor="cp-current">Current password</label>
@@ -92,7 +106,7 @@ const StoreOwner_ChangePassword_popup = ({ onSave, onClose }) => {
 
         <div className="sp-actions">
           <button type="submit" className="sp-btn sp-btn-primary">Change password</button>
-          <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose}>Cancel</button>
         </div>
       </form>
     </PopupShell>

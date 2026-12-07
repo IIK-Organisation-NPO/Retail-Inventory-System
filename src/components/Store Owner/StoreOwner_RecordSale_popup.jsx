@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
 import StoreOwner_ScanBarcode_popup from "./StoreOwner_ScanBarcode_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_RecordSale_popup.css";
@@ -18,6 +19,11 @@ const roundMoney = (amount) => Math.round(amount * 100) / 100;
  * onComplete: called with { items, payment, total, received, change }
  */
 const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Cancel sale?",
+    question: "Are you sure you want to discard this sale and its payment details?",
+  });
   const [query, setQuery] = useState("");
   const [showScanner, setShowScanner] = useState(false);
   const [lines, setLines] = useState([]); // items in this sale
@@ -80,7 +86,17 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
     setLines((current) => current.map((l) => (l.key === line.key ? { ...l, qty: nextQty } : l)));
   };
 
-  const removeLine = (key) => {
+  const removeLine = async (key) => {
+    const line = lines.find((item) => item.key === key);
+    if (!line) return;
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Remove sale item?",
+      question: `Are you sure you want to remove ${line.name} from this sale?`,
+      confirmLabel: "Remove item",
+    });
+    if (!confirmed) return;
+
     setLines((current) => current.filter((line) => line.key !== key));
   };
 
@@ -144,7 +160,7 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
   };
 
   /* ---------- Complete ---------- */
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (lines.length === 0) {
       setError("Add at least one item to the sale.");
@@ -154,6 +170,14 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
       setError(`Amount received must be at least ${formatRand(total)}.`);
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Complete sale?",
+      question: `Are you sure you want to complete this sale for ${formatRand(total)}?`,
+      confirmLabel: "Complete sale",
+    });
+    if (!confirmed) return;
 
     // TODO: save the sale with the API (stock is reduced on the server)
     onComplete?.({
@@ -180,7 +204,7 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
   }
 
   return (
-    <PopupShell title="Record sale" onClose={onClose}>
+    <PopupShell title="Record sale" onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
         {/* =========================================
             SEARCH / SCAN
@@ -375,7 +399,7 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
 
         <div className="sp-actions">
           <button type="submit" className="sp-btn sp-btn-primary">Complete sale</button>
-          <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose}>Cancel</button>
         </div>
       </form>
     </PopupShell>

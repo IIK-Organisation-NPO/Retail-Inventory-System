@@ -2,6 +2,7 @@
 import { useState } from "react";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import {
   SupplierDepotFormPopup,
   SupplierDeleteDepotPopup,
@@ -90,6 +91,7 @@ const sameProfile = (a, b) =>
   a.categories.every((category) => b.categories.includes(category));
 
 const Supplier_CompanyProfile = () => {
+  const confirm = useConfirmation();
   const [savedProfile, setSavedProfile] = useState(INITIAL_PROFILE);
   const [profile, setProfile] = useState(INITIAL_PROFILE);
   const [errors, setErrors] = useState({});
@@ -119,11 +121,19 @@ const Supplier_CompanyProfile = () => {
     setSavedMessage("");
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     const nextErrors = validateProfile(profile);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save company profile?",
+      question: "Are you sure you want to save these company profile changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
 
     // TODO: save the company details to the API
     const cleaned = {
@@ -138,7 +148,15 @@ const Supplier_CompanyProfile = () => {
     setSavedMessage("Your changes have been saved.");
   };
 
-  const handleCancel = () => {
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard company changes?",
+      question: "Are you sure you want to discard your unsaved company profile changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (!confirmed) return;
+
     setProfile(savedProfile);
     setErrors({});
     setSavedMessage("");

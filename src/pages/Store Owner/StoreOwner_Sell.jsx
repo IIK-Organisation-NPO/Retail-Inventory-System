@@ -5,6 +5,7 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import { STORES, readSavedStoreId } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
@@ -19,6 +20,7 @@ const INITIAL_PRODUCTS = [
 ];
 
 const StoreOwner_Sell = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const location = useLocation();
   const requestedStoreId = location.state?.storeId;
@@ -122,7 +124,7 @@ const StoreOwner_Sell = () => {
     setNotice(`${product.product} added to current sale.`);
   };
 
-  const handleCompleteSale = (event) => {
+  const handleCompleteSale = async (event) => {
     event.preventDefault();
     if (!cart.length) {
       setError("Add at least one product to the sale.");
@@ -132,6 +134,14 @@ const StoreOwner_Sell = () => {
       setError(`Collect the remaining ${formatRand(remaining)} before completing the sale.`);
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Complete sale?",
+      question: `Are you sure you want to complete this sale for ${formatRand(total)} at ${selectedStore.name}?`,
+      confirmLabel: "Complete sale",
+    });
+    if (!confirmed) return;
 
     const paymentMethods = [
       cashPaid > 0 ? "Cash" : null,
@@ -177,7 +187,15 @@ const StoreOwner_Sell = () => {
     setNotice("");
   };
 
-  const clearSale = () => {
+  const clearSale = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Clear current sale?",
+      question: "Are you sure you want to remove all items and payment details from this sale?",
+      confirmLabel: "Clear sale",
+    });
+    if (!confirmed) return;
+
     setCart([]);
     setReceived("");
     setCardAmount("");

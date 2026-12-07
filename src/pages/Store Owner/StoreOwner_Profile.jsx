@@ -7,6 +7,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ChangePassword_popup from "../../components/Store Owner/StoreOwner_ChangePassword_popup";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import { STORES, readSavedStoreId, readStoreLogo, saveStoreLogo } from "../../data/stores";
 
 // Mock data — replace with the signed-in user from the API
@@ -39,6 +40,7 @@ const toForm = (owner) => ({
 });
 
 const StoreOwner_Profile = () => {
+  const confirm = useConfirmation();
   const [owner, setOwner] = useState(OWNER);
   const [form, setForm] = useState(() => toForm(OWNER));
   const [error, setError] = useState("");
@@ -107,7 +109,15 @@ const StoreOwner_Profile = () => {
     reader.readAsDataURL(file);
   };
 
-  const handleRemoveLogo = () => {
+  const handleRemoveLogo = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Remove store logo?",
+      question: `Are you sure you want to remove the ${selectedStore.name} logo?`,
+      confirmLabel: "Remove logo",
+    });
+    if (!confirmed) return;
+
     setLogoDrafts((current) => ({ ...current, [storeContext.storeId]: "" }));
     setLogoError("");
   };
@@ -125,13 +135,21 @@ const StoreOwner_Profile = () => {
     return "";
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const problem = validate();
     if (problem) {
       setError(problem);
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save profile changes?",
+      question: "Are you sure you want to save your profile and store logo changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
 
     try {
       Object.entries(logoDrafts).forEach(([storeId, logo]) => saveStoreLogo(storeId, logo));
@@ -160,7 +178,17 @@ const StoreOwner_Profile = () => {
     setToast("Your profile was updated.");
   };
 
-  const handleCancel = () => {
+  const handleCancel = async () => {
+    if (isDirty) {
+      const confirmed = await confirm({
+        variant: "danger",
+        title: "Discard profile changes?",
+        question: "Are you sure you want to discard your unsaved profile and store logo changes?",
+        confirmLabel: "Discard changes",
+      });
+      if (!confirmed) return;
+    }
+
     setForm(toForm(owner));
     setLogoDrafts({});
     setError("");

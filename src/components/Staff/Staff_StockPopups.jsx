@@ -2,6 +2,7 @@
 // Staff stock popups: Stock in, Stock out and Stock adjustment
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import "../../Style/Staff/Staff_StockPopups.css";
 
 // Mock data — replace with the store's suppliers from the API
@@ -132,13 +133,18 @@ const PopupActions = ({ saveLabel, onClose }) => (
    1. STOCK IN POPUP  (opened by the "Stock in" button)
    ========================================================= */
 export const Staff_StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, onSave, onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Discard stock-in details?",
+    question: "Are you sure you want to discard this stock-in entry?",
+  });
   const [productId, setProductId] = useState(String(products[0]?.id ?? ""));
   const [quantity, setQuantity] = useState("");
   const [unitCost, setUnitCost] = useState("");
   const [supplier, setSupplier] = useState(suppliers[0] ?? "");
   const [error, setError] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!isWholeNumber(quantity, 1)) {
       setError("Enter a quantity of at least 1.");
@@ -148,6 +154,14 @@ export const Staff_StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, on
       setError("Enter the unit cost in rand.");
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save stock in?",
+      question: "Are you sure you want to record this stock-in entry?",
+      confirmLabel: "Save stock in",
+    });
+    if (!confirmed) return;
 
     // TODO: save the stock in with the API
     onSave?.({
@@ -161,7 +175,7 @@ export const Staff_StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, on
   };
 
   return (
-    <PopupShell title="Stock in" onClose={onClose}>
+    <PopupShell title="Stock in" onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
         <ProductSelect
           id="staff-stock-in-product"
@@ -210,7 +224,7 @@ export const Staff_StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, on
 
         {error && <p className="stp-error">{error}</p>}
 
-        <PopupActions saveLabel="Save stock in" onClose={onClose} />
+        <PopupActions saveLabel="Save stock in" onClose={requestClose} />
       </form>
     </PopupShell>
   );
@@ -220,12 +234,17 @@ export const Staff_StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, on
    2. STOCK OUT POPUP  (opened by the "Stock out" button)
    ========================================================= */
 export const Staff_StockOutPopup = ({ products, onSave, onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Discard stock-out details?",
+    question: "Are you sure you want to discard this stock-out entry?",
+  });
   const [productId, setProductId] = useState(String(products[0]?.id ?? ""));
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState(STOCK_OUT_REASONS[0]);
   const [error, setError] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const product = findProduct(products, productId);
 
@@ -238,6 +257,14 @@ export const Staff_StockOutPopup = ({ products, onSave, onClose }) => {
       return;
     }
 
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Save stock out?",
+      question: "Are you sure you want to record this stock-out entry? It will reduce the recorded stock.",
+      confirmLabel: "Save stock out",
+    });
+    if (!confirmed) return;
+
     // TODO: save the stock out with the API
     onSave?.({
       productId: product?.id,
@@ -249,7 +276,7 @@ export const Staff_StockOutPopup = ({ products, onSave, onClose }) => {
   };
 
   return (
-    <PopupShell title="Stock out" onClose={onClose}>
+    <PopupShell title="Stock out" onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
         <ProductSelect
           id="staff-stock-out-product"
@@ -284,7 +311,7 @@ export const Staff_StockOutPopup = ({ products, onSave, onClose }) => {
 
         {error && <p className="stp-error">{error}</p>}
 
-        <PopupActions saveLabel="Save stock out" onClose={onClose} />
+        <PopupActions saveLabel="Save stock out" onClose={requestClose} />
       </form>
     </PopupShell>
   );
@@ -294,6 +321,11 @@ export const Staff_StockOutPopup = ({ products, onSave, onClose }) => {
    3. STOCK ADJUSTMENT POPUP  (opened by the "Adjust stock" button)
    ========================================================= */
 export const Staff_StockAdjustmentPopup = ({ products, onSave, onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Discard adjustment details?",
+    question: "Are you sure you want to discard this stock adjustment?",
+  });
   const [productId, setProductId] = useState(String(products[0]?.id ?? ""));
   const [quantityAfter, setQuantityAfter] = useState("");
   const [reason, setReason] = useState(ADJUSTMENT_REASONS[0]);
@@ -303,12 +335,20 @@ export const Staff_StockAdjustmentPopup = ({ products, onSave, onClose }) => {
   const product = findProduct(products, productId);
   const quantityBefore = product?.onHand ?? "";
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!isWholeNumber(quantityAfter, 0)) {
       setError("Enter the new quantity (0 or more).");
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Save stock adjustment?",
+      question: "Are you sure you want to update the recorded stock quantity?",
+      confirmLabel: "Save adjustment",
+    });
+    if (!confirmed) return;
 
     // TODO: save the adjustment with the API
     onSave?.({
@@ -322,7 +362,7 @@ export const Staff_StockAdjustmentPopup = ({ products, onSave, onClose }) => {
   };
 
   return (
-    <PopupShell title="Stock adjustment" onClose={onClose}>
+    <PopupShell title="Stock adjustment" onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
         <ProductSelect
           id="staff-adjust-product"
@@ -372,7 +412,7 @@ export const Staff_StockAdjustmentPopup = ({ products, onSave, onClose }) => {
 
         {error && <p className="stp-error">{error}</p>}
 
-        <PopupActions saveLabel="Save adjustment" onClose={onClose} />
+        <PopupActions saveLabel="Save adjustment" onClose={requestClose} />
       </form>
     </PopupShell>
   );

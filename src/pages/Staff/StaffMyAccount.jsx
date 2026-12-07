@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
@@ -7,6 +8,7 @@ import { STAFF_STORE } from "../../data/stores";
 import "../../Style/Staff/StaffMyAccount.css";
 
 const StaffMyAccount = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const [profile, setProfile] = useState({
     name: "Lindiwe",
@@ -77,8 +79,15 @@ const StaffMyAccount = () => {
 
             <form
               className="staff-account-form"
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault();
+                const confirmed = await confirm({
+                  variant: "primary",
+                  title: "Save account changes?",
+                  question: "Are you sure you want to save your personal details?",
+                  confirmLabel: "Save changes",
+                });
+                if (!confirmed) return;
                 setSaved(true);
               }}
             >

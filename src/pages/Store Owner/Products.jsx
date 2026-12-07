@@ -3,10 +3,12 @@ import { useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation, useConfirmedClose } from "../../components/common/ConfirmationContext";
 // Importing the stylesheet
 import "../../Style/Store Owner/Products.css";
 
 const Products = () => {
+  const confirm = useConfirmation();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All categories");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -40,7 +42,14 @@ const Products = () => {
     setEditingProduct(null);
   };
 
-  const handleSaveProduct = (event) => {
+  const requestCloseProductModal = useConfirmedClose(closeProductModal, {
+    title: "Discard product changes?",
+    question: editingProduct
+      ? "Are you sure you want to discard your unsaved product changes?"
+      : "Are you sure you want to cancel adding this product?",
+  });
+
+  const handleSaveProduct = async (event) => {
     event.preventDefault();
 
     const formData = new FormData(event.currentTarget);
@@ -64,6 +73,16 @@ const Products = () => {
       reorder,
       status: onHand <= reorder ? "Low" : "OK",
     };
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: editingProduct ? "Save product changes?" : "Save product?",
+      question: editingProduct
+        ? `Are you sure you want to save changes to ${name}?`
+        : `Are you sure you want to add ${name} to the product catalogue?`,
+      confirmLabel: editingProduct ? "Save changes" : "Save product",
+    });
+    if (!confirmed) return;
 
     if (editingProduct) {
       setProducts((currentProducts) => currentProducts.map((product) => (
@@ -213,7 +232,7 @@ const Products = () => {
               <button 
                 type="button"
                 className="modal-close-btn" 
-                onClick={closeProductModal}
+                onClick={requestCloseProductModal}
                 aria-label="Close modal"
               >
                 ✕
@@ -282,7 +301,7 @@ const Products = () => {
                 <button 
                   type="button" 
                   className="btn-outline cancel-btn"
-                  onClick={closeProductModal}
+                  onClick={requestCloseProductModal}
                 >
                   Cancel
                 </button>

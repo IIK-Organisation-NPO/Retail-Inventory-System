@@ -407,7 +407,7 @@ const AdminSuppliers = () => {
             <section className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-supplier-modal-title">
               <SupplierModalHeader title="Approve supplier?" onClose={closeDialog} />
               <p className="admin-store-modal-copy">
-                Approve {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name}? The supplier can then sign in and respond to procurement requests.
+                Approve {suppliers.find((supplier) => supplier.id === dialog.supplierId)?.name}? The supplier can then sign in and manage their company profile.
               </p>
               <p className="admin-store-modal-note">The supplier is told by email and in the app.</p>
               <div className="admin-store-modal-actions">

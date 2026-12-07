@@ -2,6 +2,7 @@
 // Forgot password popup flow: email address -> OTP code -> new password
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useConfirmation, useConfirmedClose } from "./ConfirmationContext";
 import "../../Style/components/auth.css";
 import PasswordInput from "./PasswordInput";
 import PasswordRequirements from "./PasswordRequirements";
@@ -21,6 +22,11 @@ const maskEmail = (email) => {
 };
 
 const ForgotPasswordModal = ({ onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Cancel password reset?",
+    question: "Are you sure you want to leave the password reset flow?",
+  });
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState(Array(OTP_LENGTH).fill(""));
@@ -33,7 +39,7 @@ const ForgotPasswordModal = ({ onClose }) => {
   // Close on Escape and stop the page behind the popup from scrolling
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") requestClose();
     };
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -42,7 +48,7 @@ const ForgotPasswordModal = ({ onClose }) => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose]);
+  }, [requestClose]);
 
   // Countdown before a new code can be requested
   useEffect(() => {
@@ -114,7 +120,7 @@ const ForgotPasswordModal = ({ onClose }) => {
   };
 
   // --- Step 3: New password ---
-  const handleResetPassword = (e) => {
+  const handleResetPassword = async (e) => {
     e.preventDefault();
     const meetsRequirements = password.length >= 8
       && /[A-Z]/.test(password)
@@ -130,6 +136,14 @@ const ForgotPasswordModal = ({ onClose }) => {
       setError("Passwords do not match.");
       return;
     }
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Reset password?",
+      question: "Are you sure you want to set this as your new password?",
+      confirmLabel: "Reset password",
+    });
+    if (!confirmed) return;
+
     // TODO: save the new password with the API
     onClose();
   };
@@ -138,7 +152,7 @@ const ForgotPasswordModal = ({ onClose }) => {
     // Clicking the dark backdrop (outside the popup) closes it
     <div
       className="auth-modal-backdrop"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => e.target === e.currentTarget && requestClose()}
     >
       <div
         className="auth-modal"
@@ -149,7 +163,7 @@ const ForgotPasswordModal = ({ onClose }) => {
         {/* Popup Header */}
         <div className="auth-modal-header">
           <h2 id="auth-modal-title">{TITLES[step]}</h2>
-          <button type="button" className="auth-modal-close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="auth-modal-close" aria-label="Close" onClick={requestClose}>
             ×
           </button>
         </div>
@@ -179,7 +193,7 @@ const ForgotPasswordModal = ({ onClose }) => {
             {error && <p className="field-error">{error}</p>}
 
             <button type="submit" className="submit-btn">Send reset OTP</button>
-            <button type="button" className="outline-btn" onClick={onClose}>Cancel</button>
+            <button type="button" className="outline-btn" onClick={requestClose}>Cancel</button>
           </form>
         )}
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "../../Style/components/auth.css";
 import Footer from "../../components/common/Footer";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
@@ -11,6 +12,7 @@ const OTP_LENGTH = 6;
 const OTP_RESEND_SECONDS = 30;
 
 const SignupSupplier = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const [hasDisability, setHasDisability] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -46,7 +48,7 @@ const SignupSupplier = () => {
   }, [showPopup, resendSeconds]);
 
   // Handler for the main form submission
-  const handleCreateAccount = (event) => {
+  const handleCreateAccount = async (event) => {
     event.preventDefault();
 
     if (password !== confirmPassword) {
@@ -62,6 +64,14 @@ const SignupSupplier = () => {
       return;
     }
     setTermsError("");
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Create supplier account?",
+      question: `Are you sure you want to create an account for ${email.trim()}?`,
+      confirmLabel: "Create account",
+    });
+    if (!confirmed) return;
 
     // TODO: send the form data to the backend here.
     // Assuming success, show the verification popup.

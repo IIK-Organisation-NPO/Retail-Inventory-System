@@ -1,6 +1,7 @@
 import { useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation, useConfirmedClose } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminAnnouncements.css";
 
 const INITIAL_ANNOUNCEMENTS = [
@@ -41,6 +42,7 @@ const formatSentTime = () => {
 };
 
 const AdminAnnouncements = () => {
+  const confirm = useConfirmation();
   const [announcements, setAnnouncements] = useState(INITIAL_ANNOUNCEMENTS);
   const [form, setForm] = useState(EMPTY_FORM);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -58,7 +60,12 @@ const AdminAnnouncements = () => {
     setFormError("");
   };
 
-  const sendAnnouncement = (event) => {
+  const requestClose = useConfirmedClose(closeModal, {
+    title: "Discard announcement?",
+    question: "Are you sure you want to discard this announcement draft?",
+  });
+
+  const sendAnnouncement = async (event) => {
     event.preventDefault();
     if (!form.title.trim() || !form.message.trim()) {
       setFormError("Enter both a title and a message.");
@@ -68,6 +75,14 @@ const AdminAnnouncements = () => {
       setFormError("Choose at least one delivery method.");
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Send announcement?",
+      question: `Are you sure you want to send "${form.title.trim()}" to ${form.audience.toLowerCase()}?`,
+      confirmLabel: "Send announcement",
+    });
+    if (!confirmed) return;
 
     setAnnouncements((current) => [
       {
@@ -142,7 +157,7 @@ const AdminAnnouncements = () => {
         <div
           className="admin-announcements-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeModal();
+            if (event.target === event.currentTarget) requestClose();
           }}
         >
           <form
@@ -158,7 +173,7 @@ const AdminAnnouncements = () => {
                 type="button"
                 className="admin-announcements-close"
                 aria-label="Close"
-                onClick={closeModal}
+                onClick={requestClose}
               >
                 ×
               </button>
@@ -216,7 +231,7 @@ const AdminAnnouncements = () => {
               <button type="submit" className="admin-announcements-send">
                 Send announcement
               </button>
-              <button type="button" className="admin-announcements-cancel" onClick={closeModal}>
+              <button type="button" className="admin-announcements-cancel" onClick={requestClose}>
                 Cancel
               </button>
             </div>

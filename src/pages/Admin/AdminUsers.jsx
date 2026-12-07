@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminUsers.css";
 
@@ -123,6 +124,7 @@ const STATUSES = ["All statuses", "Active", "Disabled"];
 const USERS_PER_PAGE = 8;
 
 const AdminUsers = () => {
+  const confirm = useConfirmation();
   const [users, setUsers] = useState(INITIAL_USERS);
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
@@ -156,6 +158,16 @@ const AdminUsers = () => {
     setModal(null);
   };
 
+  const confirmEnableUser = async (user) => {
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Enable user?",
+      question: `Are you sure you want to enable ${user.name}? They will be able to sign in again.`,
+      confirmLabel: "Enable user",
+    });
+    if (confirmed) updateUserStatus(user.id, "Active");
+  };
+
   return (
     <div className="admin-stores-layout">
       <AdminSidebar />
@@ -166,7 +178,7 @@ const AdminUsers = () => {
             user={selectedUser}
             onBack={returnToList}
             onDisable={() => setModal({ type: "disable", userId: selectedUser.id })}
-            onEnable={() => updateUserStatus(selectedUser.id, "Active")}
+            onEnable={() => confirmEnableUser(selectedUser)}
           />
         ) : selectedUserId ? (
           <section className="admin-store-not-found">

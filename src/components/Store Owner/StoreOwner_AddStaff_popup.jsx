@@ -2,6 +2,7 @@
 // "Add staff member" popup — also used to edit an existing staff member
 import { useState } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_AddStaff_popup.css";
 
@@ -24,6 +25,13 @@ const digitsOnly = (value) => value.replace(/\D/g, "");
  */
 const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobileTaken, onSave, onClose }) => {
   const isEdit = Boolean(staffMember);
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: isEdit ? "Discard staff changes?" : "Cancel staff account?",
+    question: isEdit
+      ? "Are you sure you want to discard your unsaved staff member changes?"
+      : "Are you sure you want to cancel creating this staff account?",
+  });
 
   const [form, setForm] = useState(() => ({
     name: staffMember?.name ?? "",
@@ -75,13 +83,23 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     return "";
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const problem = validate();
     if (problem) {
       setError(problem);
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: isEdit ? "Save staff changes?" : "Create staff account?",
+      question: isEdit
+        ? `Are you sure you want to save changes for ${form.name.trim()} ${form.surname.trim()}?`
+        : `Are you sure you want to create an account for ${form.name.trim()} ${form.surname.trim()}?`,
+      confirmLabel: isEdit ? "Save changes" : "Create account",
+    });
+    if (!confirmed) return;
 
     // TODO: save with the API. Never keep the user code in the browser —
     // send it to the server, which stores it securely (hashed).
@@ -101,7 +119,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
   };
 
   return (
-    <PopupShell title={isEdit ? "Edit staff member" : "Add staff member"} onClose={onClose}>
+    <PopupShell title={isEdit ? "Edit staff member" : "Add staff member"} onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
         {/* Name & Surname */}
         <div className="sp-row">
@@ -236,7 +254,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
           <button type="submit" className="sp-btn sp-btn-primary">
             {isEdit ? "Save changes" : "Create account"}
           </button>
-          <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose}>Cancel</button>
         </div>
       </form>
     </PopupShell>

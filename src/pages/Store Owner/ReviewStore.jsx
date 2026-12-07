@@ -5,16 +5,26 @@ import { useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 // Styles
 import "../../Style/Store Owner/ReviewStore.css";
 
 const ReviewStore = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const [showSubmittedMessage, setShowSubmittedMessage] = useState(false);
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Submit store application?",
+      question: "Are you sure you want to submit this store application for review?",
+      confirmLabel: "Submit application",
+    });
+    if (!confirmed) return;
+
     setShowSubmittedMessage(true);
   };
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import {
   readStoreOwnerProcurementRequests,
@@ -66,6 +67,7 @@ const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => 
 );
 
 const StoreOwnerProcument = () => {
+  const confirm = useConfirmation();
   const [requests, setRequests] = useState(() => [
     ...readStoreOwnerProcurementRequests(),
     ...INITIAL_REQUESTS,
@@ -145,8 +147,16 @@ const StoreOwnerProcument = () => {
     setSelectedQuote(null);
   };
 
-  const declineQuote = () => {
+  const declineQuote = async () => {
     if (!selectedQuote) return;
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Decline supplier quote?",
+      question: `Are you sure you want to decline the quote from ${selectedQuote.supplier}?`,
+      confirmLabel: "Decline quote",
+    });
+    if (!confirmed) return;
+
     setQuotes((current) => current.map((quote) => (
       quote.id === selectedQuote.id ? { ...quote, status: "Declined" } : quote
     )));

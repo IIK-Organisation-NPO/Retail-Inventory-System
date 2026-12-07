@@ -432,7 +432,7 @@ const AdminStores = () => {
             <section className="admin-store-modal" role="dialog" aria-modal="true" aria-labelledby="admin-store-modal-title">
               <ModalHeader title="Approve store?" onClose={closeDialog} />
               <p className="admin-store-modal-copy">
-                Approve {stores.find((store) => store.id === dialog.storeId)?.name}? The owner can then sign in, add products and send procurement requests.
+                Approve {stores.find((store) => store.id === dialog.storeId)?.name}? The owner can then sign in and manage the store.
               </p>
               <p className="admin-store-modal-note">The owner is told by email and in the app.</p>
               <div className="admin-store-modal-actions">

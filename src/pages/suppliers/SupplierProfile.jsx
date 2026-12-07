@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import StoreOwner_ChangePassword_popup from "../../components/Store Owner/StoreOwner_ChangePassword_popup";
@@ -14,6 +15,7 @@ const INITIAL_PROFILE = {
 };
 
 const SupplierProfile = () => {
+  const confirm = useConfirmation();
   const [profile, setProfile] = useState(INITIAL_PROFILE);
   const [draft, setDraft] = useState(INITIAL_PROFILE);
   const [feedback, setFeedback] = useState("");
@@ -26,7 +28,7 @@ const SupplierProfile = () => {
     setError("");
   };
 
-  const saveProfile = (event) => {
+  const saveProfile = async (event) => {
     event.preventDefault();
     const updatedProfile = {
       ...draft,
@@ -48,13 +50,29 @@ const SupplierProfile = () => {
       return;
     }
 
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save profile changes?",
+      question: "Are you sure you want to save these profile changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
+
     setProfile(updatedProfile);
     setDraft(updatedProfile);
     setError("");
     setFeedback("Your changes have been saved for this session.");
   };
 
-  const cancelChanges = () => {
+  const cancelChanges = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard profile changes?",
+      question: "Are you sure you want to discard your unsaved profile changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (!confirmed) return;
+
     setDraft(profile);
     setError("");
     setFeedback("");

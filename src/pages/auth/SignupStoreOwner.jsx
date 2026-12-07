@@ -6,6 +6,7 @@ import "../../Style/components/auth.css";
 
 // Import the shared Footer component
 import Footer from "../../components/common/Footer";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
 
@@ -17,6 +18,7 @@ const OTP_LENGTH = 6;
 const OTP_RESEND_SECONDS = 30;
 
 const SignupStoreOwner = () => {
+  const confirm = useConfirmation();
   // State to control the visibility of the verification popup
   const [showPopup, setShowPopup] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
@@ -43,13 +45,21 @@ const SignupStoreOwner = () => {
   }, [showPopup, resendSeconds]);
 
   // Handler for the main form submission
-  const handleCreateAccount = (e) => {
+  const handleCreateAccount = async (e) => {
     e.preventDefault();
     if (!termsAccepted) {
       setTermsError("You must agree to the Terms and Conditions to create an account.");
       termsInputRef.current?.focus();
       return;
     }
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Create store owner account?",
+      question: `Are you sure you want to create an account for ${email.trim()}?`,
+      confirmLabel: "Create account",
+    });
+    if (!confirmed) return;
 
     setTermsError("");
     // In a real app, you would send form data to the backend here.

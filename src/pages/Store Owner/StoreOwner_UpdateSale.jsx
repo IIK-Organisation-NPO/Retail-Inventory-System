@@ -4,6 +4,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import { PopupShell } from "../../components/Store Owner/StoreOwner_StockIn_popup";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
@@ -18,6 +19,7 @@ const PRODUCTS = [
 ];
 
 const StoreOwner_UpdateSale = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const { saleId = "SAL-037" } = useParams();
   const displaySaleId = saleId.includes("S-")
@@ -72,8 +74,16 @@ const StoreOwner_UpdateSale = () => {
     });
   };
 
-  const handleUpdate = (event) => {
+  const handleUpdate = async (event) => {
     event.preventDefault();
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Update sale?",
+      question: `Are you sure you want to save the changes to sale ${displaySaleId}?`,
+      confirmLabel: "Update sale",
+    });
+    if (!confirmed) return;
+
     setUpdatedSale({
       saleId: displaySaleId,
       items: cart.map((item) => {
@@ -84,6 +94,16 @@ const StoreOwner_UpdateSale = () => {
       payment,
       change: payment === "Cash" ? change : 0,
     });
+  };
+
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard sale changes?",
+      question: `Are you sure you want to leave without updating sale ${displaySaleId}?`,
+      confirmLabel: "Discard changes",
+    });
+    if (confirmed) navigate("/store-owner/sales-history");
   };
 
   return (
@@ -223,7 +243,7 @@ const StoreOwner_UpdateSale = () => {
             <button type="submit" className="staff-sell-button staff-sell-complete update-sale-submit" disabled={!reason || !cart.length}>
               Update sale
             </button>
-            <button type="button" className="staff-sell-button staff-sell-clear" onClick={() => navigate("/store-owner/sales-history")}>
+            <button type="button" className="staff-sell-button staff-sell-clear" onClick={handleCancel}>
               Cancel
             </button>
           </section>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierDemandRequests.css";
@@ -67,6 +68,7 @@ const formatRand = (value) => `R${Number(value).toLocaleString("en-US", {
 })}`;
 
 const SupplierDemandRequests = () => {
+  const confirm = useConfirmation();
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All my categories");
   const [sortOrder, setSortOrder] = useState("Closing soonest");
@@ -111,13 +113,35 @@ const SupplierDemandRequests = () => {
     setShowSubmissionConfirmation(false);
   };
 
+  const requestCloseQuotation = async () => {
+    if (showSubmissionConfirmation) {
+      closeQuotationModal();
+      return;
+    }
+
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard quotation?",
+      question: "Are you sure you want to discard this quotation draft?",
+    });
+    if (confirmed) closeQuotationModal();
+  };
+
   const returnToRequests = () => {
     closeQuotationModal();
     setSearchParams({}, { replace: true });
   };
 
-  const handleQuoteSubmit = (event) => {
+  const handleQuoteSubmit = async (event) => {
     event.preventDefault();
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Submit quotation?",
+      question: `Are you sure you want to submit your quotation for ${selectedRequest.product}?`,
+      confirmLabel: "Submit quotation",
+    });
+    if (!confirmed) return;
+
     const submittedQuote = { ...quoteForm };
     setSubmittedQuotes((current) => ({ ...current, [selectedRequest.id]: submittedQuote }));
     setShowSubmissionConfirmation(true);
@@ -310,7 +334,7 @@ const SupplierDemandRequests = () => {
               <h2 id="supplier-demand-modal-title">
                 {showSubmissionConfirmation ? "Quotation submitted" : "Submit quotation"}
               </h2>
-              <button type="button" className="supplier-demand-modal-close" onClick={closeQuotationModal} aria-label="Close">
+              <button type="button" className="supplier-demand-modal-close" onClick={requestCloseQuotation} aria-label="Close">
                 ×
               </button>
             </header>
@@ -470,7 +494,7 @@ const SupplierDemandRequests = () => {
                   <button type="submit" className="supplier-demand-primary-button">
                     Submit quotation
                   </button>
-                  <button type="button" className="supplier-demand-secondary-button" onClick={closeQuotationModal}>
+                  <button type="button" className="supplier-demand-secondary-button" onClick={requestCloseQuotation}>
                     Cancel
                   </button>
                 </div>

@@ -6,6 +6,7 @@ import "../../Style/Store Owner/StoreOwner_Settings.css";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 // Events and the channels each one supports. A channel set to null is "Not available".
 // Mock data — replace with the owner's saved preferences from the API
@@ -48,6 +49,7 @@ const Toggle = ({ checked, onChange, label }) => (
 );
 
 const StoreOwner_Settings = () => {
+  const confirm = useConfirmation();
   const [saved, setSaved] = useState(DEFAULT_PREFERENCES);
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [toast, setToast] = useState("");
@@ -68,7 +70,15 @@ const StoreOwner_Settings = () => {
     }));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save notification preferences?",
+      question: "Are you sure you want to save these notification preferences?",
+      confirmLabel: "Save preferences",
+    });
+    if (!confirmed) return;
+
     // TODO: save the notification preferences with the API
     setSaved(preferences);
     setToast("Your notification preferences were saved.");

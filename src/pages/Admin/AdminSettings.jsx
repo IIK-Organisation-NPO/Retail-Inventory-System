@@ -1,6 +1,7 @@
 import { useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminSettings.css";
 
 const INITIAL_PREFERENCES = [
@@ -11,6 +12,7 @@ const INITIAL_PREFERENCES = [
 ];
 
 const AdminSettings = () => {
+  const confirm = useConfirmation();
   const [preferences, setPreferences] = useState(INITIAL_PREFERENCES);
   const [feedback, setFeedback] = useState("");
 
@@ -23,7 +25,15 @@ const AdminSettings = () => {
     setFeedback("");
   };
 
-  const savePreferences = () => setFeedback("Preferences saved for this session.");
+  const savePreferences = async () => {
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save notification preferences?",
+      question: "Are you sure you want to save these notification preferences?",
+      confirmLabel: "Save preferences",
+    });
+    if (confirmed) setFeedback("Preferences saved for this session.");
+  };
 
   return (
     <div className="admin-settings-layout">
