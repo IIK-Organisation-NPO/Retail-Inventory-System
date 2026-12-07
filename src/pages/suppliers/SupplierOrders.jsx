@@ -1,4 +1,3 @@
-// src/pages/suppliers/SupplierOrders.jsx
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
@@ -68,10 +67,10 @@ const toViewModel = (o) => ({
   deliverBy: o.dueDate || o.orderedOn,
   status: PAGE_STATUS[o.status] || "awaiting",
   minimumOrder: o.minimumOrder ?? 0,
-  // Store details are not recorded yet
-  storesInRequest: 0,
-  deliveries: [],
-  notInOrder: [],
+  storesInRequest: o.storesInRequest ?? 0,
+  // Only stores that accepted this supplier's quote are named
+  deliveries: o.deliveries || [],
+  notInOrder: o.notInOrder || [],
 });
 
 const fetchOrders = async () => {
@@ -283,7 +282,47 @@ const SupplierOrders = () => {
                   Delivery list for {selectedOrder.id}: {selectedOrder.product}
                 </h2>
               </div>
-              <p className="supplier-orders-empty">Store delivery details are not recorded for this order yet.</p>
+
+              {selectedOrder.deliveries.length === 0 ? (
+                <p className="supplier-orders-empty">No stores have accepted your quotation yet.</p>
+              ) : (
+                <div className="supplier-dashboard-table-wrap">
+                  <table className="supplier-dashboard-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Store</th>
+                        <th scope="col">Delivery or collection</th>
+                        <th scope="col">Address</th>
+                        <th scope="col">Contact</th>
+                        <th scope="col">Units</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedOrder.deliveries.map((delivery) => (
+                        <tr key={`${delivery.store}-${delivery.address}`}>
+                          <td>{delivery.store}</td>
+                          <td>{delivery.fulfillment === "collection" ? "Collection" : "Delivery"}</td>
+                          <td>{delivery.address || "—"}</td>
+                          <td>
+                            {delivery.contact || "—"}
+                            {delivery.phone ? ` · ${delivery.phone}` : ""}
+                          </td>
+                          <td>{delivery.units}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {selectedOrder.notInOrder.length > 0 && (
+                <p className="supplier-orders-empty">
+                  Not in this order:{" "}
+                  {selectedOrder.notInOrder
+                    .map((item) => `${item.store} (${item.units} units)`)
+                    .join(", ")}
+                </p>
+              )}
             </section>
           </>
         )}

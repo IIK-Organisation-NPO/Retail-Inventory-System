@@ -1,45 +1,56 @@
 // Backend/services/ownerNotificationService.js
 //
+// notifications.NotificationType is an ENUM: 'stock','quotes','system','requests','orders'.
+// Anything else is rejected by MySQL ("Data truncated for column 'NotificationType'").
+//
 // Store owner notification preferences live in the EXISTING `notifications` table
-// (no database changes), the same way the Admin settings do. One row per owner per event:
+// (no database changes). One hidden row per owner per event:
 //   <owner column>   = the owner
-//   NotificationType = 'SETTING:<EVENT_KEY>'   (e.g. SETTING:LOW_STOCK)
-//   Title            = 'Notification setting'
+//   NotificationType = 'system'
+//   Title            = 'SETTING:<EVENT_KEY>'   (e.g. SETTING:LOW_STOCK)  <- how these rows are found
 //   Message          = JSON, e.g. {"inApp":true,"email":false}
 //   IsRead           = 1  (so it is never counted as unread)
 //
-// IMPORTANT: every query that lists or counts an owner's notifications must exclude these rows:
-//   AND NotificationType NOT LIKE 'SETTING:%'
+// IMPORTANT: every query that lists an owner's notifications must hide these rows:
+//   AND Title NOT LIKE 'SETTING:%'
+//
+// MANDATORY EVENTS: an event with `mandatory: true` (procurement updates) ignores the owner's
+// choices and is always sent in the app AND by email.
 const db = require('../config/db');
 const { sendEmail } = require('../config/email');
 
 // Works whether config/db exports a callback pool or a promise pool
 const pool = typeof db.promise === 'function' ? db.promise() : db;
 
+// Settings rows start their Title with this
 const SETTING_PREFIX = 'SETTING:';
+const SETTING_TYPE = 'system';
 
 // Same events and rules as StoreOwner_Settings.jsx.
 // available: false means that channel is "Not available" for the event.
+// type: the notifications.NotificationType used when the event is shown in the app.
 const EVENTS = [
   {
-    id: 'lowStock', key: 'LOW_STOCK', label: 'Low stock',
+    id: 'lowStock', key: 'LOW_STOCK', label: 'Low stock', type: 'stock',
     available: { app: true, email: true }, defaults: { app: true, email: true },
   },
   {
-    id: 'supplierQuote', key: 'SUPPLIER_QUOTE', label: 'New supplier quote',
+    id: 'supplierQuote', key: 'SUPPLIER_QUOTE', label: 'New supplier quote', type: 'quotes',
     available: { app: true, email: true }, defaults: { app: true, email: false },
   },
   {
-    id: 'procurementUpdates', key: 'PROCUREMENT_UPDATES', label: 'Procurement request updates',
+    id: 'procurementUpdates', key: 'PROCUREMENT_UPDATES', label: 'Procurement request updates', type: 'orders',
     available: { app: false, email: true }, defaults: { app: false, email: true },
+    // Always sent in the app and by email, whatever the owner's settings say
+    mandatory: true,
   },
   {
-    id: 'announcements', key: 'ANNOUNCEMENTS', label: 'System announcements',
+    id: 'announcements', key: 'ANNOUNCEMENTS', label: 'System announcements', type: 'system',
     available: { app: true, email: false }, defaults: { app: true, email: false },
   },
 ];
 
-const LOW_STOCK_TYPE = 'LOW_STOCK';
+const LOW_STOCK_TYPE = 'stock';
 
 // Read the real column names once, so this works whatever the table calls them
 let columnCache = null;
@@ -63,7 +74,13 @@ const getNotificationColumns = async () => {
     throw new Error('notifications table is missing its owner or primary key column');
   }
 
-  columnCache = { idColumn, ownerColumn: roleColumns.OWNER, roleColumns };
+  columnCache = {
+    idColumn,
+    ownerColumn: roleColumns.OWNER,
+    // Optional: lets a notification say which store it is about
+    storeColumn: find('storeid') || null,
+    roleColumns,
+  };
   return columnCache;
 };
 
@@ -72,9 +89,9 @@ const loadOwnerPreferences = async (ownerId) => {
   const { ownerColumn } = await getNotificationColumns();
 
   const [rows] = await pool.query(
-    `SELECT NotificationType, Message
+    `SELECT Title, Message
        FROM notifications
-      WHERE \`${ownerColumn}\` = ? AND NotificationType LIKE ?`,
+      WHERE \`${ownerColumn}\` = ? AND Title LIKE ?`,
     [ownerId, `${SETTING_PREFIX}%`]
   );
 
@@ -82,7 +99,7 @@ const loadOwnerPreferences = async (ownerId) => {
   rows.forEach((row) => {
     try {
       const value = JSON.parse(row.Message);
-      saved[row.NotificationType.slice(SETTING_PREFIX.length)] = {
+      saved[row.Title.slice(SETTING_PREFIX.length)] = {
         app: !!value.inApp,
         email: !!value.email,
       };
@@ -106,25 +123,48 @@ const loadOwnerPreferences = async (ownerId) => {
 //   await notifyOwner(ownerId, 'lowStock', { title: 'Low stock', message: 'Rice 2kg is below its reorder level.' });
 // It checks the owner's choice: in the app (a notifications row), by email, both, or neither.
 // Emails are only sent once the owner's email is verified.
-// channels (optional) limits which channels may be used, e.g. ['app'].
-const notifyOwner = async (ownerId, eventId, { title, message, type, channels = ['app', 'email'] }) => {
+//
+// Options:
+//   type      notifications.NotificationType: one of 'stock','quotes','system','requests','orders'.
+//             Defaults to the event's own type.
+//   storeId   the store the notification is about (saved when the table has a store column)
+//   channels  limits which channels may be used, e.g. ['app']
+//   always    channels that are sent whatever the owner chose, e.g. ['app']
+//             (a mandatory event always sends both)
+const notifyOwner = async (
+  ownerId,
+  eventId,
+  { title, message, type, storeId, channels = ['app', 'email'], always = [] }
+) => {
   const event = EVENTS.find((e) => e.id === eventId);
   if (!event) throw new Error(`Unknown owner notification event: ${eventId}`);
 
   const preferences = (await loadOwnerPreferences(ownerId))[eventId];
+  const forced = event.mandatory ? ['app', 'email'] : always;
+  const shouldSend = (channel) =>
+    channels.includes(channel) && (forced.includes(channel) || preferences[channel] === true);
+
   const result = { app: false, email: false };
 
-  if (channels.includes('app') && preferences.app === true) {
-    const { ownerColumn } = await getNotificationColumns();
+  if (shouldSend('app')) {
+    const { ownerColumn, storeColumn } = await getNotificationColumns();
+
+    const columns = [`\`${ownerColumn}\``, 'Title', 'Message', 'NotificationType', 'IsRead'];
+    const values = [ownerId, String(title).slice(0, 150), message, type || event.type, 0];
+    if (storeColumn && storeId) {
+      columns.push(`\`${storeColumn}\``);
+      values.push(storeId);
+    }
+
     await pool.query(
-      `INSERT INTO notifications (\`${ownerColumn}\`, Title, Message, NotificationType, IsRead)
-       VALUES (?, ?, ?, ?, 0)`,
-      [ownerId, title, message, type || event.key]
+      `INSERT INTO notifications (${columns.join(', ')})
+       VALUES (${columns.map(() => '?').join(', ')})`,
+      values
     );
     result.app = true;
   }
 
-  if (channels.includes('email') && preferences.email === true) {
+  if (shouldSend('email')) {
     const [owners] = await pool.query(
       'SELECT Email, IsEmailVerified FROM owner WHERE OwnerID = ?',
       [ownerId]
@@ -226,6 +266,7 @@ const syncLowStockNotifications = async (ownerId) => {
 module.exports = {
   EVENTS,
   SETTING_PREFIX,
+  SETTING_TYPE,
   getNotificationColumns,
   loadOwnerPreferences,
   notifyOwner,

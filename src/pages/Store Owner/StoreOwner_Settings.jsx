@@ -13,6 +13,7 @@ const UNREACHABLE_MESSAGE =
   "Could not reach the server. Check that the backend is running on port 5000.";
 
 // Events and the channels each one supports. A channel set to null is "Not available".
+// An event the server marks as locked is always sent, so it shows "Always on".
 const EVENTS = [
   { id: "lowStock", label: "Low stock" },
   { id: "supplierQuote", label: "New supplier quote" },
@@ -29,7 +30,7 @@ const CHANNELS = [
 const DEFAULT_PREFERENCES = {
   lowStock: { app: true, email: true },
   supplierQuote: { app: true, email: false },
-  procurementUpdates: { app: null, email: true },
+  procurementUpdates: { app: true, email: true, locked: true },
   announcements: { app: true, email: null },
 };
 
@@ -227,33 +228,44 @@ const StoreOwner_Settings = () => {
                 </tr>
               </thead>
               <tbody>
-                {EVENTS.map((event) => (
-                  <tr key={event.id}>
-                    <th scope="row">{event.label}</th>
-                    {CHANNELS.map((channel) => {
-                      const value = preferences[event.id]?.[channel.id];
-                      return (
-                        <td key={channel.id}>
-                          {value === null ? (
-                            <span className="ns-unavailable">Not available</span>
-                          ) : (
-                            <Toggle
-                              checked={!!value}
-                              label={`${event.label} ${channel.label.toLowerCase()}`}
-                              onChange={(next) => setPreference(event.id, channel.id, next)}
-                            />
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {EVENTS.map((event) => {
+                  const locked = !!preferences[event.id]?.locked;
+                  return (
+                    <tr key={event.id}>
+                      <th scope="row">{event.label}</th>
+                      {CHANNELS.map((channel) => {
+                        const value = preferences[event.id]?.[channel.id];
+                        return (
+                          <td key={channel.id}>
+                            {locked ? (
+                              <span
+                                className="ns-unavailable"
+                                style={{ color: "inherit", fontWeight: 600 }}
+                              >
+                                Always on
+                              </span>
+                            ) : value === null ? (
+                              <span className="ns-unavailable">Not available</span>
+                            ) : (
+                              <Toggle
+                                checked={!!value}
+                                label={`${event.label} ${channel.label.toLowerCase()}`}
+                                onChange={(next) => setPreference(event.id, channel.id, next)}
+                              />
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           <p className="ns-subtitle">
             Emails are sent to the email address on your profile, and only once that email is verified.
+            Procurement request updates are always sent, in the app and by email, so you never miss an order.
           </p>
 
           <button

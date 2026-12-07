@@ -8,8 +8,9 @@ const {
 // Works whether config/db exports a callback pool or a promise pool
 const pool = typeof db.promise === 'function' ? db.promise() : db;
 
-// Saved notification settings are stored as hidden rows. Never show or count them.
-const NOT_A_SETTING = "(NotificationType IS NULL OR NotificationType NOT LIKE 'SETTING:%')";
+// Saved notification settings are stored as hidden rows whose Title starts with SETTING:
+// Never show or count them.
+const NOT_A_SETTING = "(Title IS NULL OR Title NOT LIKE 'SETTING:%')";
 
 const roleOf = (user) => String(user?.role || '').trim().toUpperCase();
 

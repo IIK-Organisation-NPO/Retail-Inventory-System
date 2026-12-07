@@ -1,54 +1,20 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import {
-  readStoreOwnerProcurementRequests,
+  acceptProcurementQuote,
+  fetchProcurement,
+  getActiveStoreId,
   saveStoreOwnerProcurementRequest,
 } from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwnerProcument.css";
 
-const INITIAL_REQUESTS = [
-  { id: 1, product: "Ace Maize Meal 2.5kg", quantity: 50, closes: "20 Nov", status: "Quoted" },
-  { id: 2, product: "Coca-Cola 500ml", quantity: 48, closes: "22 Nov", status: "Pending" },
-  { id: 3, product: "Sprite 500ml", quantity: 24, closes: "30 Oct", status: "Ordered" },
-  { id: 4, product: "Fanta Orange 500ml", quantity: 48, closes: "06 Nov", status: "Closed" },
-  { id: 5, product: "White Star Maize Meal 2.5kg", quantity: 30, closes: "25 Nov", status: "Pending" },
-  { id: 6, product: "Sunflower oil 5L", quantity: 20, closes: "25 Nov", status: "Pending" },
-  { id: 7, product: "Rice 5kg", quantity: 12, closes: "18 Nov", status: "Closed" },
-  { id: 8, product: "Sasko Premium Bread", quantity: 24, closes: "21 Nov", status: "Ordered" },
-];
-
-const INITIAL_QUOTES = [
-  {
-    id: 1,
-    requestId: 1,
-    product: "Ace Maize Meal 2.5kg",
-    supplier: "Tiger Brands Ltd",
-    unitPrice: 52,
-    delivery: "Delivery 20 Nov, or collect from 19 Nov",
-    deliveryDate: "20 Nov 2026",
-    collectionDate: "19 Nov 2026",
-    depot: "Pietermaritzburg depot, 1 Depot Road, Pietermaritzburg, 3201",
-    status: "New",
-  },
-  {
-    id: 2,
-    requestId: 1,
-    product: "Ace Maize Meal 2.5kg",
-    supplier: "Pioneer Foods",
-    unitPrice: 54,
-    delivery: "Delivery 22 Nov",
-    deliveryDate: "22 Nov 2026",
-    collectionDate: "22 Nov 2026",
-    depot: "Pietermaritzburg depot, 1 Depot Road, Pietermaritzburg, 3201",
-    status: "New",
-  },
-];
-
 const formatRand = (amount) =>
   `R${Number(amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const errorStyle = { color: "#b00020", fontSize: "0.875rem" };
 
 const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => (
   <div className="procurement-modal-backdrop" onMouseDown={(event) => {
@@ -66,11 +32,12 @@ const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => 
 );
 
 const StoreOwnerProcument = () => {
-  const [requests, setRequests] = useState(() => [
-    ...readStoreOwnerProcurementRequests(),
-    ...INITIAL_REQUESTS,
-  ]);
-  const [quotes, setQuotes] = useState(INITIAL_QUOTES);
+  const storeId = getActiveStoreId();
+
+  const [requests, setRequests] = useState([]);
+  const [quotes, setQuotes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All statuses");
   const [dateFilter, setDateFilter] = useState("Any date");
@@ -80,11 +47,47 @@ const StoreOwnerProcument = () => {
   const [requestDetails, setRequestDetails] = useState(null);
   const [selectedQuote, setSelectedQuote] = useState(null);
   const [confirmedQuote, setConfirmedQuote] = useState(null);
-  const [deliveryMethod, setDeliveryMethod] = useState("delivery");
+  const [deliveryMethod, setDeliveryMethod] = useState("Delivery");
   const [confirmationChecked, setConfirmationChecked] = useState(false);
+  const [confirmErrors, setConfirmErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  // Declined quotes are hidden for this visit only (the database has nowhere to save a decline yet)
+  const [declinedIds, setDeclinedIds] = useState([]);
+
+  // First load: state is only set inside the callbacks, never directly in the effect body
+  useEffect(() => {
+    let cancelled = false;
+    fetchProcurement(storeId)
+      .then((body) => {
+        if (cancelled) return;
+        setRequests(body.requests);
+        setQuotes(body.quotes);
+        setLoadError("");
+      })
+      .catch((err) => { if (!cancelled) setLoadError(err.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [storeId]);
+
+  // Used after saving a request or confirming an order, and by the Reload button
+  const reload = async () => {
+    setLoadError("");
+    try {
+      const body = await fetchProcurement(storeId);
+      setRequests(body.requests);
+      setQuotes(body.quotes);
+    } catch (err) {
+      setLoadError(err.message);
+    }
+  };
+
+  const activeQuotes = useMemo(
+    () => quotes.filter((quote) => !declinedIds.includes(quote.id)),
+    [quotes, declinedIds]
+  );
 
   const matchingRequests = useMemo(() => requests.filter((request) => {
-    const matchesSearch = `${request.product} ${quotes
+    const matchesSearch = `${request.product} ${activeQuotes
       .filter((quote) => quote.requestId === request.id)
       .map((quote) => quote.supplier)
       .join(" ")}`.toLowerCase().includes(search.trim().toLowerCase());
@@ -92,11 +95,11 @@ const StoreOwnerProcument = () => {
     const matchesDate = dateFilter === "Any date" ||
       (dateFilter === "Closed" ? request.status === "Closed" : request.status !== "Closed");
     return matchesSearch && matchesStatus && matchesDate;
-  }), [dateFilter, quotes, requests, search, statusFilter]);
+  }), [dateFilter, activeQuotes, requests, search, statusFilter]);
 
-  const matchingQuotes = useMemo(() => quotes.filter((quote) => (
+  const matchingQuotes = useMemo(() => activeQuotes.filter((quote) => (
     `${quote.product} ${quote.supplier}`.toLowerCase().includes(search.trim().toLowerCase())
-  )), [quotes, search]);
+  )), [activeQuotes, search]);
 
   const pageSize = 4;
   const visibleRequests = matchingRequests.slice((requestPage - 1) * pageSize, requestPage * pageSize);
@@ -118,38 +121,50 @@ const StoreOwnerProcument = () => {
     setQuotePage(1);
   };
 
-  const submitRequest = (nextRequest) => {
-    if (!saveStoreOwnerProcurementRequest(nextRequest)) return false;
-    setRequests((current) => [nextRequest, ...current]);
+  // Throws when the server rejects the request, so the popup can show the errors under its fields
+  const submitRequest = async (nextRequest) => {
+    await saveStoreOwnerProcurementRequest(nextRequest, storeId);
     setRequestPage(1);
-    return true;
+    await reload();
   };
 
   const openQuote = (quote) => {
     setSelectedQuote(quote);
-    setDeliveryMethod("delivery");
+    setDeliveryMethod("Delivery");
     setConfirmationChecked(false);
+    setConfirmErrors({});
   };
 
-  const confirmOrder = () => {
-    if (!selectedQuote || !selectedRequest || !confirmationChecked) return;
-    setRequests((current) => current.map((request) => (
-      request.id === selectedRequest.id ? { ...request, status: "Ordered" } : request
-    )));
-    setQuotes((current) => current.map((quote) => (
-      quote.requestId === selectedQuote.requestId
-        ? { ...quote, status: quote.id === selectedQuote.id ? "Ordered" : "Not selected" }
-        : quote
-    )));
-    setConfirmedQuote({ quote: selectedQuote, request: selectedRequest });
-    setSelectedQuote(null);
+  const confirmOrder = async () => {
+    if (!selectedQuote || !selectedRequest || saving) return;
+    if (!confirmationChecked) {
+      setConfirmErrors({ confirmed: "Tick the box to confirm your order." });
+      return;
+    }
+    setSaving(true);
+    setConfirmErrors({});
+    try {
+      await acceptProcurementQuote({
+        storeId,
+        requestId: selectedRequest.id,
+        quoteId: selectedQuote.quoteId,
+        fulfillmentMethod: deliveryMethod,
+        confirmed: true,
+      });
+      setConfirmedQuote({ quote: selectedQuote, request: selectedRequest, method: deliveryMethod });
+      setSelectedQuote(null);
+      await reload();
+    } catch (err) {
+      const fields = err.fields || {};
+      setConfirmErrors(Object.keys(fields).length > 0 ? fields : { general: err.message });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const declineQuote = () => {
     if (!selectedQuote) return;
-    setQuotes((current) => current.map((quote) => (
-      quote.id === selectedQuote.id ? { ...quote, status: "Declined" } : quote
-    )));
+    setDeclinedIds((current) => [...current, selectedQuote.id]);
     setSelectedQuote(null);
   };
 
@@ -176,6 +191,14 @@ const StoreOwnerProcument = () => {
             <StoreOwner_UserMenu />
           </div>
         </header>
+
+        {loading && <p role="status">Loading procurement…</p>}
+        {loadError && (
+          <div role="alert" style={{ color: "#b00020" }}>
+            <p>{loadError}</p>
+            <button type="button" className="procurement-link" onClick={reload}>Reload</button>
+          </div>
+        )}
 
         <div className="procurement-toolbar">
           <label className="procurement-search">
@@ -248,7 +271,11 @@ const StoreOwnerProcument = () => {
                   </tr>
                 ))}
                 {visibleRequests.length === 0 && (
-                  <tr><td className="procurement-empty" colSpan="5">No requests match your filters.</td></tr>
+                  <tr>
+                    <td className="procurement-empty" colSpan="5">
+                      {requests.length === 0 ? "No requests yet." : "No requests match your filters."}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -296,7 +323,12 @@ const StoreOwnerProcument = () => {
                     <td>{quote.product}</td>
                     <td>{quote.supplier}</td>
                     <td>{formatRand(quote.unitPrice)}</td>
-                    <td>{quote.delivery}</td>
+                    <td>
+                      {quote.delivery}
+                      {quote.collectionAvailable && quote.collectionDate
+                        ? `, or collect from ${quote.collectionDate}`
+                        : ""}
+                    </td>
                     <td><span className={`procurement-status ${quote.status.toLowerCase().replace(/\s+/g, "-")}`}>{quote.status}</span></td>
                     <td>
                       <button type="button" className="procurement-link" onClick={() => openQuote(quote)}>
@@ -306,7 +338,11 @@ const StoreOwnerProcument = () => {
                   </tr>
                 ))}
                 {visibleQuotes.length === 0 && (
-                  <tr><td className="procurement-empty" colSpan="6">No supplier responses match your search.</td></tr>
+                  <tr>
+                    <td className="procurement-empty" colSpan="6">
+                      {quotes.length === 0 ? "No supplier responses yet." : "No supplier responses match your search."}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -335,7 +371,7 @@ const StoreOwnerProcument = () => {
         </section>
 
         <aside className="procurement-privacy-note">
-          When you confirm an order, the supplier can see your store name. If you choose delivery, they also see your address.
+          Suppliers can see your store name, address and units for each request you submit. Your contact person and number are shared when you confirm an order.
         </aside>
       </main>
 
@@ -355,10 +391,9 @@ const StoreOwnerProcument = () => {
           <p className="procurement-modal-description">
             {requestDetails.product} · {requestDetails.quantity} units · {requestDetails.status}
           </p>
-          {requestDetails.note && <p className="procurement-modal-note">{requestDetails.note}</p>}
-          {quotes.some((quote) => quote.requestId === requestDetails.id && quote.status === "New") ? (
+          {activeQuotes.some((quote) => quote.requestId === requestDetails.id && quote.status === "New") ? (
             <div className="procurement-modal-actions">
-              {quotes.filter((quote) => quote.requestId === requestDetails.id && quote.status === "New").map((quote) => (
+              {activeQuotes.filter((quote) => quote.requestId === requestDetails.id && quote.status === "New").map((quote) => (
                 <button
                   type="button"
                   className="so-btn so-btn-primary"
@@ -388,7 +423,8 @@ const StoreOwnerProcument = () => {
             <button type="button" className="procurement-close" aria-label="Close" onClick={() => setSelectedQuote(null)}>×</button>
           </div>
           <p className="procurement-modal-description">
-            {selectedQuote.supplier} quoted for the group order of {selectedQuote.product}. Check the details, then confirm your order.
+            {selectedQuote.supplier} quoted for the group order of {selectedQuote.product}.
+            {selectedQuote.status === "New" ? " Check the details, then confirm your order." : ""}
           </p>
           <dl className="procurement-quote-details">
             <div><dt>Supplier</dt><dd>{selectedQuote.supplier}</dd></div>
@@ -397,25 +433,84 @@ const StoreOwnerProcument = () => {
             <div><dt>Price per unit</dt><dd>{formatRand(selectedQuote.unitPrice)}</dd></div>
             <div><dt>Your total</dt><dd>{formatRand(quoteTotal)}</dd></div>
           </dl>
-          <fieldset className="procurement-delivery-options">
-            <legend>How do you want to get your order?</legend>
-            <label className={deliveryMethod === "delivery" ? "selected" : ""}>
-              <input type="radio" name="delivery-method" value="delivery" checked={deliveryMethod === "delivery"} onChange={() => setDeliveryMethod("delivery")} />
-              <span><strong>Delivery to my store</strong><small>Mseleku Tuckshop, Pietermaritzburg, Msunduzi. Delivery by {selectedQuote.deliveryDate}.</small></span>
-            </label>
-            <label className={deliveryMethod === "collection" ? "selected" : ""}>
-              <input type="radio" name="delivery-method" value="collection" checked={deliveryMethod === "collection"} onChange={() => setDeliveryMethod("collection")} />
-              <span><strong>I will collect it</strong><small>{selectedQuote.depot}. Ready from {selectedQuote.collectionDate}.</small></span>
-            </label>
-          </fieldset>
-          <label className="procurement-confirm-checkbox">
-            <input type="checkbox" checked={confirmationChecked} onChange={(event) => setConfirmationChecked(event.target.checked)} />
-            <span>I confirm I want to order {selectedRequest.quantity} units at {formatRand(selectedQuote.unitPrice)} each ({formatRand(quoteTotal)} in total).</span>
-          </label>
-          <div className="procurement-modal-actions">
-            <button type="button" className="so-btn so-btn-primary" disabled={!confirmationChecked} onClick={confirmOrder}>Confirm order</button>
-            <button type="button" className="so-btn so-btn-outline" onClick={declineQuote}>Decline</button>
-          </div>
+
+          {selectedQuote.status === "New" ? (
+            <>
+              <fieldset className="procurement-delivery-options">
+                <legend>How do you want to get your order?</legend>
+                <label className={deliveryMethod === "Delivery" ? "selected" : ""}>
+                  <input
+                    type="radio"
+                    name="delivery-method"
+                    value="Delivery"
+                    checked={deliveryMethod === "Delivery"}
+                    onChange={() => {
+                      setDeliveryMethod("Delivery");
+                      setConfirmErrors((current) => ({ ...current, fulfillmentMethod: undefined }));
+                    }}
+                  />
+                  <span>
+                    <strong>Delivery to my store</strong>
+                    <small>Delivery by {selectedQuote.deliveryDate}.</small>
+                  </span>
+                </label>
+                <label className={deliveryMethod === "Collection" ? "selected" : ""}>
+                  <input
+                    type="radio"
+                    name="delivery-method"
+                    value="Collection"
+                    checked={deliveryMethod === "Collection"}
+                    disabled={!selectedQuote.collectionAvailable}
+                    onChange={() => {
+                      setDeliveryMethod("Collection");
+                      setConfirmErrors((current) => ({ ...current, fulfillmentMethod: undefined }));
+                    }}
+                  />
+                  <span>
+                    <strong>I will collect it</strong>
+                    <small>
+                      {selectedQuote.collectionAvailable
+                        ? `${selectedQuote.collectionDepot}${selectedQuote.collectionDate ? `. Ready from ${selectedQuote.collectionDate}` : ""}.`
+                        : "This supplier does not offer collection."}
+                    </small>
+                  </span>
+                </label>
+              </fieldset>
+              {confirmErrors.fulfillmentMethod && (
+                <span role="alert" style={errorStyle}>{confirmErrors.fulfillmentMethod}</span>
+              )}
+
+              <label className="procurement-confirm-checkbox">
+                <input
+                  type="checkbox"
+                  checked={confirmationChecked}
+                  aria-invalid={Boolean(confirmErrors.confirmed)}
+                  onChange={(event) => {
+                    setConfirmationChecked(event.target.checked);
+                    setConfirmErrors((current) => ({ ...current, confirmed: undefined }));
+                  }}
+                />
+                <span>I confirm I want to order {selectedRequest.quantity} units at {formatRand(selectedQuote.unitPrice)} each ({formatRand(quoteTotal)} in total).</span>
+              </label>
+              {confirmErrors.confirmed && (
+                <span role="alert" style={errorStyle}>{confirmErrors.confirmed}</span>
+              )}
+              {confirmErrors.general && (
+                <span role="alert" style={errorStyle}>{confirmErrors.general}</span>
+              )}
+
+              <div className="procurement-modal-actions">
+                <button type="button" className="so-btn so-btn-primary" disabled={saving} onClick={confirmOrder}>
+                  {saving ? "Confirming..." : "Confirm order"}
+                </button>
+                <button type="button" className="so-btn so-btn-outline" onClick={declineQuote}>Decline</button>
+              </div>
+            </>
+          ) : (
+            <div className="procurement-modal-actions">
+              <button type="button" className="so-btn so-btn-outline" onClick={() => setSelectedQuote(null)}>Close</button>
+            </div>
+          )}
         </ProcurementModal>
       )}
 
@@ -429,7 +524,8 @@ const StoreOwnerProcument = () => {
             You confirmed {confirmedQuote.request.quantity} units from {confirmedQuote.quote.supplier} for {formatRand(confirmedQuote.request.quantity * confirmedQuote.quote.unitPrice)}
           </p>
           <p className="procurement-modal-note">
-            {confirmedQuote.quote.supplier} can now see your store name and{deliveryMethod === "delivery" ? " address." : " collection choice."}
+            {confirmedQuote.quote.supplier} can now see your contact details and your
+            {confirmedQuote.method === "Delivery" ? " delivery choice." : " collection choice."}
           </p>
           <button type="button" className="so-btn so-btn-primary procurement-success-button" onClick={() => setConfirmedQuote(null)}>
             Back to procurement

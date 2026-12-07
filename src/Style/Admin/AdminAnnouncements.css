@@ -216,10 +216,28 @@
   font-size: 14px;
 }
 
+/* No resize handle, as in the design */
 .admin-announcements-field textarea {
   min-height: 80px;
   padding: 10px 12px;
-  resize: vertical;
+  resize: none;
+}
+
+/* Small arrow on the right, as in the design */
+.admin-announcements-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23111'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 8px 5px;
+  cursor: pointer;
+}
+
+/* "Show in the app" and "Also send by email" */
+.admin-announcements-channels {
+  margin: 2px 0 8px;
 }
 
 .admin-announcements-checkbox {
@@ -229,6 +247,7 @@
   min-height: 34px;
   color: #111;
   font-size: 14px;
+  cursor: pointer;
 }
 
 .admin-announcements-checkbox input {
@@ -236,6 +255,7 @@
   height: 14px;
   margin: 0;
   accent-color: #1677ff;
+  cursor: pointer;
 }
 
 .admin-announcements-error {

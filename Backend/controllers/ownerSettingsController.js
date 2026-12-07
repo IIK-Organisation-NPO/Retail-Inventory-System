@@ -3,6 +3,7 @@ const db = require('../config/db');
 const {
   EVENTS,
   SETTING_PREFIX,
+  SETTING_TYPE,
   getNotificationColumns,
   loadOwnerPreferences,
 } = require('../services/ownerNotificationService');
@@ -12,10 +13,21 @@ const pool = typeof db.promise === 'function' ? db.promise() : db;
 
 const CHANNEL_LABELS = { app: 'in the app', email: 'by email' };
 
+// Mandatory events (procurement updates) are always sent in the app and by email.
+// They are returned as locked so the settings page shows "Always on" instead of switches,
+// and they are never saved, because the owner's choice does not apply to them.
+const withLockedEvents = (preferences) => {
+  const result = { ...preferences };
+  EVENTS.filter((event) => event.mandatory).forEach((event) => {
+    result[event.id] = { app: true, email: true, locked: true };
+  });
+  return result;
+};
+
 // GET /api/settings
 const getSettings = async (req, res) => {
   try {
-    return res.json(await loadOwnerPreferences(req.user.id));
+    return res.json(withLockedEvents(await loadOwnerPreferences(req.user.id)));
   } catch (err) {
     console.error('getSettings error:', err.message);
     return res.status(500).json({ message: 'Could not load your settings.' });
@@ -34,6 +46,9 @@ const saveSettings = async (req, res) => {
     // Check everything first, so nothing is saved if one choice is wrong
     const choices = [];
     for (const event of EVENTS) {
+      // Always on: nothing to check and nothing to save
+      if (event.mandatory) continue;
+
       const sent = body[event.id];
       if (!sent || typeof sent !== 'object') {
         return res.status(400).json({ message: `Missing settings for "${event.label}".` });
@@ -54,7 +69,8 @@ const saveSettings = async (req, res) => {
       }
 
       choices.push({
-        type: `${SETTING_PREFIX}${event.key}`,
+        // The setting is found by its Title; NotificationType must be a valid enum value
+        title: `${SETTING_PREFIX}${event.key}`,
         message: JSON.stringify({ inApp: choice.app, email: choice.email }),
       });
     }
@@ -66,9 +82,9 @@ const saveSettings = async (req, res) => {
       const [existing] = await pool.query(
         `SELECT \`${idColumn}\` AS id
            FROM notifications
-          WHERE \`${ownerColumn}\` = ? AND NotificationType = ?
+          WHERE \`${ownerColumn}\` = ? AND Title = ?
           ORDER BY \`${idColumn}\` LIMIT 1`,
-        [ownerId, choice.type]
+        [ownerId, choice.title]
       );
 
       if (existing.length > 0) {
@@ -79,13 +95,13 @@ const saveSettings = async (req, res) => {
       } else {
         await pool.query(
           `INSERT INTO notifications (\`${ownerColumn}\`, Title, Message, NotificationType, IsRead)
-           VALUES (?, 'Notification setting', ?, ?, 1)`,
-          [ownerId, choice.message, choice.type]
+           VALUES (?, ?, ?, ?, 1)`,
+          [ownerId, choice.title, choice.message, SETTING_TYPE]
         );
       }
     }
 
-    return res.json(await loadOwnerPreferences(ownerId));
+    return res.json(withLockedEvents(await loadOwnerPreferences(ownerId)));
   } catch (err) {
     console.error('saveSettings error:', err.message);
     return res.status(500).json({ message: 'Could not save your settings.' });

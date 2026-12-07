@@ -7,10 +7,18 @@ const API_URL = "http://localhost:5000/api";
 
 const AUDIENCES = ["All users", "Store owners", "Store staff", "Suppliers"];
 
+// Same limits as the backend (the saved title also carries a short prefix)
+const TITLE_MAX = 128;
+const MESSAGE_MAX = 1000;
+
+const CHANNELS_ERROR = "Choose at least one: show in the app or send by email.";
+
 const EMPTY_FORM = {
   title: "",
   message: "",
   audience: "All users",
+  showInApp: true,
+  sendEmail: false,
 };
 
 const fieldErrorStyle = { color: "#c62828", margin: "4px 0 0", fontSize: "0.85rem" };
@@ -49,6 +57,22 @@ const request = async (path, options = {}) => {
 const fetchAnnouncements = async () => {
   const data = await request("/admin/announcements");
   return data.announcements || [];
+};
+
+const people = (count) => (count === 1 ? "1 user" : `${count} users`);
+
+// The message shown after sending, depending on how it was sent
+const sentMessage = (data) => {
+  const recipients = Number(data.recipients) || 0;
+  const emails = Number(data.emailsQueued) || 0;
+
+  if (!data.inApp) {
+    return `Announcement emailed to ${emails} of ${people(recipients)} (verified email addresses only).`;
+  }
+  if (emails > 0) {
+    return `Announcement sent to ${people(recipients)}. Emails are being sent to ${emails} of them (verified email addresses only).`;
+  }
+  return `Announcement sent to ${people(recipients)}.`;
 };
 
 const AdminAnnouncements = () => {
@@ -95,12 +119,14 @@ const AdminAnnouncements = () => {
   const validate = () => {
     const found = {};
     if (!form.title.trim()) found.title = "Enter a title.";
-    else if (form.title.trim().length > 150) found.title = "The title can be at most 150 characters.";
+    else if (form.title.trim().length > TITLE_MAX) found.title = `The title can be at most ${TITLE_MAX} characters.`;
 
     if (!form.message.trim()) found.message = "Enter a message.";
-    else if (form.message.trim().length > 1000) found.message = "The message can be at most 1000 characters.";
+    else if (form.message.trim().length > MESSAGE_MAX) found.message = `The message can be at most ${MESSAGE_MAX} characters.`;
 
     if (!AUDIENCES.includes(form.audience)) found.audience = "Choose who should receive this announcement.";
+
+    if (!form.showInApp && !form.sendEmail) found.channels = CHANNELS_ERROR;
     return found;
   };
 
@@ -122,15 +148,13 @@ const AdminAnnouncements = () => {
           title: form.title.trim(),
           message: form.message.trim(),
           audience: form.audience,
+          showInApp: form.showInApp,
+          sendEmail: form.sendEmail,
         }),
       });
 
       closeModal();
-      setFeedback(
-        data.recipients === 1
-          ? "Announcement sent to 1 user."
-          : `Announcement sent to ${data.recipients} users.`
-      );
+      setFeedback(sentMessage(data));
 
       // Refresh the list after sending.
       try {
@@ -155,6 +179,12 @@ const AdminAnnouncements = () => {
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
     setErrors((current) => ({ ...current, [field]: "", form: "" }));
+  };
+
+  // The two checkboxes share one error, so changing either clears it
+  const toggleChannel = (field, checked) => {
+    setForm((current) => ({ ...current, [field]: checked }));
+    setErrors((current) => ({ ...current, channels: "", form: "" }));
   };
 
   return (
@@ -201,6 +231,9 @@ const AdminAnnouncements = () => {
                     <td>
                       <strong>{announcement.title}</strong>{" "}
                       {announcement.message}
+                      {announcement.emailOnly && (
+                        <span style={{ color: "#666" }}> (email only)</span>
+                      )}
                     </td>
                     <td>{announcement.audience}</td>
                     <td>{formatSentTime(announcement.sentAt)}</td>
@@ -275,6 +308,28 @@ const AdminAnnouncements = () => {
               </select>
               {errors.audience && <p role="alert" style={fieldErrorStyle}>{errors.audience}</p>}
             </label>
+
+            <div className="admin-announcements-channels">
+              <label className="admin-announcements-checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.showInApp}
+                  onChange={(event) => toggleChannel("showInApp", event.target.checked)}
+                />
+                <span>Show in the app</span>
+              </label>
+
+              <label className="admin-announcements-checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.sendEmail}
+                  onChange={(event) => toggleChannel("sendEmail", event.target.checked)}
+                />
+                <span>Also send by email</span>
+              </label>
+
+              {errors.channels && <p role="alert" style={fieldErrorStyle}>{errors.channels}</p>}
+            </div>
 
             {errors.form && <p role="alert" style={fieldErrorStyle}>{errors.form}</p>}
 

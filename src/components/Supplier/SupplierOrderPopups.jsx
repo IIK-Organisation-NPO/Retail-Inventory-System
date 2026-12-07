@@ -34,7 +34,9 @@ const OrderSummary = ({ order }) => {
         <div><dt>Quantity accepted</dt><dd>{order.quantity} units</dd></div>
         <div><dt>Unit price</dt><dd>{formatRand(order.unitPrice)}</dd></div>
         <div><dt>Total</dt><dd>{formatRand(order.quantity * order.unitPrice)}</dd></div>
-        <div><dt>Your minimum order</dt><dd>{order.minimumOrder} units</dd></div>
+        {order.minimumOrder != null && (
+          <div><dt>Your minimum order</dt><dd>{order.minimumOrder} units</dd></div>
+        )}
         <div><dt>Deliver by</dt><dd>{formatOrderDate(order.deliverBy)}</dd></div>
         {collectionReadyFrom && (
           <div><dt>Collection ready from</dt><dd>{formatOrderDate(collectionReadyFrom)}</dd></div>
@@ -61,7 +63,7 @@ const OrderSummary = ({ order }) => {
 
       {order.notInOrder.map((item) => (
         <p key={item.store} className="sop-excluded">
-          {item.store} ({item.units} units) has not accepted and is not part of this order.
+          {item.store}: {item.units} units are not part of this order.
         </p>
       ))}
     </>
@@ -86,7 +88,7 @@ export const SupplierConfirmOrderPopup = ({ order, onClose, onConfirm, onCantSup
           <span>I can supply this order in full by the date above.</span>
         </label>
 
-        <p className="sop-note">Confirming tells the stores that this order is on its way.</p>
+        <p className="sop-note">Confirming marks this order as confirmed.</p>
 
         <div className="sop-actions">
           <button
@@ -119,7 +121,7 @@ export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
   return (
     <PopupShell title="Can't supply this order" onClose={onClose}>
       <form className="sop" onSubmit={handleSubmit}>
-        <p className="sop-intro">Tell the stores why, so they can find another supplier.</p>
+        <p className="sop-intro">Choose why you can&apos;t supply this order.</p>
 
         <div className="sp-field">
           <label htmlFor="sop-reason">Reason</label>
@@ -148,7 +150,7 @@ export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
           />
         </div>
 
-        <p className="sop-info">The stores will be told straight away.</p>
+        <p className="sop-info">The stores&apos; requests will reopen so they can choose another quote.</p>
 
         <div className="sop-actions">
           <button type="submit" className="sop-button sop-button-danger">

@@ -43,10 +43,15 @@ const formatDate = (value) =>
       })
     : "—";
 
+const toDay = (date) =>
+  new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+const today = () => toDay(new Date());
+
 const tomorrow = () => {
   const d = new Date();
   d.setDate(d.getDate() + 1);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  return toDay(d);
 };
 
 // Returns { field: message }. The server checks the same rules again.
@@ -75,6 +80,7 @@ const validateQuote = (form, available) => {
   if (form.collectionAvailable) {
     if (!form.collectionDepot) errors.collectionDepot = "Choose a collection depot.";
     if (!form.collectionReadyFrom) errors.collectionReadyFrom = "Choose the date it is ready for collection.";
+    else if (form.collectionReadyFrom < today()) errors.collectionReadyFrom = "Choose a date from today onward.";
   }
 
   if (form.notes.trim().length > 500) errors.notes = "Notes must be 500 characters or fewer.";
@@ -256,14 +262,41 @@ const SupplierDemandRequests = () => {
 
             <div className="supplier-request-stats">
               <article><span>Combined demand</span><strong>{selectedRequest.units} {selectedRequest.unit}</strong></article>
+              <article><span>Stores</span><strong>{selectedRequest.stores || "—"}</strong></article>
               <article><span>Category</span><strong>{selectedRequest.category}</strong></article>
               <article><span>Posted</span><strong>{formatDate(selectedRequest.postedOn)}</strong></article>
             </div>
 
             <div className="supplier-request-detail-panels">
               <section className="supplier-demand-card">
-                <h2>Demand by area</h2>
-                <p>The store and area breakdown is not recorded for this request yet.</p>
+                <h2>Demand by store</h2>
+                {selectedRequest.storeList?.length > 0 ? (
+                  <div className="supplier-demand-table-scroll">
+                    <table className="supplier-demand-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Store</th>
+                          <th scope="col">Address</th>
+                          <th scope="col">Units</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedRequest.storeList.map((store) => (
+                          <tr key={store.id}>
+                            <td>{store.name}</td>
+                            <td>{store.address}</td>
+                            <td>{store.units}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p>No stores are recorded for this request.</p>
+                )}
+                <p className="supplier-quote-privacy-note">
+                  Contact details are shared only after a store accepts your quotation.
+                </p>
               </section>
 
               <section className="supplier-demand-card supplier-your-quotation">
@@ -274,6 +307,7 @@ const SupplierDemandRequests = () => {
                     <dl className="supplier-quote-summary">
                       <div><dt>Unit price</dt><dd>{formatRand(quotedDetails.unitPrice)}</dd></div>
                       <div><dt>Quantity</dt><dd>{quotedDetails.quantity}</dd></div>
+                      <div><dt>Minimum order</dt><dd>{quotedDetails.minimumOrder} units</dd></div>
                       <div><dt>Total</dt><dd>{formatRand(quotedDetails.total)}</dd></div>
                       <div><dt>Delivery date</dt><dd>{formatDate(quotedDetails.deliveryDate)}</dd></div>
                       {quotedDetails.collectionDepot && (
@@ -360,7 +394,7 @@ const SupplierDemandRequests = () => {
                           <td>{request.product}</td>
                           <td>{request.category}</td>
                           <td>{request.units} {request.unit}</td>
-                          <td>—</td>
+                          <td>{request.stores || "—"}</td>
                           <td>{formatDate(request.postedOn)}</td>
                           <td>
                             <span className={`supplier-demand-status${hasQuote ? "" : " new"}`}>
@@ -533,6 +567,7 @@ const SupplierDemandRequests = () => {
                       Ready for collection from
                       <input
                         type="date"
+                        min={today()}
                         value={quoteForm.collectionReadyFrom}
                         style={errorBorder(fieldErrors.collectionReadyFrom)}
                         aria-invalid={Boolean(fieldErrors.collectionReadyFrom)}

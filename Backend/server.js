@@ -59,6 +59,8 @@ app.use('/api/admin', adminSettingsRoutes);
 app.use('/api/admin/announcements', adminAnnouncementRoutes);
 app.use('/api/owner', ownerSidebarRoutes);
 app.use('/api/cipc', cipcRoutes);
+app.use("/api/procurement", require("./routes/procurementRoutes"));
+
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
