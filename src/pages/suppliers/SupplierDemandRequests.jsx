@@ -1,15 +1,19 @@
 // src/pages/suppliers/SupplierDemandRequests.jsx
 import { useState, useEffect } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
+import SupplierCompanyPill from "../../components/Supplier/SupplierCompanyPill";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierDemandRequests.css";
 
 const INITIAL_QUOTE = {
-  unitPrice: "",
-  quantity: "",
-  deliveryDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // Default to 1 week from now
-  minimumOrder: "1",
+  unitPrice: "18.50",
+  quantity: "72",
+  deliveryDate: "2026-11-27",
+  minimumOrder: "30",
+  collectionAvailable: true,
+  collectionDepot: "Pietermaritzburg depot",
+  collectionReadyFrom: "2026-11-26",
   notes: "",
   confirmed: false,
 };
@@ -164,16 +168,10 @@ const SupplierDemandRequests = () => {
         <header className="supplier-demand-header">
           <h1>{selectedRequest ? selectedRequest.product : "Demand requests"}</h1>
           <div className="supplier-demand-account">
-            <Link
-              to="/supplier/company-profile"
+            <SupplierCompanyPill
               className="supplier-demand-company-pill"
-              aria-label="Company profile"
-            >
-              <span className="supplier-demand-company-initials" aria-hidden="true">
-                {localStorage.getItem("companyName")?.[0] || "S"}
-              </span>
-              <span>{localStorage.getItem("companyName") || "Supplier"}</span>
-            </Link>
+              initialsClassName="supplier-demand-company-initials"
+            />
             <SupplierUserMenu />
           </div>
         </header>
@@ -365,6 +363,16 @@ const SupplierDemandRequests = () => {
                       year: "numeric",
                     })}</dd>
                   </div>
+                  {quoteForm.collectionAvailable && (
+                    <div>
+                      <dt>Collection</dt>
+                      <dd>{quoteForm.collectionDepot}, ready from {new Date(`${quoteForm.collectionReadyFrom}T00:00:00`).toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                      })}</dd>
+                    </div>
+                  )}
                 </dl>
                 <span className="supplier-demand-status">Submitted</span>
                 <button type="button" className="supplier-demand-primary-button" onClick={returnToRequests}>
@@ -429,6 +437,41 @@ const SupplierDemandRequests = () => {
                 <p className="supplier-quotation-help">
                   The order goes ahead only if stores accept at least this many units.
                 </p>
+
+                <section className="supplier-quotation-collection" aria-labelledby="supplier-collection-title">
+                  <h3 id="supplier-collection-title">Collection (optional)</h3>
+                  <label className="supplier-quotation-collection-toggle">
+                    <input
+                      type="checkbox"
+                      checked={quoteForm.collectionAvailable}
+                      onChange={(event) => updateQuoteField("collectionAvailable", event.target.checked)}
+                    />
+                    <span>Stores can collect this order from my depot.</span>
+                  </label>
+                  <div className="supplier-quotation-collection-fields">
+                    <label>
+                      Collection depot
+                      <select
+                        value={quoteForm.collectionDepot}
+                        onChange={(event) => updateQuoteField("collectionDepot", event.target.value)}
+                        disabled={!quoteForm.collectionAvailable}
+                      >
+                        <option>Pietermaritzburg depot</option>
+                        <option>Durban depot</option>
+                      </select>
+                    </label>
+                    <label>
+                      Ready for collection from
+                      <input
+                        type="date"
+                        value={quoteForm.collectionReadyFrom}
+                        onChange={(event) => updateQuoteField("collectionReadyFrom", event.target.value)}
+                        disabled={!quoteForm.collectionAvailable}
+                      />
+                    </label>
+                  </div>
+                  <p>Each store chooses delivery or collection when it confirms.</p>
+                </section>
 
                 <label className="supplier-quotation-notes">
                   Notes (optional)

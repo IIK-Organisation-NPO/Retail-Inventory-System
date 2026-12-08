@@ -1,0 +1,3 @@
+ALTER TABLE PurchaseOrders
+  ADD COLUMN DeclineReason VARCHAR(100) NULL,
+  ADD COLUMN DeclineNote VARCHAR(300) NULL;

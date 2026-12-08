@@ -23,6 +23,7 @@ const adminProfileRoutes = require('./routes/adminProfileRoutes');
 const adminSettingsRoutes = require('./routes/adminSettingsRoutes');
 const adminSupplierRoutes = require('./routes/adminSupplierRoutes'); // <-- ADD THIS
 const adminAnnouncementRoutes = require('./routes/adminAnnouncementRoutes');
+const procurementRoutes = require('./routes/procurementRoutes');
 
 
 const app = express();
@@ -51,6 +52,7 @@ app.use('/api/admin', adminProfileRoutes);
 app.use('/api/admin', adminSettingsRoutes);
 app.use('/api/admin/suppliers', adminSupplierRoutes); // <-- ADD THIS
 app.use('/api/admin/announcements', adminAnnouncementRoutes);
+app.use('/api/procurement', procurementRoutes);
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {

@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
+import SupplierCompanyPill from "../../components/Supplier/SupplierCompanyPill";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import {
+  SupplierCantSupplyPopup,
+  SupplierConfirmOrderPopup,
+  SupplierOrderDetailsPopup,
+} from "../../components/Supplier/SupplierOrderPopups";
 import formatOrderDate from "../../utils/formatOrderDate";
 import "../../Style/components/Supplier/SupplierDashboard.css";
 import "../../Style/components/Supplier/SupplierOrders.css";
@@ -38,16 +43,9 @@ const SupplierOrders = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [popupMode, setPopupMode] = useState(null);
   const token = localStorage.getItem("token");
-  const companyName = localStorage.getItem("companyName") || "Supplier";
-  const companyInitials = companyName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join("")
-    .toUpperCase();
-
   useEffect(() => {
     let cancelled = false;
     const fetchOrders = async () => {
@@ -88,6 +86,10 @@ const SupplierOrders = () => {
     setError("");
     setReloadKey((key) => key + 1);
   };
+  const closeOrderPopup = () => {
+    setSelectedOrder(null);
+    setPopupMode(null);
+  };
 
   return (
     <div className="supplier-dashboard-layout">
@@ -97,14 +99,7 @@ const SupplierOrders = () => {
         <header className="supplier-dashboard-header">
           <h1>Orders</h1>
           <div className="supplier-dashboard-account">
-            <Link
-              to="/supplier/company-profile"
-              className="supplier-company-pill"
-              aria-label={`${companyName} company profile`}
-            >
-              <span className="supplier-company-initials" aria-hidden="true">{companyInitials}</span>
-              <span>{companyName}</span>
-            </Link>
+            <SupplierCompanyPill />
             <SupplierUserMenu />
           </div>
         </header>
@@ -152,6 +147,7 @@ const SupplierOrders = () => {
                     <th scope="col">Quantity</th>
                     <th scope="col">Deliver by</th>
                     <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -166,6 +162,30 @@ const SupplierOrders = () => {
                           {getStatusLabel(order.status)}
                         </span>
                       </td>
+                      <td className="supplier-orders-action">
+                        <button
+                          type="button"
+                          className="supplier-orders-link"
+                          onClick={() => {
+                            setSelectedOrder(order);
+                            setPopupMode("details");
+                          }}
+                        >
+                          View
+                        </button>
+                        {order.status === "awaiting" && (
+                          <button
+                            type="button"
+                            className="supplier-orders-confirm-button"
+                            onClick={() => {
+                              setSelectedOrder(order);
+                              setPopupMode("confirm");
+                            }}
+                          >
+                            Confirm
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -174,6 +194,28 @@ const SupplierOrders = () => {
           )}
         </section>
       </main>
+      {selectedOrder && popupMode === "confirm" && (
+        <SupplierConfirmOrderPopup
+          order={selectedOrder}
+          onClose={closeOrderPopup}
+          onConfirm={retryLoadOrders}
+          onCantSupply={() => setPopupMode("decline")}
+        />
+      )}
+      {selectedOrder && popupMode === "decline" && (
+        <SupplierCantSupplyPopup
+          order={selectedOrder}
+          onClose={closeOrderPopup}
+          onCancel={() => setPopupMode("confirm")}
+          onDecline={retryLoadOrders}
+        />
+      )}
+      {selectedOrder && popupMode === "details" && (
+        <SupplierOrderDetailsPopup
+          order={selectedOrder}
+          onClose={closeOrderPopup}
+        />
+      )}
     </div>
   );
 };

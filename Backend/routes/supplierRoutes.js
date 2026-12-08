@@ -8,6 +8,8 @@ router.use(verifyToken, authorizeRole('SUPPLIER'));
 
 router.get('/dashboard', supplierController.getDashboard);
 router.get('/orders', supplierController.getOrders);
+router.put('/orders/:orderId/confirm', supplierController.confirmOrder);
+router.put('/orders/:orderId/decline', supplierController.declineOrder);
 router.get('/profile', supplierController.getProfile);
 router.get('/logo', supplierController.getLogo);
 router.put('/profile', supplierController.updateProfile);

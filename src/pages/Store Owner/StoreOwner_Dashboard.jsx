@@ -5,6 +5,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
+import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import { readStoreLogo } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
@@ -37,6 +38,22 @@ const apiGet = async (path, token) => {
   return data;
 };
 
+const apiPost = async (path, body, token) => {
+  const response = await fetch(`${API}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || `Request failed with status ${response.status}.`);
+  }
+  return data;
+};
+
 const Dashboard = () => {
   const navigate = useNavigate();
   const token = localStorage.getItem("token");
@@ -50,6 +67,11 @@ const Dashboard = () => {
   const [storeLogo, setStoreLogo] = useState("");
   const [failedLogoSource, setFailedLogoSource] = useState("");
   const [storesLoaded, setStoresLoaded] = useState(false);
+  const [showProcurementRequest, setShowProcurementRequest] = useState(false);
+  
+  // Used to trigger a fresh fetch of dashboard data (e.g. after submitting a procurement request)
+  const [dashboardReloadKey, setDashboardReloadKey] = useState(0);
+  
   const selectedStore = stores.find((store) => String(store.id) === String(storeId)) || {
     id: storeId,
     name: dashboard?.storeName || "My Store",
@@ -157,7 +179,7 @@ const Dashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [stores, storesLoaded, storeId, token]);
+  }, [stores, storesLoaded, storeId, token, dashboardReloadKey]);
 
   if (!token) return null;
   if (loading && !dashboard) {
@@ -193,7 +215,28 @@ const Dashboard = () => {
 
   const isMobileTaken = (mobile) => staff.some((member) => member.mobile === mobile);
 
-  // Refreshes products after a sale is recorded so stock counts update instantly
+  // --- REAL PROCUREMENT REQUEST SUBMISSION ---
+  const handleSubmitProcurementRequest = async (request) => {
+    try {
+      await apiPost(
+        "/procurement/request",
+        {
+          productId: request.productId,
+          quantity: request.quantity,
+          unitOfMeasure: request.unitOfMeasure || "units",
+        },
+        token
+      );
+
+      // Refresh dashboard so the new request appears in the procurement table
+      setDashboardReloadKey((key) => key + 1);
+      return true;
+    } catch (err) {
+      alert(err.message || "Failed to submit procurement request.");
+      return false;
+    }
+  };
+
   return (
     <div className="app-layout">
       {/* Sidebar Component */}
@@ -246,7 +289,13 @@ const Dashboard = () => {
             >
               Stock in
             </button>
-            <button className="btn-secondary">Request stock</button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowProcurementRequest(true)}
+            >
+              Request stock
+            </button>
             <StoreOwner_UserMenu />
           </div>
         </header>
@@ -437,7 +486,13 @@ const Dashboard = () => {
         <div className="card">
           <div className="card-header">
             <h3>Procurement network</h3>
-            <button className="btn-outline">New Request</button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => setShowProcurementRequest(true)}
+            >
+              New Request
+            </button>
           </div>
           <table className="data-table">
             <thead>
@@ -466,6 +521,7 @@ const Dashboard = () => {
         </div>
 
       </main>
+
       {showAddStaff && (
         <StoreOwner_AddStaff_popup
           stores={stores}
@@ -476,6 +532,13 @@ const Dashboard = () => {
             { ...member, id: Date.now(), status: "Active" },
           ])}
           onClose={() => setShowAddStaff(false)}
+        />
+      )}
+
+      {showProcurementRequest && (
+        <StoreOwnerProcurementRequestPopup
+          onClose={() => setShowProcurementRequest(false)}
+          onSave={handleSubmitProcurementRequest}
         />
       )}
     </div>

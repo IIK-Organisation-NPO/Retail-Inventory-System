@@ -146,6 +146,92 @@ exports.getOrders = async (req, res) => {
   }
 };
 
+const SUPPLIER_ORDER_DECLINE_REASONS = [
+  'Out of stock',
+  'Not enough stock for the full order',
+  "Can't deliver by the date",
+  "Can't deliver to these stores",
+  'Other',
+];
+
+const updateSupplierOrderStatus = async (req, res, status, declineDetails = null) => {
+  const rawOrderId = req.params.orderId;
+  const orderId = Number(rawOrderId);
+  if (!/^[1-9]\d*$/.test(rawOrderId) || !Number.isSafeInteger(orderId)) {
+    return res.status(400).json({ message: 'A valid order ID is required.' });
+  }
+
+  const supplierId = req.user.id;
+
+  try {
+    const [result] = await db.query(
+      `UPDATE PurchaseOrders
+          SET Status = ?,
+              DeclineReason = ?,
+              DeclineNote = ?
+        WHERE PurchaseOrderID = ?
+          AND SupplierID = ?
+          AND LOWER(TRIM(Status)) IN ('pending', 'awaiting', 'awaiting confirmation')`,
+      [
+        status,
+        declineDetails ? declineDetails.reason : null,
+        declineDetails ? declineDetails.note : null,
+        orderId,
+        supplierId,
+      ]
+    );
+
+    if (result.affectedRows === 0) {
+      const [[order]] = await db.query(
+        `SELECT Status
+           FROM PurchaseOrders
+          WHERE PurchaseOrderID = ? AND SupplierID = ?`,
+        [orderId, supplierId]
+      );
+
+      if (!order) {
+        return res.status(404).json({ message: 'Order not found.' });
+      }
+
+      return res.status(409).json({
+        message: `This order cannot be ${status === 'Confirmed' ? 'confirmed' : 'declined'} because it is no longer awaiting a response.`,
+      });
+    }
+
+    return res.status(200).json({
+      message: `Order ${status.toLowerCase()} successfully.`,
+      orderId,
+      status,
+    });
+  } catch (err) {
+    console.error(`SUPPLIER ORDER ${status.toUpperCase()} ERROR:`, err);
+    return res.status(500).json({ message: 'Could not update the order.' });
+  }
+};
+
+// PUT /api/supplier/orders/:orderId/confirm
+exports.confirmOrder = async (req, res) =>
+  updateSupplierOrderStatus(req, res, 'Confirmed');
+
+// PUT /api/supplier/orders/:orderId/decline
+exports.declineOrder = async (req, res) => {
+  const { reason, note = '' } = req.body || {};
+  const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+  const cleanNote = typeof note === 'string' ? note.trim() : null;
+
+  if (!SUPPLIER_ORDER_DECLINE_REASONS.includes(cleanReason)) {
+    return res.status(400).json({ message: 'Select a valid reason for declining the order.' });
+  }
+  if (cleanNote === null || cleanNote.length > 300) {
+    return res.status(400).json({ message: 'The note must be 300 characters or fewer.' });
+  }
+
+  return updateSupplierOrderStatus(req, res, 'Declined', {
+    reason: cleanReason,
+    note: cleanNote,
+  });
+};
+
 // ==========================================
 // PROFILE & PASSWORD
 // ==========================================
@@ -552,27 +638,87 @@ exports.getDemandRequests = async (req, res) => {
 
 // POST /api/supplier/quotes
 exports.submitQuote = async (req, res) => {
-  const { requestId, unitPrice, quantity, deliveryDate, minimumOrder, notes } = req.body;
-  const supplierId = req.user.id;
+  const { requestId, unitPrice, quantity, deliveryDate, minimumOrder, notes } = req.body || {};
+  const supplierId = Number(req.user.id);
+  const demandId = Number(requestId);
+  const parsedUnitPrice = Number(unitPrice);
+  const parsedQuantity = Number(quantity);
+  const parsedMinimumOrder = minimumOrder === undefined || minimumOrder === null || minimumOrder === ""
+    ? 1
+    : Number(minimumOrder);
+  const parsedDeliveryDate = deliveryDate || null;
 
-  if (!requestId || !unitPrice || !quantity) {
+  if (
+    !Number.isSafeInteger(demandId) || demandId < 1 ||
+    !Number.isFinite(parsedUnitPrice) || parsedUnitPrice <= 0 ||
+    !Number.isSafeInteger(parsedQuantity) || parsedQuantity < 1 ||
+    !Number.isSafeInteger(parsedMinimumOrder) || parsedMinimumOrder < 1 ||
+    parsedMinimumOrder > parsedQuantity ||
+    (notes !== undefined && notes !== null && typeof notes !== "string")
+  ) {
     return res.status(400).json({ message: "Missing required quote details." });
   }
 
-  const totalAmount = Number(unitPrice) * Number(quantity);
+  if (parsedDeliveryDate !== null) {
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const dateValue = new Date(`${parsedDeliveryDate}T00:00:00.000Z`);
+    if (
+      typeof parsedDeliveryDate !== "string" ||
+      !datePattern.test(parsedDeliveryDate) ||
+      Number.isNaN(dateValue.getTime()) ||
+      dateValue.toISOString().slice(0, 10) !== parsedDeliveryDate
+    ) {
+      return res.status(400).json({ message: "A valid delivery date is required." });
+    }
+  }
 
   try {
-    await db.query(
+    const [[demand]] = await db.query(
+      `SELECT TotalQuantity
+         FROM AggregatedDemand
+        WHERE Demand_id = ? AND (Status = 'Open' OR Status IS NULL)
+        LIMIT 1`,
+      [demandId]
+    );
+    if (!demand) {
+      return res.status(404).json({ message: "This demand request is no longer available." });
+    }
+    if (parsedQuantity > Number(demand.TotalQuantity)) {
+      return res.status(400).json({ message: "Quoted quantity cannot exceed the combined demand." });
+    }
+
+    const [[existingQuote]] = await db.query(
+      "SELECT QuoteID FROM SupplierQuotes WHERE SupplierID = ? AND RequestID = ? LIMIT 1",
+      [supplierId, demandId]
+    );
+    if (existingQuote) {
+      return res.status(409).json({ message: "You have already submitted a quote for this demand." });
+    }
+
+    const totalAmount = parsedUnitPrice * parsedQuantity;
+    const [result] = await db.query(
       `INSERT INTO SupplierQuotes 
         (SupplierID, RequestID, UnitPrice, QuantitySupplied, DeliveryDate, MinimumOrder, Notes, TotalAmount, Status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
-      [supplierId, requestId, unitPrice, quantity, deliveryDate, minimumOrder, notes, totalAmount]
+      [
+        supplierId,
+        demandId,
+        parsedUnitPrice,
+        parsedQuantity,
+        parsedDeliveryDate,
+        parsedMinimumOrder,
+        notes || null,
+        totalAmount
+      ]
     );
 
-    res.status(201).json({ message: "Quote submitted successfully" });
+    res.status(201).json({ message: "Quote submitted successfully", quoteId: result.insertId });
   } catch (error) {
     console.error("SUBMIT QUOTE ERROR:", error);
-    res.status(500).json({ message: "Database error" });
+    if (error.code === "ER_NO_REFERENCED_ROW_2") {
+      return res.status(404).json({ message: "This demand request is no longer available." });
+    }
+    res.status(500).json({ message: "Failed to submit quote." });
   }
 };
 

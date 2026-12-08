@@ -1,7 +1,7 @@
 // src/pages/suppliers/SupplierQuotations.jsx
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
+import SupplierCompanyPill from "../../components/Supplier/SupplierCompanyPill";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import "../../Style/components/Supplier/SupplierQuotations.css";
 
@@ -58,16 +58,10 @@ const SupplierQuotations = () => {
         <header className="supplier-quotations-header">
           <h1>My quotations</h1>
           <div className="supplier-quotations-account">
-            <Link
-              to="/supplier/company-profile"
+            <SupplierCompanyPill
               className="supplier-quotations-company-pill"
-              aria-label="Company profile"
-            >
-              <span className="supplier-quotations-company-initials" aria-hidden="true">
-                {localStorage.getItem("companyName")?.[0] || "S"}
-              </span>
-              <span>{localStorage.getItem("companyName") || "Supplier"}</span>
-            </Link>
+              initialsClassName="supplier-quotations-company-initials"
+            />
             <SupplierUserMenu />
           </div>
         </header>

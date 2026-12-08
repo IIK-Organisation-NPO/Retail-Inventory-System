@@ -17,49 +17,96 @@ const CANT_SUPPLY_REASONS = [
 ];
 
 /* Shared: order summary shown on the Confirm and Details popups */
-const OrderSummary = ({ order }) => (
-  <>
-    <span className="sop-chip">
-      Accepted by {order.deliveries.length} of {plural(order.storesInRequest, "store")}
-    </span>
+const OrderSummary = ({ order }) => {
+  // Safeguards to prevent crashes if backend data is missing these fields
+  const deliveries = order.deliveries || [];
+  const notInOrder = order.notInOrder || [];
+  
+  const deliveryCount = deliveries.filter((delivery) => delivery.fulfillment === "delivery").length;
+  const collectionCount = deliveries.filter((delivery) => delivery.fulfillment === "collection").length;
+  const collectionReadyFrom = deliveries.find((delivery) => delivery.collectionReadyFrom)?.collectionReadyFrom;
 
-    <dl className="sop-rows">
-      <div><dt>Order</dt><dd>{order.id}</dd></div>
-      <div><dt>Product</dt><dd>{order.product}</dd></div>
-      <div><dt>Quantity accepted</dt><dd>{order.quantity} units</dd></div>
-      <div><dt>Unit price</dt><dd>{formatRand(order.unitPrice)}</dd></div>
-      <div><dt>Total</dt><dd>{formatRand(order.quantity * order.unitPrice)}</dd></div>
-      <div><dt>Your minimum order</dt><dd>{order.minimumOrder} units</dd></div>
-      <div><dt>Deliver by</dt><dd>{formatOrderDate(order.deliverBy)}</dd></div>
-    </dl>
+  return (
+    <>
+      <span className="sop-chip">
+        Accepted by {deliveries.length} of {plural(order.storesInRequest || 1, "store")}
+      </span>
 
-    <h3 className="sop-subtitle">Deliver to {plural(order.deliveries.length, "store")}</h3>
-    <ul className="sop-stores">
-      {order.deliveries.map((delivery) => (
-        <li key={delivery.store}>
-          <div>
-            <strong>{delivery.store}</strong>
-            <span>{delivery.address}</span>
-          </div>
-          <div className="sop-stores-amount">
-            <strong>{delivery.units} units</strong>
-            <span>{formatRand(delivery.units * order.unitPrice)}</span>
-          </div>
-        </li>
+      <dl className="sop-rows">
+        <div><dt>Order</dt><dd>PO-{order.id}</dd></div>
+        <div><dt>Product</dt><dd>{order.product}</dd></div>
+        <div><dt>Quantity accepted</dt><dd>{order.quantity} units</dd></div>
+        <div><dt>Unit price</dt><dd>{formatRand(order.unitPrice || 0)}</dd></div>
+        <div><dt>Total</dt><dd>{formatRand((order.quantity || 0) * (order.unitPrice || 0))}</dd></div>
+        <div><dt>Your minimum order</dt><dd>{order.minimumOrder || 0} units</dd></div>
+        <div><dt>Deliver by</dt><dd>{formatOrderDate(order.deliverBy)}</dd></div>
+        {collectionReadyFrom && (
+          <div><dt>Collection ready from</dt><dd>{formatOrderDate(collectionReadyFrom)}</dd></div>
+        )}
+      </dl>
+
+      <h3 className="sop-subtitle">
+        Delivery and collection: {plural(deliveryCount, "delivery")}, {plural(collectionCount, "collection")}
+      </h3>
+      
+      {deliveries.length > 0 ? (
+        <ul className="sop-stores">
+          {deliveries.map((delivery, index) => (
+            <li key={`${delivery.store}-${index}`}>
+              <div>
+                <strong>{delivery.store}</strong>
+                <span>{delivery.fulfillmentDetails ?? delivery.address}</span>
+              </div>
+              <div className="sop-stores-amount">
+                <strong>{delivery.units} units</strong>
+                <span>{formatRand(delivery.units * (order.unitPrice || 0))}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="sop-note" style={{ fontStyle: "italic" }}>
+          Delivery details are not yet available for this order.
+        </p>
+      )}
+
+      {notInOrder.map((item, index) => (
+        <p key={`${item.store}-${index}`} className="sop-excluded">
+          {item.store} ({item.units} units) has not accepted and is not part of this order.
+        </p>
       ))}
-    </ul>
-
-    {order.notInOrder.map((item) => (
-      <p key={item.store} className="sop-excluded">
-        {item.store} ({item.units} units) has not accepted and is not part of this order.
-      </p>
-    ))}
-  </>
-);
+    </>
+  );
+};
 
 /* Popup 1: Confirm order */
 export const SupplierConfirmOrderPopup = ({ order, onClose, onConfirm, onCantSupply }) => {
   const [canSupply, setCanSupply] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleConfirm = async () => {
+    setIsSubmitting(true);
+    setError("");
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(`http://localhost:5000/api/supplier/orders/${order.id}/confirm`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to confirm order");
+      
+      // Callback to the parent to refresh the list and close
+      if (onConfirm) onConfirm();
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <PopupShell title="Confirm order" onClose={onClose}>
@@ -71,22 +118,25 @@ export const SupplierConfirmOrderPopup = ({ order, onClose, onConfirm, onCantSup
             type="checkbox"
             checked={canSupply}
             onChange={(e) => setCanSupply(e.target.checked)}
+            disabled={isSubmitting}
           />
           <span>I can supply this order in full by the date above.</span>
         </label>
 
         <p className="sop-note">Confirming tells the stores that this order is on its way.</p>
+        
+        {error && <p className="sop-error" style={{ color: "red", fontSize: "14px" }}>{error}</p>}
 
         <div className="sop-actions">
           <button
             type="button"
             className="sop-button sop-button-primary"
-            disabled={!canSupply}
-            onClick={onConfirm}
+            disabled={!canSupply || isSubmitting}
+            onClick={handleConfirm}
           >
-            Confirm order
+            {isSubmitting ? "Confirming..." : "Confirm order"}
           </button>
-          <button type="button" className="sop-button sop-button-outline" onClick={onCantSupply}>
+          <button type="button" className="sop-button sop-button-outline" onClick={onCantSupply} disabled={isSubmitting}>
             Can&apos;t supply
           </button>
         </div>
@@ -96,13 +146,38 @@ export const SupplierConfirmOrderPopup = ({ order, onClose, onConfirm, onCantSup
 };
 
 /* Popup 2: Can't supply this order */
-export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
+export const SupplierCantSupplyPopup = ({ order, onClose, onCancel, onDecline }) => {
   const [reason, setReason] = useState(CANT_SUPPLY_REASONS[0]);
   const [note, setNote] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    onDecline({ reason, note: note.trim() });
+    setIsSubmitting(true);
+    setError("");
+    
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(`http://localhost:5000/api/supplier/orders/${order.id}/decline`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ reason, note: note.trim() })
+      });
+      
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to decline order");
+      
+      if (onDecline) onDecline();
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -118,6 +193,7 @@ export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             autoFocus
+            disabled={isSubmitting}
           >
             {CANT_SUPPLY_REASONS.map((option) => (
               <option key={option} value={option}>{option}</option>
@@ -134,16 +210,19 @@ export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
             maxLength={300}
             value={note}
             onChange={(e) => setNote(e.target.value)}
+            disabled={isSubmitting}
           />
         </div>
 
         <p className="sop-info">The stores will be told straight away.</p>
+        
+        {error && <p className="sop-error" style={{ color: "red", fontSize: "14px" }}>{error}</p>}
 
         <div className="sop-actions">
-          <button type="submit" className="sop-button sop-button-danger">
-            Decline order
+          <button type="submit" className="sop-button sop-button-danger" disabled={isSubmitting}>
+            {isSubmitting ? "Declining..." : "Decline order"}
           </button>
-          <button type="button" className="sop-button sop-button-outline" onClick={onCancel}>
+          <button type="button" className="sop-button sop-button-outline" onClick={onCancel} disabled={isSubmitting}>
             Cancel
           </button>
         </div>

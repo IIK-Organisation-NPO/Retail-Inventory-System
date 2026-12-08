@@ -1,7 +1,7 @@
 // src/pages/suppliers/SupplierNotifications.jsx
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
+import SupplierCompanyPill from "../../components/Supplier/SupplierCompanyPill";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import { notifySupplierNotificationsChanged } from "../../hooks/useUnreadSupplierNotifications";
 import "../../Style/components/Supplier/SupplierDashboard.css";
@@ -116,16 +116,7 @@ const SupplierNotifications = () => {
             >
               Mark all as read
             </button>
-            <Link
-              to="/supplier/company-profile"
-              className="supplier-company-pill"
-              aria-label="Company profile"
-            >
-              <span className="supplier-company-initials" aria-hidden="true">
-                {localStorage.getItem("companyName")?.[0] || "S"}
-              </span>
-              <span>{localStorage.getItem("companyName") || "Supplier"}</span>
-            </Link>
+            <SupplierCompanyPill />
             <SupplierUserMenu />
           </div>
         </header>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
@@ -32,45 +32,45 @@ const Notifications = () => {
   const token = localStorage.getItem("token");
   const [activeFilter, setActiveFilter] = useState("all");
   const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(Boolean(token));
+  const [loadError, setLoadError] = useState(() => (
+    token ? "" : "Please log in again."
+  ));
   const [readError, setReadError] = useState("");
   const [updating, setUpdating] = useState(false);
 
-  const loadNotifications = useCallback(async () => {
-    if (!token) {
-      setLoadError("Please log in again.");
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const response = await fetch("http://localhost:5000/api/notifications", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to load notifications.");
-      }
-      if (!Array.isArray(data)) {
-        throw new Error("The notifications response was invalid.");
-      }
-      setNotifications(data.map(mapNotification));
-      setLoadError("");
-    } catch (err) {
-      setLoadError(err.message || "Failed to load notifications.");
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
-
   useEffect(() => {
-    const load = async () => {
-      await Promise.resolve();
-      await loadNotifications();
+    if (!token) return undefined;
+
+    const controller = new AbortController();
+    const loadNotifications = async () => {
+      try {
+        const response = await fetch("http://localhost:5000/api/notifications", {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to load notifications.");
+        }
+        if (!Array.isArray(data)) {
+          throw new Error("The notifications response was invalid.");
+        }
+        setNotifications(data.map(mapNotification));
+        setLoadError("");
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setLoadError(err.message || "Failed to load notifications.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
     };
-    load();
-  }, [loadNotifications]);
+
+    loadNotifications();
+    return () => controller.abort();
+  }, [token]);
 
   const markNotificationAsRead = async (notification) => {
     if (notification.read || updating) return;
