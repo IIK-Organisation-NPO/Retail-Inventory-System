@@ -2,6 +2,7 @@
 //
 // Tells the store owner about every procurement movement:
 //   request submitted      (owner)     -> notifyRequestSubmitted
+//   request submitted      (owner)     -> notifySuppliersOfRequest (tells every approved supplier)
 //   quote received         (supplier)  -> notifyQuoteReceived
 //   quote accepted         (owner)     -> notifyOrderPlaced
 //   order confirmed / declined / dispatched / delivered (supplier) -> notifyOrderStatus
@@ -71,6 +72,48 @@ const notifyRequestSubmitted = safely('REQUEST SUBMITTED', async (requestId) => 
       storeId: r.StoreID,
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Owner submits a request: demand requests are open to every approved supplier,
+// so every approved and active supplier gets a notification.
+// Store names and contact details are not included.
+// ---------------------------------------------------------------------------
+const notifySuppliersOfRequest = safely('SUPPLIER NEW REQUEST', async (requestId) => {
+  const [items] = await pool.query(
+    `SELECT pri.Quantity, p.ProductName, u.UnitName
+       FROM purchaserequestitem pri
+       JOIN products p ON p.ProductID = pri.ProductID
+       LEFT JOIN productunits u ON u.Unit_id = pri.UnitOfMeasure
+      WHERE pri.Request_id = ?`,
+    [requestId]
+  );
+  if (items.length === 0) return;
+
+  const [suppliers] = await pool.query(
+    `SELECT SupplierID
+       FROM supplier
+      WHERE Status = 'Approved' AND IsActive = 1`
+  );
+  if (suppliers.length === 0) return;
+
+  const rows = [];
+  for (const item of items) {
+    for (const s of suppliers) {
+      rows.push([
+        s.SupplierID,
+        `New demand request: ${item.ProductName}`,
+        `A store requested ${amount(item.Quantity, item.UnitName)} of ${item.ProductName}. Open Demand requests to send your quotation.`,
+        'requests',
+      ]);
+    }
+  }
+
+  await pool.query(
+    `INSERT INTO notifications (SupplierID, Title, Message, NotificationType)
+     VALUES ?`,
+    [rows]
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -231,6 +274,7 @@ const notifyOrderStatus = safely('ORDER STATUS', async ({ action, orderId, suppl
 
 module.exports = {
   notifyRequestSubmitted,
+  notifySuppliersOfRequest,
   notifyQuoteReceived,
   notifyOrderPlaced,
   loadStoresOnQuote,

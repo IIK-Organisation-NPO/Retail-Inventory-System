@@ -78,17 +78,49 @@ const formatRand = (value) => {
   );
 };
 
-const formatDate = (iso) => {
+// "2026-11-20" -> "20 Nov"
+const formatShortDate = (iso) => {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleDateString("en-ZA", {
-      day: "2-digit",
+    return new Date(`${iso}T00:00:00`).toLocaleDateString("en-ZA", {
+      day: "numeric",
       month: "short",
-      year: "numeric",
     });
   } catch {
     return "—";
   }
+};
+
+// "2026-11-22" -> "Sun 22 Nov"
+const formatClosesDate = (iso) => {
+  if (!iso) return "—";
+  try {
+    const date = new Date(`${iso}T00:00:00`);
+    const weekday = date.toLocaleDateString("en-ZA", { weekday: "short" });
+    return `${weekday} ${formatShortDate(iso)}`;
+  } catch {
+    return "—";
+  }
+};
+
+// "Quote submitted" -> "quote-submitted" (used for the status pill class)
+const statusClass = (status) =>
+  String(status || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-");
+
+// "Tiger Brands Ltd" -> "TB"
+const getInitials = (name) => {
+  const letters = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+  return letters || "S";
 };
 
 const FieldError = ({ id, message }) =>
@@ -109,7 +141,7 @@ const DashboardHeader = ({ title, companyName }) => (
         aria-label="Company profile"
       >
         <span className="supplier-company-initials" aria-hidden="true">
-          {companyName?.[0]?.toUpperCase() || "S"}
+          {getInitials(companyName)}
         </span>
         <span>{companyName || "Supplier"}</span>
       </Link>
@@ -121,16 +153,23 @@ const DashboardHeader = ({ title, companyName }) => (
 const emptyCell = { textAlign: "center", color: "#666" };
 
 // --- Dashboard shown once a company has registered (pending/approved/suspended) ---
-const SupplierMainDashboard = ({ data, onOpenRequests }) => {
-  const { supplier, stats, recentQuotes } = data;
+const SupplierMainDashboard = ({ data, onOpenRequests, onOpenOrders }) => {
+  const {
+    supplier,
+    stats,
+    newMatchingRequests,
+    demandRequests,
+    ordersWaiting,
+    recentQuotes,
+  } = data;
   const status = supplier.approvalStatus;
   const approved = status === "APPROVED";
 
   const statCards = [
-    { label: "Total quotations", value: stats.totalQuotes },
-    { label: "Pending quotations", value: stats.pendingQuotes },
-    { label: "Accepted quotations", value: stats.acceptedQuotes },
-    { label: "Accepted value", value: formatRand(stats.acceptedValue) },
+    { label: "Open demand requests", value: stats.openDemandRequests },
+    { label: "Not quoted yet", value: stats.notQuotedYet },
+    { label: "Quotes accepted", value: stats.quotesAccepted },
+    { label: "Orders to confirm", value: stats.ordersToConfirm },
   ];
 
   const lockedText =
@@ -143,13 +182,13 @@ const SupplierMainDashboard = ({ data, onOpenRequests }) => {
       <DashboardHeader title="Dashboard" companyName={supplier.companyName} />
 
       {approved ? (
-        <p className="supplier-approved-notice" role="status">
-          {stats.pendingQuotes > 0
-            ? `${stats.pendingQuotes} quote${
-                stats.pendingQuotes === 1 ? "" : "s"
-              } awaiting a response.`
-            : "No pending quotations right now."}
-        </p>
+        newMatchingRequests > 0 ? (
+          <p className="supplier-approved-notice" role="status">
+            {newMatchingRequests === 1
+              ? "1 new demand request matches your product categories."
+              : `${newMatchingRequests} new demand requests match your product categories.`}
+          </p>
+        ) : null
       ) : status === "SUSPENDED" ? (
         <p className="supplier-registration-notice" role="status">
           Your account is suspended. Contact IIK to find out why. Demand
@@ -204,11 +243,40 @@ const SupplierMainDashboard = ({ data, onOpenRequests }) => {
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td colSpan={6} style={emptyCell}>
-                  {approved ? "No demand requests yet." : lockedText}
-                </td>
-              </tr>
+              {!approved || demandRequests.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={emptyCell}>
+                    {approved ? "No demand requests yet." : lockedText}
+                  </td>
+                </tr>
+              ) : (
+                demandRequests.map((request) => (
+                  <tr key={request.id}>
+                    <td>{request.product}</td>
+                    <td>{request.combinedDemand}</td>
+                    <td>{request.stores}</td>
+                    <td>{formatClosesDate(request.closes)}</td>
+                    <td>
+                      <span
+                        className={`supplier-dashboard-status ${statusClass(
+                          request.status
+                        )}`}
+                      >
+                        {request.status}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="supplier-dashboard-text-button"
+                        onClick={onOpenRequests}
+                      >
+                        {request.status === "New" ? "View and quote" : "View"}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -232,11 +300,34 @@ const SupplierMainDashboard = ({ data, onOpenRequests }) => {
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td colSpan={6} style={emptyCell}>
-                    {approved ? "No orders yet." : lockedText}
-                  </td>
-                </tr>
+                {!approved || ordersWaiting.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={emptyCell}>
+                      {approved ? "No orders yet." : lockedText}
+                    </td>
+                  </tr>
+                ) : (
+                  ordersWaiting.map((order) => (
+                    <tr key={order.id}>
+                      <td>{order.order}</td>
+                      <td>{order.product || "—"}</td>
+                      <td>{order.quantity ?? "—"}</td>
+                      <td>
+                        {order.total === null ? "—" : formatRand(order.total)}
+                      </td>
+                      <td>{formatShortDate(order.deliverBy)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="supplier-dashboard-text-button"
+                          onClick={onOpenOrders}
+                        >
+                          Confirm order
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -248,32 +339,32 @@ const SupplierMainDashboard = ({ data, onOpenRequests }) => {
             <table className="supplier-dashboard-table">
               <thead>
                 <tr>
-                  <th scope="col">Quote #</th>
-                  <th scope="col">Amount</th>
-                  <th scope="col">Date</th>
+                  <th scope="col">Product</th>
+                  <th scope="col">Unit price</th>
                   <th scope="col">Status</th>
                 </tr>
               </thead>
               <tbody>
                 {recentQuotes.length === 0 ? (
                   <tr>
-                    <td colSpan={4} style={emptyCell}>
-                      No quotations yet.
+                    <td colSpan={3} style={emptyCell}>
+                      {approved ? "No quotations yet." : lockedText}
                     </td>
                   </tr>
                 ) : (
                   recentQuotes.map((q) => (
-                    <tr key={q.QuoteID}>
-                      <td>Q-{String(q.QuoteID).padStart(4, "0")}</td>
-                      <td>{formatRand(q.TotalAmount)}</td>
-                      <td>{formatDate(q.QuoteDate)}</td>
+                    <tr key={q.id}>
+                      <td>{q.product || "—"}</td>
+                      <td>
+                        {q.unitPrice === null ? "—" : formatRand(q.unitPrice)}
+                      </td>
                       <td>
                         <span
-                          className={`supplier-dashboard-status ${String(
-                            q.Status || ""
-                          ).toLowerCase()}`}
+                          className={`supplier-dashboard-status ${statusClass(
+                            q.status
+                          )}`}
                         >
-                          {q.Status}
+                          {q.status}
                         </span>
                       </td>
                     </tr>
@@ -1372,6 +1463,7 @@ const SupplierDashboard = () => {
       <SupplierMainDashboard
         data={dashboard}
         onOpenRequests={() => navigate("/supplier/demand-requests")}
+        onOpenOrders={() => navigate("/supplier/orders")}
       />
     );
   }

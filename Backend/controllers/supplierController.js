@@ -11,6 +11,10 @@ const {
 const generateOTP = () =>
   Math.floor(100000 + Math.random() * 900000).toString();
 
+// aggregateddemand.Status values that suppliers may quote on.
+// Must match OPEN_STATUSES in demandController.js.
+const OPEN_DEMAND_STATUSES = ['Open', 'Pending'];
+
 // The supplier table's Status column defaults to 'Pending' for every new
 // account, so "never registered" is detected by RegistrationNumber being NULL.
 const deriveApprovalStatus = (row) => {
@@ -20,7 +24,24 @@ const deriveApprovalStatus = (row) => {
   return row.RegistrationNumber ? 'PENDING' : 'NOT_REGISTERED';
 };
 
+const parseJsonColumn = (val, fallback) => {
+  if (val == null) return fallback;
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'object') return fallback;
+  try {
+    const parsed = JSON.parse(val);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 // GET /api/supplier/dashboard
+// Returns only what the dashboard prototype shows:
+//   - 4 stat cards, the "new requests match your categories" banner
+//   - Open demand requests (Product, Combined demand, Stores, Closes, Status)
+//   - Orders waiting for you (Order, Product, Quantity, Total, Deliver by)
+//   - Recent quotations (Product, Unit price, Status)
 exports.getDashboard = async (req, res) => {
   try {
     const supplierId = req.user && req.user.id;
@@ -38,7 +59,7 @@ exports.getDashboard = async (req, res) => {
     const [[profile]] = await db.query(
       `SELECT SupplierID, CompanyName, Name, Surname, Email, MobileNumber,
               IsActive, IsEmailVerified, CreatedAt,
-              Status, RegistrationNumber
+              Status, RegistrationNumber, CategoriesJSON
          FROM supplier
         WHERE SupplierID = ?`,
       [supplierId]
@@ -48,42 +69,126 @@ exports.getDashboard = async (req, res) => {
       return res.status(404).json({ message: 'Supplier profile not found.' });
     }
 
-    let quoteStats = {
-      totalQuotes: 0,
-      pendingQuotes: 0,
-      acceptedQuotes: 0,
-      rejectedQuotes: 0,
-      acceptedValue: 0,
+    const approvalStatus = deriveApprovalStatus(profile);
+
+    let stats = {
+      openDemandRequests: 0,
+      notQuotedYet: 0,
+      quotesAccepted: 0,
+      ordersToConfirm: 0,
     };
+    let newMatchingRequests = 0;
+    let demandRequests = [];
+    let ordersWaiting = [];
     let recentQuotes = [];
-    let quotesError = null;
+    let sectionsError = null;
 
-    try {
-      const [[stats]] = await db.query(
-        `SELECT
-           COUNT(*)                                            AS totalQuotes,
-           SUM(CASE WHEN Status = 'Pending'  THEN 1 ELSE 0 END) AS pendingQuotes,
-           SUM(CASE WHEN Status = 'Accepted' THEN 1 ELSE 0 END) AS acceptedQuotes,
-           SUM(CASE WHEN Status = 'Rejected' THEN 1 ELSE 0 END) AS rejectedQuotes,
-           COALESCE(SUM(CASE WHEN Status = 'Accepted' THEN TotalAmount END), 0) AS acceptedValue
-         FROM supplierquotes
-         WHERE SupplierID = ?`,
-        [supplierId]
-      );
-      quoteStats = stats;
+    // Demand requests, orders and quotations are only for approved suppliers.
+    if (approvalStatus === 'APPROVED') {
+      try {
+        // --- open demand requests (and whether this supplier already quoted) ---
+        const [demandRows] = await db.query(
+          `SELECT d.Demand_id, d.TotalQuantity, d.UnitOfMeasure,
+                  DATE_FORMAT(d.ClosesAt, '%Y-%m-%d') AS ClosesAt,
+                  p.ProductName, c.CategoryName, q.QuoteID,
+                  (SELECT COUNT(DISTINCT pr.StoreID)
+                     FROM purchaserequestitem pri
+                     JOIN purchaserequest pr ON pr.RequestID = pri.Request_id
+                    WHERE pri.Demand_id = d.Demand_id) AS Stores
+             FROM aggregateddemand d
+             JOIN products p ON p.ProductID = d.ProductID
+             JOIN category c ON c.CategoryID = p.CategoryID
+             LEFT JOIN supplierquotes q
+                    ON q.Demand_id = d.Demand_id AND q.SupplierID = ?
+            WHERE d.Status IN (?) AND d.TotalQuantity > 0
+            ORDER BY d.CreatedAt DESC, d.Demand_id DESC`,
+          [supplierId, OPEN_DEMAND_STATUSES]
+        );
 
-      const [rows] = await db.query(
-        `SELECT QuoteID, RequestID, QuoteDate, TotalAmount, Status
-           FROM supplierquotes
-          WHERE SupplierID = ?
-          ORDER BY QuoteDate DESC
-          LIMIT 5`,
-        [supplierId]
-      );
-      recentQuotes = rows;
-    } catch (quoteErr) {
-      quotesError = quoteErr;
-      console.error('SUPPLIER DASHBOARD QUOTES ERROR:', quoteErr);
+        const myCategories = parseJsonColumn(profile.CategoriesJSON, []).map((c) =>
+          String(c).trim().toLowerCase()
+        );
+
+        stats.openDemandRequests = demandRows.length;
+        stats.notQuotedYet = demandRows.filter((r) => !r.QuoteID).length;
+        newMatchingRequests = demandRows.filter(
+          (r) =>
+            !r.QuoteID &&
+            myCategories.includes(String(r.CategoryName).trim().toLowerCase())
+        ).length;
+
+        demandRequests = demandRows.slice(0, 5).map((r) => ({
+          id: r.Demand_id,
+          product: r.ProductName,
+          combinedDemand: `${r.TotalQuantity} ${r.UnitOfMeasure || ''}`.trim(),
+          stores: Number(r.Stores) || 0,
+          closes: r.ClosesAt || null,
+          status: r.QuoteID ? 'Quote submitted' : 'New',
+        }));
+
+        // --- quotes accepted ---
+        const [[accepted]] = await db.query(
+          `SELECT COUNT(*) AS total
+             FROM supplierquotes
+            WHERE SupplierID = ? AND Status = 'Accepted'`,
+          [supplierId]
+        );
+        stats.quotesAccepted = Number(accepted.total) || 0;
+
+        // --- orders to confirm ---
+        const [[toConfirm]] = await db.query(
+          `SELECT COUNT(*) AS total
+             FROM purchaseorders
+            WHERE SupplierID = ? AND Status = 'Pending'`,
+          [supplierId]
+        );
+        stats.ordersToConfirm = Number(toConfirm.total) || 0;
+
+        // --- orders waiting for you ---
+        const [orderRows] = await db.query(
+          `SELECT po.PurchaseOrderID,
+                  DATE_FORMAT(po.DueDate, '%Y-%m-%d') AS DueDate,
+                  p.ProductName, q.Quantity, q.TotalAmount
+             FROM purchaseorders po
+             LEFT JOIN aggregateddemand d ON d.Demand_id = po.Demand_id
+             LEFT JOIN products p ON p.ProductID = d.ProductID
+             LEFT JOIN supplierquotes q
+                    ON q.Demand_id = po.Demand_id AND q.SupplierID = po.SupplierID
+            WHERE po.SupplierID = ? AND po.Status = 'Pending'
+            ORDER BY po.CreatedAt DESC, po.PurchaseOrderID DESC
+            LIMIT 5`,
+          [supplierId]
+        );
+        ordersWaiting = orderRows.map((r) => ({
+          id: r.PurchaseOrderID,
+          order: `ORD-${String(r.PurchaseOrderID).padStart(3, '0')}`,
+          product: r.ProductName || null,
+          quantity: r.Quantity === null ? null : Number(r.Quantity),
+          total: r.TotalAmount === null ? null : Number(r.TotalAmount),
+          deliverBy: r.DueDate || null,
+        }));
+
+        // --- recent quotations: Product, Unit price, Status ---
+        const [quoteRows] = await db.query(
+          `SELECT q.QuoteID, p.ProductName, q.UnitPrice, q.Status
+             FROM supplierquotes q
+             LEFT JOIN aggregateddemand d ON d.Demand_id = q.Demand_id
+             LEFT JOIN products p ON p.ProductID = d.ProductID
+            WHERE q.SupplierID = ?
+            ORDER BY q.QuoteDate DESC, q.QuoteID DESC
+            LIMIT 5`,
+          [supplierId]
+        );
+        recentQuotes = quoteRows.map((r) => ({
+          id: r.QuoteID,
+          product: r.ProductName || null,
+          unitPrice: r.UnitPrice === null ? null : Number(r.UnitPrice),
+          status: r.Status,
+        }));
+      } catch (sectionErr) {
+        sectionsError = sectionErr;
+        console.error('SUPPLIER DASHBOARD SECTIONS ERROR:', sectionErr);
+      }
     }
 
     const response = {
@@ -96,21 +201,18 @@ exports.getDashboard = async (req, res) => {
         isActive:        !!profile.IsActive,
         isEmailVerified: !!profile.IsEmailVerified,
         memberSince:     profile.CreatedAt,
-        approvalStatus:  deriveApprovalStatus(profile),
+        approvalStatus,
         cipcNumber:      profile.RegistrationNumber,
       },
-      stats: {
-        totalQuotes:    Number(quoteStats.totalQuotes)    || 0,
-        pendingQuotes:  Number(quoteStats.pendingQuotes)  || 0,
-        acceptedQuotes: Number(quoteStats.acceptedQuotes) || 0,
-        rejectedQuotes: Number(quoteStats.rejectedQuotes) || 0,
-        acceptedValue:  Number(quoteStats.acceptedValue)  || 0,
-      },
+      newMatchingRequests,
+      stats,
+      demandRequests,
+      ordersWaiting,
       recentQuotes,
     };
 
-    if (quotesError) {
-      response.quotesDebug = quotesError.message;
+    if (sectionsError) {
+      response.sectionsDebug = sectionsError.message;
     }
 
     return res.status(200).json(response);
@@ -386,18 +488,6 @@ exports.changePassword = async (req, res) => {
 // ------------------------------------------------------------------
 // Step 4C — Company Profile persistence
 // ------------------------------------------------------------------
-
-const parseJsonColumn = (val, fallback) => {
-  if (val == null) return fallback;
-  if (Array.isArray(val)) return val;
-  if (typeof val === 'object') return fallback;
-  try {
-    const parsed = JSON.parse(val);
-    return Array.isArray(parsed) ? parsed : fallback;
-  } catch {
-    return fallback;
-  }
-};
 
 // GET /api/supplier/company-profile
 exports.getCompanyProfile = async (req, res) => {

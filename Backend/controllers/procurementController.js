@@ -2,6 +2,7 @@ const db = require("../config/db");
 const { validateRequestInput, validateAcceptInput } = require("../validators/procurementValidator");
 const {
   notifyRequestSubmitted,
+  notifySuppliersOfRequest,
   notifyOrderPlaced,
 } = require("../services/procurementOwnerNotifications");
 
@@ -273,17 +274,24 @@ const createRequest = handle(async (req, res) => {
       [product.ProductID, DEMAND_OPEN_STATUS]
     );
 
+    // The demand row closes when its latest request closes (request date + REQUEST_OPEN_DAYS)
     let demandId;
     if (openDemand.length > 0) {
       demandId = openDemand[0].Demand_id;
       await conn.query(
-        "UPDATE aggregateddemand SET TotalQuantity = TotalQuantity + ? WHERE Demand_id = ?",
+        `UPDATE aggregateddemand
+            SET TotalQuantity = TotalQuantity + ?,
+                ClosesAt = GREATEST(
+                  COALESCE(ClosesAt, CURDATE()),
+                  DATE_ADD(CURDATE(), INTERVAL ${REQUEST_OPEN_DAYS} DAY)
+                )
+          WHERE Demand_id = ?`,
         [values.quantity, demandId]
       );
     } else {
       const [demandResult] = await conn.query(
-        `INSERT INTO aggregateddemand (ProductID, UnitOfMeasure, TotalQuantity, Status)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO aggregateddemand (ProductID, UnitOfMeasure, TotalQuantity, Status, ClosesAt)
+         VALUES (?, ?, ?, ?, DATE_ADD(CURDATE(), INTERVAL ${REQUEST_OPEN_DAYS} DAY))`,
         [product.ProductID, product.UnitName || "", values.quantity, DEMAND_OPEN_STATUS]
       );
       demandId = demandResult.insertId;
@@ -303,8 +311,10 @@ const createRequest = handle(async (req, res) => {
 
     await conn.commit();
 
-    // Tell the owner (in the app and by email). Never blocks or undoes the request.
+    // Tell the owner (in the app and by email), then every matching supplier.
+    // Neither blocks or undoes the request.
     notifyRequestSubmitted(requestId);
+    notifySuppliersOfRequest(requestId);
 
     res.status(201).json({
       message: "Request submitted.",
