@@ -82,3 +82,40 @@
     white-space: nowrap;
   }
 }
+
+/* Add to src/Style/components/Supplier/SupplierSidebar.css */
+
+.supplier-sidebar-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.supplier-sidebar-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #e8eefc;
+  color: #2447d6;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+}
+
+/* keep the badge readable on the black active pill */
+.supplier-sidebar-link.active .supplier-sidebar-badge {
+  background: #e8eefc;
+  color: #2447d6;
+}
+
+.supplier-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { notifyCountsChanged } from "../../utils/supplierCounts";
 import "../../Style/components/Supplier/SupplierQuotations.css";
 
 const API_BASE = "http://localhost:5000";
@@ -96,6 +97,8 @@ const SupplierQuotations = () => {
       await apiRequest(`/${selectedQuote.key}/withdraw`, { method: "PATCH" });
       setSelectedQuote(null);
       await reload();
+      // Keep the sidebar numbers in step with the change
+      notifyCountsChanged();
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -110,7 +113,7 @@ const SupplierQuotations = () => {
 
   return (
     <div className="supplier-quotations-layout">
-      <SupplierSidebar showActivityBadges />
+      <SupplierSidebar />
       <main className="supplier-quotations-main">
         <header className="supplier-quotations-header">
           <h1>My quotations</h1>

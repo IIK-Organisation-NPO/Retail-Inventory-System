@@ -11,6 +11,7 @@ const { verifyToken, authorizeRole } = require('../middleware/authMiddleware');
 const requireApproved = require('../middleware/requireApprovedSupplier');
 const { validateChangePassword } = require('../validators/supplierValidator');
 const notificationController = require('../controllers/supplierNotificationController');
+const countsController = require('../controllers/supplierCountsController');
 
 router.use(verifyToken, authorizeRole('SUPPLIER'));
 
@@ -69,6 +70,9 @@ router.put('/company-profile', supplierController.updateCompanyProfile);
 // Company registration: step 1-2 (look up the CIPC number), then submit
 router.post('/verify-cipc', supplierController.verifyCipc);
 router.post('/register', uploadLogo, supplierController.registerSupplier);
+
+// Sidebar badge numbers (available to every supplier, approved or not)
+router.get('/sidebar-counts', countsController.sidebarCounts);
 
 // Demand requests and quotations (approved suppliers only)
 router.get('/demand-requests', requireApproved, demandController.list);

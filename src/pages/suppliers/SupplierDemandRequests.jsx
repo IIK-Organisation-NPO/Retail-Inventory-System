@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { notifyCountsChanged } from "../../utils/supplierCounts";
 import "../../Style/components/Supplier/SupplierDemandRequests.css";
 
 const API_BASE = "http://localhost:5000";
@@ -195,6 +196,8 @@ const SupplierDemandRequests = () => {
       });
       setShowSubmissionConfirmation(true);
       await reload();
+      // The request is now quoted, so the sidebar "Demand requests" number goes down
+      notifyCountsChanged();
     } catch (err) {
       setFieldErrors(err.fields || {});
       setSubmitError(Object.keys(err.fields || {}).length ? "Check the fields marked in red." : err.message);
@@ -225,7 +228,7 @@ const SupplierDemandRequests = () => {
 
   return (
     <div className="supplier-demand-layout">
-      <SupplierSidebar showActivityBadges />
+      <SupplierSidebar />
 
       <main className="supplier-demand-main">
         <header className="supplier-demand-header">

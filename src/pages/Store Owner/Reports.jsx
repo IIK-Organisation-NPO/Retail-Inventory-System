@@ -51,6 +51,47 @@ const EMPTY_INVENTORY_REPORT = {
   lowStockItems: [],
 };
 
+const EMPTY_PROCUREMENT_REPORT = {
+  summary: { openRequests: 0, quotesReceived: 0, topQuotedProduct: null },
+  focus: null,
+  products: [],
+  quotes: [],
+  performance: [],
+  trends: [],
+};
+
+const formatRandPrice = (value) =>
+  value === null || value === undefined
+    ? "—"
+    : `R ${Number(value).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// "2026-11-20" -> "20 Nov"
+const formatShortDate = (value) => {
+  if (!value) return "—";
+  const [year, month, day] = String(value).slice(0, 10).split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short" }).format(
+    new Date(year, month - 1, day)
+  );
+};
+
+// "2026-11" -> "Nov 2026"
+const formatMonth = (value) => {
+  const [year, month] = String(value).split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric" }).format(
+    new Date(year, month - 1, 1)
+  );
+};
+
+// Turns the chosen period into the query string the backend understands
+const buildPeriodQuery = (period) => {
+  const params = new URLSearchParams({ period: period.value });
+  if (period.value === "custom" && period.customRange) {
+    params.set("from", period.customRange.from);
+    params.set("to", period.customRange.to);
+  }
+  return params.toString();
+};
+
 const Reports = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
@@ -63,9 +104,13 @@ const Reports = () => {
   const [loadError, setLoadError] = useState("");
   const [salesReport, setSalesReport] = useState(EMPTY_SALES_REPORT);
   const [inventoryReport, setInventoryReport] = useState(EMPTY_INVENTORY_REPORT);
+  const [procurementReport, setProcurementReport] = useState(EMPTY_PROCUREMENT_REPORT);
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
+
+  // Changes only when the period really changes, so the data is fetched again then
+  const periodQuery = buildPeriodQuery(period);
 
   const selectReportTab = (tab) => {
     const nextSearchParams = new URLSearchParams(searchParams);
@@ -91,47 +136,63 @@ const Reports = () => {
       };
     }
 
+    const headers = { Authorization: `Bearer ${token}` };
+
+    // One report: returns its data, or throws an error with a readable message
+    const getReport = async (name, label) => {
+      const res = await fetch(`${API}/reports/${name}?storeId=${storeId}&${periodQuery}`, { headers });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(`${label} API Error ${res.status}: ${errData.message || res.statusText}`);
+      }
+      return res.json();
+    };
+
     const fetchReports = async () => {
-      try {
-        const headers = { Authorization: `Bearer ${token}` };
+      // Each report loads on its own, so one failing report does not blank the others
+      const [sales, inventory, procurement] = await Promise.allSettled([
+        getReport("sales", "Sales"),
+        getReport("inventory", "Inventory"),
+        getReport("procurement", "Procurement"),
+      ]);
 
-        // Fetch Sales Report
-        const salesRes = await fetch(`${API}/reports/sales?storeId=${storeId}`, { headers });
-        if (!salesRes.ok) {
-          const errData = await salesRes.json().catch(() => ({}));
-          throw new Error(`Sales API Error ${salesRes.status}: ${errData.message || salesRes.statusText}`);
-        }
-        const salesData = await salesRes.json();
+      if (cancelled) return;
 
-        // Fetch Inventory Report
-        const invRes = await fetch(`${API}/reports/inventory?storeId=${storeId}`, { headers });
-        if (!invRes.ok) {
-          const errData = await invRes.json().catch(() => ({}));
-          throw new Error(`Inventory API Error ${invRes.status}: ${errData.message || invRes.statusText}`);
-        }
-        const invData = await invRes.json();
-
-        if (cancelled) return;
-
-        // Merge with the safe defaults so a missing field never crashes the page
+      // Merge with the safe defaults so a missing field never crashes the page
+      if (sales.status === "fulfilled") {
         setSalesReport({
           ...EMPTY_SALES_REPORT,
-          ...salesData,
-          summary: { ...EMPTY_SALES_REPORT.summary, ...(salesData.summary || {}) },
+          ...sales.value,
+          summary: { ...EMPTY_SALES_REPORT.summary, ...(sales.value.summary || {}) },
         });
+      }
+      if (inventory.status === "fulfilled") {
         setInventoryReport({
           ...EMPTY_INVENTORY_REPORT,
-          ...invData,
-          summary: { ...EMPTY_INVENTORY_REPORT.summary, ...(invData.summary || {}) },
+          ...inventory.value,
+          summary: { ...EMPTY_INVENTORY_REPORT.summary, ...(inventory.value.summary || {}) },
         });
-        setLoadError("");
-      } catch (err) {
-        if (cancelled) return;
-        console.error("Failed to load reports:", err.message);
-        setLoadError(err.message || "Failed to load reports.");
-      } finally {
-        if (!cancelled) setLoading(false);
       }
+      if (procurement.status === "fulfilled") {
+        setProcurementReport({
+          ...EMPTY_PROCUREMENT_REPORT,
+          ...procurement.value,
+          summary: { ...EMPTY_PROCUREMENT_REPORT.summary, ...(procurement.value.summary || {}) },
+          products: procurement.value.products || [],
+          quotes: procurement.value.quotes || [],
+          performance: procurement.value.performance || [],
+          trends: procurement.value.trends || [],
+        });
+      }
+
+      const failed = [sales, inventory, procurement].find((result) => result.status === "rejected");
+      if (failed) {
+        console.error("Failed to load reports:", failed.reason?.message);
+        setLoadError(failed.reason?.message || "Failed to load reports.");
+      } else {
+        setLoadError("");
+      }
+      setLoading(false);
     };
 
     fetchReports();
@@ -139,7 +200,7 @@ const Reports = () => {
     return () => {
       cancelled = true;
     };
-  }, [storeId, token]);
+  }, [storeId, token, periodQuery]);
 
   // --- 2. MEMOIZED CALCULATIONS (Improves Rendering Performance) ---
   const totalPayments = useMemo(() => {
@@ -148,7 +209,7 @@ const Reports = () => {
 
   const bestDay = useMemo(() => {
     return salesReport.chartData.length > 0
-      ? salesReport.chartData.reduce((prev, current) => (prev.amount > current.amount ? prev : current))
+      ? salesReport.chartData.reduce((prev, current) => (Number(prev.amount) > Number(current.amount) ? prev : current))
       : { day: "N/A", amount: 0 };
   }, [salesReport.chartData]);
 
@@ -157,6 +218,13 @@ const Reports = () => {
   const inStockCount = Math.max(Number(invSummary.totalProducts) - Number(invSummary.lowStock), 0);
   const percentOfProducts = (count) =>
     Number(invSummary.totalProducts) > 0 ? (count / Number(invSummary.totalProducts)) * 100 : 0;
+
+  // Numbers used by the Procurement tab
+  const procSummary = procurementReport.summary;
+  const procFocus = procurementReport.focus;
+  const deliveredSuppliers = procurementReport.performance.filter((row) => row.delivered > 0);
+  const largestCombined = Math.max(1, ...procurementReport.products.map((p) => Number(p.combinedUnits)));
+  const largestTrend = Math.max(1, ...procurementReport.trends.map((t) => Number(t.units)));
 
   // --- 3. EXPORT LOGIC ---
   const handleReportExport = async ({ fileType }) => {
@@ -180,8 +248,7 @@ const Reports = () => {
       y += 7;
       pdf.setFontSize(10);
 
-      // FIX: no initial value — every branch assigns it, so the `[]` was
-      // never read (this is what triggered no-useless-assignment).
+      // No initial value — every branch assigns it
       let summaryRows;
       if (activeTab === "Inventory") {
         summaryRows = [
@@ -192,8 +259,8 @@ const Reports = () => {
         ];
       } else if (activeTab === "Procurement") {
         summaryRows = [
-          ["Open requests", "2"],
-          ["Quotes received", "2"],
+          ["Open requests", String(procSummary.openRequests)],
+          ["Quotes received", String(procSummary.quotesReceived)],
         ];
       } else {
         summaryRows = [
@@ -208,6 +275,27 @@ const Reports = () => {
         pdf.text(`${label}: ${value}`, left, y);
         y += 6;
       });
+
+      // The procurement PDF also lists every product
+      if (activeTab === "Procurement" && procurementReport.products.length > 0) {
+        y += 6;
+        pdf.setFontSize(12);
+        pdf.text("Combined demand by product", left, y);
+        y += 7;
+        pdf.setFontSize(10);
+        procurementReport.products.forEach((product) => {
+          if (y > 275) {
+            pdf.addPage();
+            y = 20;
+          }
+          pdf.text(
+            `${product.name}: you ${product.yourUnits}, combined ${product.combinedUnits}, quotes ${product.quotes} (${product.status})`,
+            left,
+            y
+          );
+          y += 6;
+        });
+      }
 
       pdf.save(`${activeTab.toLowerCase()}-report-${new Date().toISOString().slice(0, 10)}.pdf`);
       return;
@@ -237,7 +325,27 @@ const Reports = () => {
               })),
             ]
           : activeTab === "Procurement"
-          ? [{ section: "Summary", item: "Open requests", value: 2, details: "Waiting for orders" }]
+          ? [
+              { section: "Summary", item: "Open requests", value: procSummary.openRequests, details: period.label },
+              {
+                section: "Summary",
+                item: "Quotes received",
+                value: procSummary.quotesReceived,
+                details: procSummary.topQuotedProduct ? `On ${procSummary.topQuotedProduct}` : "No quotes yet",
+              },
+              ...procurementReport.products.map((product) => ({
+                section: "Combined demand",
+                item: product.name,
+                value: product.combinedUnits,
+                details: `You requested ${product.yourUnits}; ${product.quotes} quote(s); ${product.status}`,
+              })),
+              ...procurementReport.quotes.map((quote) => ({
+                section: "Supplier quotes",
+                item: quote.supplier,
+                value: formatRandPrice(quote.unitPrice),
+                details: `Delivery ${formatShortDate(quote.deliveryDate)}`,
+              })),
+            ]
           : [
               { section: "Summary", item: "Sales", value: `R${Number(salesReport.summary.totalSales).toLocaleString()}`, details: period.label },
               { section: "Summary", item: "Transactions", value: salesReport.summary.totalTransactions, details: "" },
@@ -471,22 +579,161 @@ const Reports = () => {
         {/* --- PROCUREMENT TAB --- */}
         {activeTab === "Procurement" && (
           <section className="procurement-report">
-            <div className="report-stats-grid procurement-report-stats">
+            <div className="proc-stats-grid">
               <div className="stat-card">
                 <span className="stat-label">Open requests</span>
-                <h3 className="stat-value">2</h3>
+                <h3 className="stat-value">{procSummary.openRequests}</h3>
                 <span className="stat-sub">Waiting for orders</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Quotes received</span>
-                <h3 className="stat-value">2</h3>
-                <span className="stat-sub">On maize meal</span>
+                <h3 className="stat-value">{procSummary.quotesReceived}</h3>
+                <span className="stat-sub">
+                  {procSummary.topQuotedProduct ? `On ${procSummary.topQuotedProduct}` : "No quotes yet"}
+                </span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">
+                  {procFocus ? `${procFocus.name}, combined` : "Combined demand"}
+                </span>
+                <h3 className="stat-value">{procFocus ? procFocus.combinedUnits : 0}</h3>
+                <span className="stat-sub">
+                  {procFocus
+                    ? `${procFocus.storeUnits.join(" + ")} from ${procFocus.storeCount} ${
+                        procFocus.storeCount === 1 ? "store" : "stores"
+                      }`
+                    : "No requests yet"}
+                </span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Your share</span>
+                <h3 className="stat-value">{procFocus ? `${procFocus.share}%` : "—"}</h3>
+                <span className="stat-sub">
+                  {procFocus ? `${procFocus.yourUnits} of ${procFocus.combinedUnits}` : "No requests yet"}
+                </span>
               </div>
             </div>
-            <div className="procurement-report-main">
+
+            <div className="proc-main-grid">
               <section className="card procurement-demand-card">
                 <h2 className="procurement-card-title">Combined demand by product</h2>
-                <p style={{ color: "#666" }}>Procurement module coming soon.</p>
+                {procurementReport.products.length > 0 ? (
+                  <>
+                    <div className="proc-demand-list">
+                      {procurementReport.products.map((product) => {
+                        const total = Number(product.combinedUnits);
+                        const mine = Number(product.yourUnits);
+                        return (
+                          <div className="proc-demand-item" key={product.name}>
+                            <div className="proc-demand-heading">
+                              <span>{product.name}</span>
+                              <strong>{total} combined</strong>
+                            </div>
+                            <div
+                              className="proc-demand-track"
+                              role="img"
+                              aria-label={`${product.name}: you ${mine}, other stores ${Math.max(total - mine, 0)}`}
+                            >
+                              <span
+                                className="proc-demand-total"
+                                style={{ width: `${(total / largestCombined) * 100}%` }}
+                              >
+                                <span
+                                  className="proc-demand-mine"
+                                  style={{ width: `${total > 0 ? (mine / total) * 100 : 0}%` }}
+                                />
+                              </span>
+                            </div>
+                            <span className="proc-demand-note">Your request: {mine}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="proc-demand-legend">
+                      <span><i className="proc-dot mine" />Your request</span>
+                      <span><i className="proc-dot others" />Other stores</span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="proc-empty">No procurement requests in this period.</p>
+                )}
+              </section>
+
+              <section className="card procurement-quotes-card">
+                <h2 className="procurement-card-title">Supplier quotes</h2>
+                {procurementReport.quotes.length > 0 ? (
+                  <div className="proc-table-wrap">
+                    <table className="proc-table">
+                      <thead>
+                        <tr>
+                          <th>Supplier</th>
+                          <th>Unit price</th>
+                          <th>Delivery</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {procurementReport.quotes.map((quote, index) => (
+                          <tr key={`${quote.supplier}-${index}`}>
+                            <td>{quote.supplier}</td>
+                            <td>{formatRandPrice(quote.unitPrice)}</td>
+                            <td>{formatShortDate(quote.deliveryDate)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="proc-empty">No supplier quotes in this period.</p>
+                )}
+              </section>
+            </div>
+
+            <div className="proc-main-grid">
+              <section className="card procurement-performance-card">
+                <h2 className="procurement-card-title">Supplier performance</h2>
+                {deliveredSuppliers.length > 0 ? (
+                  <div className="proc-table-wrap">
+                    <table className="proc-table">
+                      <thead>
+                        <tr>
+                          <th>Supplier</th>
+                          <th>Orders</th>
+                          <th>Delivered</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {deliveredSuppliers.map((row) => (
+                          <tr key={row.supplier}>
+                            <td>{row.supplier}</td>
+                            <td>{row.orders}</td>
+                            <td>{row.delivered}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="proc-empty">This report fills in after your first delivery.</p>
+                )}
+              </section>
+
+              <section className="card procurement-trends-card">
+                <h2 className="procurement-card-title">Purchase trends</h2>
+                {procurementReport.trends.length > 0 ? (
+                  <div className="proc-trend-list">
+                    {procurementReport.trends.map((trend) => (
+                      <div className="proc-trend-item" key={trend.month}>
+                        <span className="proc-trend-month">{formatMonth(trend.month)}</span>
+                        <span className="proc-trend-track">
+                          <span style={{ width: `${(Number(trend.units) / largestTrend) * 100}%` }} />
+                        </span>
+                        <strong>{trend.units}</strong>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="proc-empty">Trends appear after a few orders.</p>
+                )}
               </section>
             </div>
           </section>

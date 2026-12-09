@@ -9,6 +9,7 @@ import {
 } from "../../components/Supplier/SupplierOrderPopups";
 import formatRand from "../../utils/formatRand";
 import formatOrderDate from "../../utils/formatOrderDate";
+import { notifyCountsChanged } from "../../utils/supplierCounts";
 import "../../Style/components/Supplier/SupplierDashboard.css";
 import "../../Style/components/Supplier/SupplierOrders.css";
 
@@ -136,6 +137,8 @@ const SupplierOrders = () => {
         body: JSON.stringify(details),
       });
       await reload();
+      // The order moved on, so the sidebar "Orders" number changes
+      notifyCountsChanged();
     } catch (err) {
       setError(err.message);
     } finally {
