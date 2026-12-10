@@ -1,6 +1,7 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
+import SidebarActions from "../common/SidebarActions";
 import {
   getUnreadStoreOwnerNotificationCount,
   STORE_OWNER_NOTIFICATIONS_CHANGED,
@@ -64,6 +65,7 @@ const StoreOwnerSidebar = () => {
           </NavLink>
         ))}
       </nav>
+      <SidebarActions signInPath="/login/store-owner-staff" />
     </aside>
   );
 };

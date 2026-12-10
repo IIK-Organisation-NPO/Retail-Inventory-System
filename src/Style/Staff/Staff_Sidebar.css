@@ -4,6 +4,7 @@
 
 .st-sidebar {
   flex: 0 0 220px;
+  min-height: 100vh;
   background-color: #fff;
   border-right: 1px solid #e5e5e7;
   padding: 20px 12px;
@@ -79,6 +80,7 @@
 @media (max-width: 768px) {
   .st-sidebar {
     flex: none;
+    min-height: auto;
     border-right: none;
     border-bottom: 1px solid #e5e5e7;
     padding: 12px 16px;

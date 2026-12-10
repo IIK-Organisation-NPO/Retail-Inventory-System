@@ -4,6 +4,7 @@ import {
   getAdminApprovalCounts,
   subscribeToAdminApprovalChanges,
 } from "../../data/adminApprovalStatus";
+import SidebarActions from "../common/SidebarActions";
 import "../../Style/Admin/AdminSidebar.css";
 
 const ADMIN_NAV_ITEMS = [
@@ -53,6 +54,7 @@ const AdminSidebar = () => {
           );
         })}
       </nav>
+      <SidebarActions signInPath="/login" />
     </aside>
   );
 };

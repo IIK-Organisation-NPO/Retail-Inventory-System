@@ -1,5 +1,6 @@
 // src/components/Staff/Staff_Sidebar.jsx
 import { NavLink } from "react-router-dom";
+import SidebarActions from "../common/SidebarActions";
 import "../../Style/Staff/Staff_Sidebar.css";
 
 // Navigation items for the Store Staff area
@@ -38,6 +39,7 @@ const Staff_Sidebar = ({ alertCount = 0 }) => {
           </NavLink>
         ))}
       </nav>
+      <SidebarActions signInPath="/login/store-owner-staff" />
     </aside>
   );
 };

@@ -1,4 +1,5 @@
 import { NavLink } from "react-router-dom";
+import SidebarActions from "../common/SidebarActions";
 import "../../Style/components/Supplier/SupplierSidebar.css";
 
 const NAV_ITEMS = [
@@ -30,6 +31,7 @@ const SupplierSidebar = () => (
         </NavLink>
       ))}
     </nav>
+    <SidebarActions signInPath="/login/supplier" />
   </aside>
 );
 

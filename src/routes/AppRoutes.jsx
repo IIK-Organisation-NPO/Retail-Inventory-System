@@ -1,5 +1,6 @@
 // src/routes/AppRoutes.jsx
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import InstallAppButton from '../components/common/InstallAppButton';
 
 // Import your Login page from the auth folder
 import AdminLogin from '../pages/auth/AdminLogin';
@@ -53,6 +54,21 @@ import SupplierOrders from '../pages/suppliers/SupplierOrders';
 import Supplier_CompanyProfile from '../pages/suppliers/Supplier_CompanyProfile';
 import SupplierProfile from '../pages/suppliers/SupplierProfile';
 import SupplierSettings from '../pages/suppliers/SupplierSettings';
+
+const PUBLIC_INSTALL_PATHS = new Set([
+  '/login',
+  '/login/supplier',
+  '/login/store-owner-staff',
+  '/signupstoreowner',
+  '/signupsupplier',
+]);
+
+const PublicInstallAppButton = () => {
+  const { pathname } = useLocation();
+  return PUBLIC_INSTALL_PATHS.has(pathname)
+    ? <InstallAppButton placement="public" />
+    : null;
+};
 
 const AppRoutes = () => {
   return (
@@ -117,6 +133,7 @@ const AppRoutes = () => {
         <Route path="/staff/alerts" element={<Staff_Alerts />} />
 
       </Routes>
+      <PublicInstallAppButton />
     </Router>
   );
 };
