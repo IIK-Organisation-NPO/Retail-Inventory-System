@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 // Import the stylesheet for the auth/registration pages
 import "../../Style/components/auth.css";
@@ -9,6 +9,8 @@ import Footer from "../../components/common/Footer";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
+import RecoveryCodesModal from "../../components/common/RecoveryCodesModal";
+import { createRecoveryCodes } from "../../utils/recoveryCodes";
 
 // Import background and logo images from the assets directory
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
@@ -19,9 +21,11 @@ const OTP_RESEND_SECONDS = 30;
 
 const SignupStoreOwner = () => {
   const confirm = useConfirmation();
+  const navigate = useNavigate();
   // State to control the visibility of the verification popup
   const [showPopup, setShowPopup] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState(null);
   const [email, setEmail] = useState("owner@tuckshop.co.za");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(""));
@@ -124,8 +128,13 @@ const SignupStoreOwner = () => {
       return;
     }
 
-    setShowPopup(false);
-    setAccountCreated(true);
+    try {
+      setRecoveryCodes(createRecoveryCodes());
+      setShowPopup(false);
+      setAccountCreated(true);
+    } catch (error) {
+      setOtpError(error instanceof Error ? error.message : "Unable to generate recovery codes securely.");
+    }
   };
 
   const maskedEmail = email.replace(/^(.).+(@.*)$/, "$1***$2");
@@ -389,24 +398,15 @@ const SignupStoreOwner = () => {
         </div>
       )}
 
-      {accountCreated && (
-        <div className="modal-overlay">
-          <div className="modal-card" role="status" aria-live="polite">
-            <div className="modal-header">
-              <h2>Account successfully created</h2>
-            </div>
-            <p className="modal-subtitle">
-              Your email has been verified and your account is ready.
-            </p>
-            <button
-              type="button"
-              className="modal-submit-btn"
-              onClick={() => setAccountCreated(false)}
-            >
-              Continue
-            </button>
-          </div>
-        </div>
+      {accountCreated && recoveryCodes && (
+        <RecoveryCodesModal
+          codes={recoveryCodes}
+          onContinue={() => {
+            setAccountCreated(false);
+            setRecoveryCodes(null);
+            navigate("/login/store-owner-staff");
+          }}
+        />
       )}
 
     </div>

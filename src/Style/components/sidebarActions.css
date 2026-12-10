@@ -9,6 +9,45 @@
   margin-top: auto;
 }
 
+.sidebar-support-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 100%;
+  min-height: 43px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background-color: #fff;
+  color: #1f2937;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sidebar-support-button:hover {
+  background-color: #f9fafb;
+}
+
+.sidebar-support-button svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.sidebar-support-button:focus-visible {
+  outline: 2px solid #111827;
+  outline-offset: 2px;
+}
+
 .sidebar-signout-button {
   box-sizing: border-box;
   width: 100%;

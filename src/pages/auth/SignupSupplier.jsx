@@ -5,6 +5,8 @@ import Footer from "../../components/common/Footer";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
+import RecoveryCodesModal from "../../components/common/RecoveryCodesModal";
+import { createRecoveryCodes } from "../../utils/recoveryCodes";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
 import Logo from "../../assets/images/IIK logo.png";
 
@@ -27,6 +29,7 @@ const SignupSupplier = () => {
   // Verification popup state
   const [showPopup, setShowPopup] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState(null);
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(""));
   const [otpError, setOtpError] = useState("");
   const [resendSeconds, setResendSeconds] = useState(OTP_RESEND_SECONDS);
@@ -136,8 +139,13 @@ const SignupSupplier = () => {
     }
 
     // TODO: verify the code with the API.
-    setShowPopup(false);
-    setAccountCreated(true);
+    try {
+      setRecoveryCodes(createRecoveryCodes());
+      setShowPopup(false);
+      setAccountCreated(true);
+    } catch (error) {
+      setOtpError(error instanceof Error ? error.message : "Unable to generate recovery codes securely.");
+    }
   };
 
   const maskedEmail = email.replace(/^(.).+(@.*)$/, "$1***$2");
@@ -457,24 +465,15 @@ const SignupSupplier = () => {
       {/* =========================================
           ACCOUNT CREATED MESSAGE
           ========================================= */}
-      {accountCreated && (
-        <div className="modal-overlay">
-          <div className="modal-card" role="status" aria-live="polite">
-            <div className="modal-header">
-              <h2>Account successfully created</h2>
-            </div>
-            <p className="modal-subtitle">
-              Your email has been verified and your supplier account is ready. Sign in to continue.
-            </p>
-            <button
-              type="button"
-              className="modal-submit-btn"
-              onClick={() => navigate("/login/supplier")}
-            >
-              Continue to sign in
-            </button>
-          </div>
-        </div>
+      {accountCreated && recoveryCodes && (
+        <RecoveryCodesModal
+          codes={recoveryCodes}
+          onContinue={() => {
+            setAccountCreated(false);
+            setRecoveryCodes(null);
+            navigate("/login/supplier");
+          }}
+        />
       )}
 
     </div>

@@ -35,13 +35,18 @@ const INVENTORY_IN_STOCK = INVENTORY_TOTAL_PRODUCTS - INVENTORY_LOW_COUNT;
 const INVENTORY_REORDER_LEVEL = 15;
 
 const PROCUREMENT_DEMAND = [
-  { product: "Ace Maize Meal 2.5kg", combined: 100, requested: 50 },
-  { product: "Coca-Cola 500ml", combined: 72, requested: 48 },
+  { product: "Apple Juice 1L", combined: 95, unit: "l", requested: 95, stores: 1, status: "Quoted" },
+  { product: "Cake Flour 1kg", combined: 60, unit: "kg", requested: 60, stores: 1, status: "Mixed status" },
+  { product: "Bread Flour 2.5kg", combined: 41, unit: "kg", requested: 41, stores: 1, status: "Quoted" },
+  { product: "Body Spray 150ml", combined: 30, unit: "unit", requested: 30, stores: 1, status: "Open" },
+  { product: "Blue Ballpoint Pen", combined: 20, unit: "unit", requested: 20, stores: 1, status: "Open" },
 ];
 
 const PROCUREMENT_QUOTES = [
-  { supplier: "Tiger Brands Ltd", unitPrice: "R [price]", delivery: "20 Nov" },
-  { supplier: "Pioneer Foods", unitPrice: "R [price]", delivery: "22 Nov" },
+  { product: "Apple Juice 1L", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R8,00", status: "Supplier confirmed" },
+  { product: "Air Freshener 300ml", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R32,00", status: "Supplier confirmed" },
+  { product: "Request list (3 products)", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R4 759,00 total", status: "Submitted" },
+  { product: "Request list (3 products)", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R1 236,00 total", status: "Ordered" },
 ];
 
 const REPORT_TABS = ["Sales", "Inventory", "Procurement"];
@@ -111,10 +116,8 @@ const Reports = () => {
           ]
         : activeTab === "Procurement"
           ? [
-              ["Open requests", "2"],
-              ["Quotes received", "2"],
-              ["Maize meal, combined", "100"],
-              ["Your share", "50% (50 of 100)"],
+              ["Open requests", "6"],
+              ["Quotes received", "4"],
             ]
         : [
             ["Sales", "R13,032.50"],
@@ -157,7 +160,7 @@ const Reports = () => {
           const chartWidth = pageWidth - left * 2;
           PROCUREMENT_DEMAND.forEach(({ product, combined, requested }) => {
             pdf.setFontSize(9);
-            pdf.text(`${product} - ${combined} combined`, left, y);
+            pdf.text(`${product} - ${combined} requested`, left, y);
             y += 5;
             const requestedWidth = (requested / 100) * chartWidth;
             const otherWidth = ((combined - requested) / 100) * chartWidth;
@@ -203,8 +206,8 @@ const Reports = () => {
         });
       } else if (activeTab === "Procurement") {
         PROCUREMENT_QUOTES.forEach((quote) => {
-          pdf.text(quote.supplier, left, y);
-          pdf.text(`${quote.unitPrice} - ${quote.delivery}`, pageWidth - left, y, { align: "right" });
+          pdf.text(`${quote.product} - ${quote.supplier}`, left, y);
+          pdf.text(`${quote.price} - ${quote.status}`, pageWidth - left, y, { align: "right" });
           y += 6;
         });
       } else {
@@ -245,21 +248,19 @@ const Reports = () => {
           ]
         : activeTab === "Procurement"
           ? [
-              { section: "Summary", item: "Open requests", value: 2, details: "Waiting for orders" },
-              { section: "Summary", item: "Quotes received", value: 2, details: "On maize meal" },
-              { section: "Summary", item: "Maize meal, combined", value: 100, details: "50 + 30 + 20 from 3 stores" },
-              { section: "Summary", item: "Your share", value: "50%", details: "50 of 100" },
+              { section: "Summary", item: "Open requests", value: 6, details: "Product requests awaiting fulfilment" },
+              { section: "Summary", item: "Quotes received", value: 4, details: "Supplier responses to your requests" },
               ...PROCUREMENT_DEMAND.map((demand) => ({
                 section: "Combined demand",
                 item: demand.product,
-                value: demand.combined,
-                details: `Your request: ${demand.requested}; other stores: ${demand.combined - demand.requested}`,
+                value: `${demand.combined} ${demand.unit}`,
+                details: `Your request: ${demand.requested} ${demand.unit}; ${demand.stores} store(s); ${demand.status}`,
               })),
               ...PROCUREMENT_QUOTES.map((quote) => ({
                 section: "Supplier quotes",
-                item: quote.supplier,
-                value: quote.unitPrice,
-                details: `Delivery ${quote.delivery}`,
+                item: quote.product,
+                value: quote.price,
+                details: `${quote.supplier}; ${quote.status}`,
               })),
             ]
         : [
@@ -302,7 +303,7 @@ const Reports = () => {
         </header>
 
         {/* Tabs and Filter Row */}
-        <div className="reports-toolbar">
+        <div className={`reports-toolbar ${activeTab === "Procurement" ? "procurement-toolbar" : ""}`}>
           <div className="reports-tabs">
             {REPORT_TABS.map((tab) => (
               <button
@@ -463,23 +464,13 @@ const Reports = () => {
             <div className="report-stats-grid procurement-report-stats">
               <div className="stat-card">
                 <span className="stat-label">Open requests</span>
-                <h3 className="stat-value">2</h3>
-                <span className="stat-sub">Waiting for orders</span>
+                <h3 className="stat-value">6</h3>
+                <span className="stat-sub">Product requests awaiting fulfilment</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Quotes received</span>
-                <h3 className="stat-value">2</h3>
-                <span className="stat-sub">On maize meal</span>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Maize meal, combined</span>
-                <h3 className="stat-value">100</h3>
-                <span className="stat-sub">50 + 30 + 20 from 3 stores</span>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Your share</span>
-                <h3 className="stat-value">50%</h3>
-                <span className="stat-sub">50 of 100</span>
+                <h3 className="stat-value">4</h3>
+                <span className="stat-sub">Supplier responses to your requests</span>
               </div>
             </div>
 
@@ -491,7 +482,7 @@ const Reports = () => {
                     <div className="procurement-demand-item" key={demand.product}>
                       <div className="procurement-demand-heading">
                         <span>{demand.product}</span>
-                        <strong>{demand.combined} combined</strong>
+                        <strong>{demand.combined} {demand.unit} · {demand.stores} {demand.stores === 1 ? "store" : "stores"}</strong>
                       </div>
                       <div
                         className="procurement-demand-bar"
@@ -501,7 +492,7 @@ const Reports = () => {
                         <span className="procurement-demand-own" style={{ width: `${demand.requested}%` }} />
                         <span className="procurement-demand-others" style={{ width: `${demand.combined - demand.requested}%` }} />
                       </div>
-                      <p>Your request: {demand.requested}</p>
+                      <p>Your store requested {demand.requested} {demand.unit} - {demand.status}</p>
                     </div>
                   ))}
                 </div>
@@ -512,38 +503,29 @@ const Reports = () => {
               </section>
 
               <section className="card procurement-quotes-card">
-                <h2 className="procurement-card-title">Supplier quotes</h2>
+                <h2 className="procurement-card-title">Supplier quotes received</h2>
                 <div className="procurement-quotes-table-wrap">
                   <table className="procurement-quotes-table">
                     <thead>
                       <tr>
+                        <th>Product / list</th>
                         <th>Supplier</th>
-                        <th>Unit price</th>
-                        <th>Delivery</th>
+                        <th>Price</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {PROCUREMENT_QUOTES.map((quote) => (
-                        <tr key={quote.supplier}>
+                      {PROCUREMENT_QUOTES.map((quote, index) => (
+                        <tr key={`${quote.product}-${index}`}>
+                          <td>{quote.product}</td>
                           <td>{quote.supplier}</td>
-                          <td>{quote.unitPrice}</td>
-                          <td>{quote.delivery}</td>
+                          <td>{quote.price}</td>
+                          <td>{quote.status}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </section>
-            </div>
-
-            <div className="procurement-report-secondary">
-              <section className="card procurement-note-card">
-                <h2 className="procurement-card-title">Supplier performance</h2>
-                <p>This report fills in after your first delivery.</p>
-              </section>
-              <section className="card procurement-note-card">
-                <h2 className="procurement-card-title">Purchase trends</h2>
-                <p>Trends appear after a few orders.</p>
               </section>
             </div>
           </section>

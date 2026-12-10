@@ -7,7 +7,10 @@ import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMen
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import { STORES, readSavedStoreId, readStoreLogo } from "../../data/stores";
-import { saveStoreOwnerProcurementRequest } from "../../data/storeOwnerProcurement";
+import {
+  readStoreOwnerProcurementRequests,
+  saveStoreOwnerProcurementRequest,
+} from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 // Chart data
@@ -27,11 +30,22 @@ const INITIAL_STAFF = [
   { id: 3, name: "Thabo", surname: "Mkhize", mobile: "0820000003", gender: "male", role: "Cashier", storeId: "mseleku", status: "Disabled" },
 ];
 
+const PROCUREMENT_NETWORK_ROWS = [
+  { id: "request-list-quoted", product: "Product list (3)", myRequest: "3 products", combinedDemand: "Itemized request list", status: "Quoted" },
+  { id: "request-list-mixed", product: "Product list (3)", myRequest: "3 products", combinedDemand: "Itemized request list", status: "Mixed status" },
+  { id: "request-list-open", product: "Product list (3)", myRequest: "3 products", combinedDemand: "Itemized request list", status: "Open" },
+  { id: "apricot-jam", product: "Apricot Jam 300g", myRequest: "70 kg", combinedDemand: "70 kg - 1 store", status: "Cancelled" },
+  { id: "apple-juice", product: "Apple Juice 1L", myRequest: "10 L", combinedDemand: "10 L - 1 store", status: "Supplier confirmed" },
+  { id: "air-freshener", product: "Air Freshener 300ml", myRequest: "100 unit", combinedDemand: "100 unit - 1 store", status: "Supplier confirmed" },
+  { id: "bath-soap", product: "Bath Soap 175g", myRequest: "100 kg", combinedDemand: "100 kg - 1 store", status: "Cancelled" },
+];
+
 const Dashboard = () => {
   const navigate = useNavigate();
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [showProcurementRequest, setShowProcurementRequest] = useState(false);
   const [staff, setStaff] = useState(INITIAL_STAFF);
+  const [savedProcurementRequests, setSavedProcurementRequests] = useState(readStoreOwnerProcurementRequests);
   const [storeId, setStoreId] = useState(() => readSavedStoreId(STORES));
   const [storeLogo, setStoreLogo] = useState(() => readStoreLogo(readSavedStoreId(STORES)));
   const selectedStore = STORES.find((store) => String(store.id) === String(storeId)) ?? STORES[0];
@@ -43,6 +57,18 @@ const Dashboard = () => {
     .toUpperCase();
 
   const isMobileTaken = (mobile) => staff.some((member) => member.mobile === mobile);
+  const procurementRows = [
+    ...savedProcurementRequests.map((request) => ({
+      id: `saved-${request.id}`,
+      product: request.product,
+      myRequest: request.quantityLabel ?? `${request.quantity} ${request.unit ?? "units"}`,
+      combinedDemand: request.products?.length
+        ? "Itemized request list"
+        : `${request.quantity} ${request.unit ?? "units"} - 1 store`,
+      status: request.status === "Pending" ? "Open" : request.status,
+    })),
+    ...PROCUREMENT_NETWORK_ROWS,
+  ];
 
   return (
     <div className="app-layout">
@@ -281,8 +307,8 @@ const Dashboard = () => {
         </div>
 
         {/* Procurement Network */}
-        <div className="card">
-          <div className="card-header">
+        <div className="card procurement-network-card">
+          <div className="card-header procurement-network-header">
             <h3>Procurement network</h3>
             <button
               type="button"
@@ -292,30 +318,40 @@ const Dashboard = () => {
               New Request
             </button>
           </div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Product</th>
-                <th>My request</th>
-                <th>Combined demand</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Rice</td>
-                <td>50 kg</td>
-                <td>100 kg (3 stores)</td>
-                <td><span className="status-pill status-info">2 quotes</span></td>
-              </tr>
-              <tr>
-                <td>Sunflower oil</td>
-                <td>20 L</td>
-                <td>60 L (4 stores)</td>
-                <td><span className="status-pill status-neutral">Pending</span></td>
-              </tr>
-            </tbody>
-          </table>
+          <div className="procurement-network-table-scroll">
+            <table className="data-table procurement-network-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>My request</th>
+                  <th>Combined demand</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {procurementRows.map((request) => (
+                  <tr key={request.id}>
+                    <td>
+                      <button
+                        type="button"
+                        className="procurement-network-product"
+                        onClick={() => navigate("/store-owner/procurement")}
+                      >
+                        {request.product}
+                      </button>
+                    </td>
+                    <td>{request.myRequest}</td>
+                    <td>{request.combinedDemand}</td>
+                    <td>
+                      <span className={`status-pill procurement-network-status status-${request.status.toLowerCase().replace(/\s+/g, "-")}`}>
+                        {request.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
       </main>
@@ -334,7 +370,13 @@ const Dashboard = () => {
       {showProcurementRequest && (
         <StoreOwnerProcurementRequestPopup
           onClose={() => setShowProcurementRequest(false)}
-          onSave={saveStoreOwnerProcurementRequest}
+          onSave={(request) => {
+            const saved = saveStoreOwnerProcurementRequest(request);
+            if (saved) {
+              setSavedProcurementRequests((current) => [request, ...current]);
+            }
+            return saved;
+          }}
         />
       )}
     </div>

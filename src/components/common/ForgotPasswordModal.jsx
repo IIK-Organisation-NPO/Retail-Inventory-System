@@ -6,6 +6,8 @@ import { useConfirmation, useConfirmedClose } from "./ConfirmationContext";
 import "../../Style/components/auth.css";
 import PasswordInput from "./PasswordInput";
 import PasswordRequirements from "./PasswordRequirements";
+import RecoveryAccountModal from "./RecoveryAccountModal";
+import VerifyAndResetModal from "./VerifyAndResetModal";
 
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
@@ -21,6 +23,12 @@ const maskEmail = (email) => {
   return `${name.slice(0, 1)}***@${domain}`;
 };
 
+const meetsPasswordRequirements = (value) => value.length >= 8
+  && /[A-Z]/.test(value)
+  && /[a-z]/.test(value)
+  && /\d/.test(value)
+  && /[^A-Za-z0-9]/.test(value);
+
 const ForgotPasswordModal = ({ onClose }) => {
   const confirm = useConfirmation();
   const requestClose = useConfirmedClose(onClose, {
@@ -29,6 +37,9 @@ const ForgotPasswordModal = ({ onClose }) => {
   });
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState("");
+  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [showVerifyAndReset, setShowVerifyAndReset] = useState(false);
+  const [recoveryContact, setRecoveryContact] = useState("");
   const [code, setCode] = useState(Array(OTP_LENGTH).fill(""));
   const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS);
   const [password, setPassword] = useState("");
@@ -119,16 +130,14 @@ const ForgotPasswordModal = ({ onClose }) => {
     goTo("reset");
   };
 
+  const handleResendCode = () => {
+    sendCode();
+  };
+
   // --- Step 3: New password ---
   const handleResetPassword = async (e) => {
     e.preventDefault();
-    const meetsRequirements = password.length >= 8
-      && /[A-Z]/.test(password)
-      && /[a-z]/.test(password)
-      && /\d/.test(password)
-      && /[^A-Za-z0-9]/.test(password);
-
-    if (!meetsRequirements) {
+    if (!meetsPasswordRequirements(password)) {
       setError("Password must meet all the requirements listed above.");
       return;
     }
@@ -148,12 +157,50 @@ const ForgotPasswordModal = ({ onClose }) => {
     onClose();
   };
 
-  return createPortal(
-    // Clicking the dark backdrop (outside the popup) closes it
+  const renderModal = (content) => createPortal(
     <div
       className="auth-modal-backdrop"
-      onMouseDown={(e) => e.target === e.currentTarget && requestClose()}
+      onMouseDown={(event) => event.target === event.currentTarget && requestClose()}
     >
+      {content}
+    </div>,
+    document.body
+  );
+
+  if (showRecoveryModal) {
+    return renderModal(
+      <RecoveryAccountModal
+        initialContact={recoveryContact}
+        onBackToEmail={() => {
+          setShowRecoveryModal(false);
+          goTo("email");
+        }}
+        onClose={requestClose}
+        onSendVerificationCode={({ contact }) => {
+          setRecoveryContact(contact);
+          setShowRecoveryModal(false);
+          setShowVerifyAndReset(true);
+        }}
+      />
+    );
+  }
+
+  if (showVerifyAndReset) {
+    return renderModal(
+      <VerifyAndResetModal
+        contact={recoveryContact}
+        onClose={requestClose}
+        onComplete={onClose}
+        onUseDifferentRecoveryCode={(contact) => {
+          setRecoveryContact(contact);
+          setShowVerifyAndReset(false);
+          setShowRecoveryModal(true);
+        }}
+      />
+    );
+  }
+
+  return renderModal(
       <div
         className="auth-modal"
         role="dialog"
@@ -194,6 +241,11 @@ const ForgotPasswordModal = ({ onClose }) => {
 
             <button type="submit" className="submit-btn">Send reset OTP</button>
             <button type="button" className="outline-btn" onClick={requestClose}>Cancel</button>
+            <p className="auth-recovery-link">
+              <button type="button" onClick={() => setShowRecoveryModal(true)}>
+                Lost access to your email and phone? Use a recovery code
+              </button>
+            </p>
           </form>
         )}
 
@@ -233,7 +285,7 @@ const ForgotPasswordModal = ({ onClose }) => {
               ) : (
                 <>
                   Didn't get a code?{" "}
-                  <button type="button" className="resend-btn" onClick={sendCode}>Resend code</button>
+                  <button type="button" className="resend-btn" onClick={handleResendCode}>Resend code</button>
                 </>
               )}
             </div>
@@ -290,8 +342,6 @@ const ForgotPasswordModal = ({ onClose }) => {
           </form>
         )}
       </div>
-    </div>,
-    document.body
   );
 };
 
