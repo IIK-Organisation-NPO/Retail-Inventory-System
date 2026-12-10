@@ -4,8 +4,6 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 
-const DEFAULT_SUPPLIERS = ["Tiger Brands Ltd", "Coca-Cola Beverages SA", "PepsiCo SA"];
-
 const STOCK_OUT_REASONS = ["Damaged", "Expired", "Theft or loss", "Own use", "Returned to supplier"];
 
 const ADJUSTMENT_REASONS = ["Stock count", "Data entry correction", "Found stock", "Other"];
@@ -17,6 +15,7 @@ const MAX_QTY = 100000;
 // Validation messages: red, directly under the field they belong to
 const ERROR_COLOR = "#c62828";
 const errorStyle = { color: ERROR_COLOR, fontSize: "0.85rem", margin: "6px 0 0" };
+const hintStyle = { color: "#666", fontSize: "0.85rem", margin: "6px 0 0" };
 const redBorder = (invalid) => (invalid ? { borderColor: ERROR_COLOR } : undefined);
 
 // Today's date for display, e.g. "17 Nov 2026"
@@ -41,6 +40,25 @@ const isWholeNumber = (value, min) =>
 
 const findProduct = (products, productId) =>
   products.find((p) => String(p.id) === productId);
+
+// Case-insensitive name comparison, e.g. "Drinks" and "drinks " match
+const sameName = (a, b) =>
+  String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+
+// Works out which suppliers to offer for a product.
+// Suppliers who carry the product's category come first choice; if none do,
+// it falls back to every approved supplier.
+const suppliersForProduct = (suppliers, product) => {
+  const category = product?.category || "";
+  if (!category) return { list: suppliers, usedFallback: false, category: "" };
+
+  const matching = suppliers.filter((s) =>
+    (s.categories || []).some((c) => sameName(c, category))
+  );
+  if (matching.length > 0) return { list: matching, usedFallback: false, category };
+
+  return { list: suppliers, usedFallback: suppliers.length > 0, category };
+};
 
 // Handles saving: waits for the server, closes on success, shows the error on failure
 const useSubmit = (onSave, onClose) => {
@@ -170,27 +188,46 @@ const PopupActions = ({ saveLabel, onClose, submitting }) => (
 
 /* =========================================================
    1. STOCK IN POPUP
+   suppliers = approved suppliers from the system:
+   [{ id, name, categories: ["Groceries", "Drinks", ...] }]
    ========================================================= */
-export const StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, onSave, onClose }) => {
+export const StockInPopup = ({
+  products,
+  suppliers = [],
+  suppliersError = "",
+  onSave,
+  onClose,
+}) => {
   const [productId, setProductId] = useState(String(products[0]?.id ?? ""));
   const [quantity, setQuantity] = useState("");
   const [unitCost, setUnitCost] = useState("");
-  const [supplier, setSupplier] = useState(suppliers[0] ?? "");
+  const [supplierId, setSupplierId] = useState("");
   const [errors, setErrors] = useState({});
   const { submit, submitting, serverError } = useSubmit(onSave, onClose);
 
   const clear = (key) => setErrors((prev) => ({ ...prev, [key]: "" }));
 
+  // Suppliers that fit the chosen product. If the product changes and the chosen
+  // supplier is no longer in the list, the first supplier in the list is used.
+  const product = findProduct(products, productId);
+  const { list: supplierOptions, usedFallback, category } = suppliersForProduct(suppliers, product);
+  const selectedSupplierId = supplierOptions.some((s) => String(s.id) === supplierId)
+    ? supplierId
+    : String(supplierOptions[0]?.id ?? "");
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    const product = findProduct(products, productId);
     const next = {};
+    const supplier = supplierOptions.find((s) => String(s.id) === selectedSupplierId);
 
     if (!product) next.productId = "Select a product.";
     if (!isWholeNumber(quantity, 1)) next.quantity = `Enter a whole number between 1 and ${MAX_QTY}.`;
     if (unitCost.trim() === "" || Number.isNaN(Number(unitCost)) || Number(unitCost) < 0)
       next.unitCost = "Enter the unit cost in rand (0 or more).";
-    if (!supplier) next.supplier = "Select a supplier.";
+    if (!supplier)
+      next.supplier = suppliers.length === 0
+        ? "No approved suppliers are available."
+        : "Select a supplier.";
 
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -199,7 +236,8 @@ export const StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, onSave, 
       productId: product.id,
       quantity: Number(quantity),
       unitCost: Number(unitCost),
-      supplier,
+      supplierId: supplier.id,
+      supplier: supplier.name,
       date: todayISO(),
     });
   };
@@ -211,7 +249,11 @@ export const StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, onSave, 
           id="stock-in-product"
           products={products}
           value={productId}
-          onChange={(e) => { setProductId(e.target.value); clear("productId"); }}
+          onChange={(e) => {
+            setProductId(e.target.value);
+            clear("productId");
+            clear("supplier");
+          }}
           error={errors.productId}
         />
 
@@ -252,15 +294,23 @@ export const StockInPopup = ({ products, suppliers = DEFAULT_SUPPLIERS, onSave, 
           <select
             id="stock-in-supplier"
             className="sp-input sp-select"
-            style={redBorder(Boolean(errors.supplier))}
-            value={supplier}
-            onChange={(e) => { setSupplier(e.target.value); clear("supplier"); }}
+            style={redBorder(Boolean(errors.supplier || suppliersError))}
+            value={selectedSupplierId}
+            onChange={(e) => { setSupplierId(e.target.value); clear("supplier"); }}
           >
-            {suppliers.map((s) => (
-              <option key={s} value={s}>{s}</option>
+            {supplierOptions.length === 0 && (
+              <option value="">No approved suppliers available</option>
+            )}
+            {supplierOptions.map((s) => (
+              <option key={s.id} value={String(s.id)}>{s.name}</option>
             ))}
           </select>
-          <FieldError message={errors.supplier} />
+          {usedFallback && (
+            <p style={hintStyle}>
+              No supplier lists {category}, so all approved suppliers are shown.
+            </p>
+          )}
+          <FieldError message={errors.supplier || suppliersError} />
         </div>
 
         <DateField id="stock-in-date" />

@@ -11,7 +11,6 @@ const ADMIN_NAV_ITEMS = [
   { label: "Stores", to: "/admin/stores" },
   { label: "Suppliers", to: "/admin/suppliers" },
   { label: "Users", to: "/admin/users" },
-  { label: "Procurement", to: "/admin/procurement" },
   { label: "Reports", to: "/admin/reports" },
   { label: "Audit log", to: "/admin/audit-log" },
   { label: "Announcements", to: "/admin/announcements" },

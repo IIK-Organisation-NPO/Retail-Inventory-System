@@ -24,4 +24,13 @@ router.get(
   inventoryController.getMovementHistory
 );
 
+// Approved suppliers for the Stock in popup.
+// No storeId is sent with this request, so requireActiveStore is not used here.
+router.get(
+  '/suppliers',
+  verifyToken,
+  authorizeRole('OWNER'),
+  inventoryController.getStockInSuppliers
+);
+
 module.exports = router;

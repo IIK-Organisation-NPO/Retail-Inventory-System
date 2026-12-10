@@ -5,9 +5,6 @@ const TARGET_STORES = 100;
 const TARGET_ACTIVE_USERS = 250;
 const TARGET_TRANSACTIONS_PER_DAY = 10000;
 
-// SyncStatus values in synclog that count as a successful sync (lowercase).
-const SYNC_SUCCESS_VALUES = ['synced', 'success', 'completed'];
-
 // range option -> how many days back it covers (today = 1 day).
 const RANGES = { today: 1, '7': 7, '30': 30 };
 
@@ -171,29 +168,10 @@ exports.getAdminDashboard = async (req, res) => {
              AND SaleDate <  DATE_ADD(CURDATE(), INTERVAL 1 DAY)) AS transactionsToday`
     );
 
-    // 2. Sync success for the chosen period (null when nothing was synced)
-    let syncSuccess = null;
-    try {
-      const [[sync]] = await db.query(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN LOWER(SyncStatus) IN (?) THEN 1 ELSE 0 END) AS succeeded
-           FROM synclog
-          WHERE CreatedAt >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`,
-        [SYNC_SUCCESS_VALUES, days - 1]
-      );
-      const syncTotal = Number(sync.total) || 0;
-      if (syncTotal > 0) {
-        syncSuccess = Math.round((Number(sync.succeeded) / syncTotal) * 1000) / 10;
-      }
-    } catch (err) {
-      // Silently ignore if the synclog table hasn't been created yet
-      console.log("Sync log table not found. Skipping sync success metric.");
-    }
-
-    // 3. Chart
+    // 2. Chart
     const chart = range === 'today' ? await buildTodayChart() : await buildDaysChart(days);
 
-    // 4. Waiting for review (pending stores only, until suppliers have a status)
+    // 3. Waiting for review (pending stores only, until suppliers have a status)
     const [[pendingCount]] = await db.query(
       `SELECT COUNT(*) AS total FROM stores WHERE Status = 'Pending'`
     );
@@ -212,7 +190,7 @@ exports.getAdminDashboard = async (req, res) => {
       to: `/admin/stores?store=${s.StoreID}`,
     }));
 
-    // 5. Recent activity (latest 5)
+    // 4. Recent activity (latest 5)
     const [activityRows] = await db.query(
       `SELECT al.AuditLogID, al.Action, al.Description, al.CreatedAt,
               al.AdminID, al.OwnerID, al.StaffID, al.SupplierID,
@@ -245,10 +223,6 @@ exports.getAdminDashboard = async (req, res) => {
         storesOnboarded:   { value: Number(counts.stores) || 0,           target: TARGET_STORES },
         activeUsers:       { value: Number(counts.activeUsers) || 0,      target: TARGET_ACTIVE_USERS },
         transactionsToday: { value: Number(counts.transactionsToday) || 0, target: TARGET_TRANSACTIONS_PER_DAY },
-        syncSuccess:       { value: syncSuccess, target: 95 },
-        // Not in the database: these come from Azure Monitor later.
-        uptime:            { value: null, target: 99 },
-        pageLoad:          { value: null, target: 3 },
       },
       chart,
       waiting: {

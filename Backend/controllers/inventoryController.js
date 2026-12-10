@@ -10,6 +10,48 @@ const getOwnedStore = async (conn, storeId, ownerId) => {
   return rows[0] || null;
 };
 
+// Turns the supplier's CategoriesJSON (JSON column or text) into a plain array of names.
+// Anything missing or broken becomes an empty array.
+const parseCategories = (raw) => {
+  if (!raw) return [];
+  let value = raw;
+  if (Buffer.isBuffer(value)) value = value.toString("utf8");
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(value)
+    ? value.map((v) => String(v).trim()).filter(Boolean)
+    : [];
+};
+
+// --- GET APPROVED SUPPLIERS FOR THE STOCK IN POPUP ---
+// The popup filters them by the chosen product's category.
+exports.getStockInSuppliers = async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT SupplierID, CompanyName, CategoriesJSON
+       FROM supplier
+       WHERE Status = 'Approved' AND IsActive = 1
+       ORDER BY CompanyName`
+    );
+
+    res.status(200).json(
+      rows.map((s) => ({
+        id: s.SupplierID,
+        name: s.CompanyName,
+        categories: parseCategories(s.CategoriesJSON),
+      }))
+    );
+  } catch (error) {
+    console.error("GET STOCK IN SUPPLIERS ERROR:", error);
+    res.status(500).json({ message: "Failed to load suppliers" });
+  }
+};
+
 // --- RECORD A STOCK MOVEMENT ---
 exports.recordMovement = async (req, res) => {
   const storeId = Number(req.body.storeId);

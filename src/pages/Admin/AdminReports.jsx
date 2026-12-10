@@ -5,53 +5,15 @@ import "../../Style/Admin/AdminReports.css";
 
 const API_URL = "http://localhost:5000/api";
 
-// Procurement is not connected to the backend yet, so it stays sample data.
-const PROCUREMENT_DATA = {
-  metrics: [
-    { label: "Requests, last 7 days", value: "42" },
-    { label: "Quotes received", value: "128" },
-    { label: "Average response time", value: "2.4 hrs" },
-    { label: "Orders placed", value: "18" },
-  ],
-  chartTitle: "Requests per day, all stores",
-  chart: [
-    { day: "Sat", value: 4, label: "4" },
-    { day: "Sun", value: 7, label: "7" },
-    { day: "Mon", value: 5, label: "5" },
-    { day: "Tue", value: 6, label: "6" },
-    { day: "Wed", value: 8, label: "8" },
-    { day: "Thu", value: 5, label: "5" },
-    { day: "Fri", value: 7, label: "7" },
-  ],
-  highlightIndex: 4,
-  breakdownTitle: "Requests by store, last 7 days",
-  breakdown: [
-    { name: "Mseleku Tuckshop", value: "24 requests", progress: 100 },
-    { name: "Vusis Tuckshop", value: "18 requests", progress: 75 },
-    { name: "Edendale Spaza", value: "Not live yet", progress: 0 },
-  ],
-  breakdownNote: "42 requests across 2 active stores",
-  summaryTitle: "Procurement summary",
-  summary: [
-    { measure: "Demand requests this month", now: "126", target: "150" },
-    { measure: "Quotes received", now: "128", target: "150+" },
-    { measure: "Quote response rate", now: "86%", target: "90%" },
-    { measure: "Orders placed", now: "18", target: "30" },
-  ],
-};
-
-const TABS = ["Platform", "Procurement"];
-
 const AdminReports = () => {
-  const [activeTab, setActiveTab] = useState("Platform");
-  const [platform, setPlatform] = useState(null);
+  const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
 
-    const loadPlatform = async () => {
+    const loadReport = async () => {
       try {
         setLoading(true);
         setError("");
@@ -63,7 +25,7 @@ const AdminReports = () => {
         if (!response.ok) {
           throw new Error(data.message || "Could not load the report.");
         }
-        if (!cancelled) setPlatform(data);
+        if (!cancelled) setReport(data);
       } catch (err) {
         if (!cancelled) setError(err.message || "Could not load the report.");
       } finally {
@@ -71,13 +33,11 @@ const AdminReports = () => {
       }
     };
 
-    loadPlatform();
+    loadReport();
     return () => {
       cancelled = true;
     };
   }, []);
-
-  const report = activeTab === "Platform" ? platform : PROCUREMENT_DATA;
 
   const exportReport = () => {
     if (!report) return;
@@ -91,7 +51,7 @@ const AdminReports = () => {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${activeTab.toLowerCase()}-report.csv`;
+    link.download = "platform-report.csv";
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -99,10 +59,10 @@ const AdminReports = () => {
   };
 
   const renderReport = () => {
-    if (activeTab === "Platform" && loading) {
+    if (loading) {
       return <p className="admin-report-breakdown-note">Loading report...</p>;
     }
-    if (activeTab === "Platform" && error) {
+    if (error) {
       return <p style={{ color: "#c62828" }}>{error}</p>;
     }
     if (!report) return null;
@@ -111,13 +71,7 @@ const AdminReports = () => {
 
     return (
       <>
-        {activeTab === "Procurement" && (
-          <p className="admin-report-breakdown-note">
-            Sample data. Procurement is not connected to the database yet.
-          </p>
-        )}
-
-        <section className="admin-reports-metrics" aria-label={`${activeTab} key metrics`}>
+        <section className="admin-reports-metrics" aria-label="Platform key metrics">
           {report.metrics.map((metric) => (
             <article className="admin-report-metric-card" key={metric.label}>
               <span>{metric.label}</span>
@@ -205,21 +159,6 @@ const AdminReports = () => {
           <h1>Reports</h1>
           <AdminUserMenu />
         </header>
-
-        <div className="admin-reports-tabs" role="tablist" aria-label="Report type">
-          {TABS.map((tab) => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab}
-              key={tab}
-              className={activeTab === tab ? "active" : ""}
-              onClick={() => setActiveTab(tab)}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
 
         {renderReport()}
       </main>

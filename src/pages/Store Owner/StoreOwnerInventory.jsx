@@ -53,6 +53,7 @@ const loadInventory = async (storeId, token) => {
     return {
       id: p.ProductID,
       product: p.Name,
+      category: p.Category || "", // used by Stock in to match suppliers
       onHand,
       reorderLevel: reorder,
       lastMovement: p.LastMovementDate
@@ -73,6 +74,19 @@ const loadInventory = async (storeId, token) => {
   };
 };
 
+// Fetches the approved suppliers (with the categories they supply) for the Stock in popup.
+// Like loadInventory, it never sets state, it only returns data.
+const loadSuppliers = async (token) => {
+  const response = await fetch("http://localhost:5000/api/inventory/suppliers", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Failed to load suppliers");
+
+  return Array.isArray(data) ? data : [];
+};
+
 const StoreOwnerInventory = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -85,6 +99,8 @@ const StoreOwnerInventory = () => {
     outOfStock: 0,
     lastStockCount: "N/A",
   });
+  const [suppliers, setSuppliers] = useState([]);
+  const [suppliersError, setSuppliersError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -123,6 +139,25 @@ const StoreOwnerInventory = () => {
       cancelled = true;
     };
   }, [storeId, token, applyInventory]);
+
+  // --- 1b. LOAD APPROVED SUPPLIERS FOR THE STOCK IN POPUP ---
+  useEffect(() => {
+    let cancelled = false;
+
+    loadSuppliers(token)
+      .then((list) => {
+        if (cancelled) return;
+        setSuppliers(list);
+        setSuppliersError("");
+      })
+      .catch((err) => {
+        if (!cancelled) setSuppliersError(err.message);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   // Reload after a stock movement (runs from a button click, not from an effect)
   const refreshInventory = useCallback(async () => {
@@ -168,7 +203,6 @@ const StoreOwnerInventory = () => {
 
   return (
     <div className="so-layout">
-      {/* FIX: render the sidebar exactly once (removed the duplicate + comment block) */}
       <StoreOwnerSidebar notificationCount={summary.lowStockProducts} />
 
       <main className="so-main">
@@ -259,6 +293,8 @@ const StoreOwnerInventory = () => {
       {openPopup === "in" && (
         <StockInPopup
           products={stockItems}
+          suppliers={suppliers}
+          suppliersError={suppliersError}
           onClose={closePopup}
           onSave={({ productId, quantity, unitCost, supplier }) =>
             handleSaveMovement({
