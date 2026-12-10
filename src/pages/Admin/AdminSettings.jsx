@@ -1,6 +1,8 @@
+// src/pages/Admin/AdminSettings.jsx
 import { useEffect, useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminSettings.css";
 
 const API_URL = "http://localhost:5000/api/admin";
@@ -13,6 +15,9 @@ const authHeaders = () => ({
 });
 
 const AdminSettings = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
+
   const [preferences, setPreferences] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -40,16 +45,27 @@ const AdminSettings = () => {
   }, []);
 
   const togglePreference = (eventKey, channel) => {
-    setPreferences((current) => current.map((preference) => (
-      preference.key === eventKey
-        ? { ...preference, [channel]: !preference[channel] }
-        : preference
-    )));
+    setPreferences((current) =>
+      current.map((preference) =>
+        preference.key === eventKey
+          ? { ...preference, [channel]: !preference[channel] }
+          : preference
+      )
+    );
     setFeedback("");
     setSaveError("");
   };
 
   const savePreferences = async () => {
+    // CHANGED: confirm before saving (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save notification preferences?",
+      question: "Are you sure you want to save these notification preferences?",
+      confirmLabel: "Save preferences",
+    });
+    if (!confirmed) return;
+
     setSaving(true);
     setSaveError("");
     setFeedback("");

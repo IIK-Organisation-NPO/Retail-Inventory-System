@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import {
   acceptProcurementQuote,
@@ -32,6 +33,9 @@ const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => 
 );
 
 const StoreOwnerProcument = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
+
   const storeId = getActiveStoreId();
 
   const [requests, setRequests] = useState([]);
@@ -162,8 +166,22 @@ const StoreOwnerProcument = () => {
     }
   };
 
-  const declineQuote = () => {
+  const declineQuote = async () => {
     if (!selectedQuote) return;
+
+    // CHANGED: confirm before declining (from origin/kgotso). Declining is
+    // irreversible, so a guard here is meaningful.
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Decline supplier quote?",
+      question: `Are you sure you want to decline the quote from ${selectedQuote.supplier}?`,
+      confirmLabel: "Decline quote",
+    });
+    if (!confirmed) return;
+
+    // KEPT: hide the quote locally (from HEAD). origin/kgotso's approach of
+    // mutating the quote's status doesn't persist and duplicates the same
+    // "don't show this quote again" intent.
     setDeclinedIds((current) => [...current, selectedQuote.id]);
     setSelectedQuote(null);
   };

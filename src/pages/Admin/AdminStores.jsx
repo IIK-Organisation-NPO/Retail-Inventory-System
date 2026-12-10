@@ -1,3 +1,4 @@
+// src/pages/Admin/AdminStores.jsx
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";

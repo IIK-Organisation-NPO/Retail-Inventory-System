@@ -1,5 +1,6 @@
 // src/components/Staff/Staff_Sidebar.jsx
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink } from "react-router-dom";
+import SidebarActions from "../common/SidebarActions";
 import "../../Style/Staff/Staff_Sidebar.css";
 
 // Navigation items for the Store Staff area
@@ -11,20 +12,12 @@ const NAV_ITEMS = [
   { label: "Alerts", to: "/staff/alerts", showBadge: true },
 ];
 
+// Keys this role must clear on sign-out. Staff sessions also hold an
+// `activeStoreId`, which must NOT survive logout (otherwise the next
+// session on this device inherits the previous store).
+const LOGOUT_KEYS = ["token", "role", "userName", "activeStoreId"];
+
 const Staff_Sidebar = ({ alertCount = 0 }) => {
-  const navigate = useNavigate();
-
-  const handleLogout = () => {
-    // Clear all authentication data
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("activeStoreId");
-    
-    // Redirect to the login page
-    navigate("/login/store-owner-staff");
-  };
-
   return (
     <aside className="st-sidebar">
       {/* Brand */}
@@ -52,27 +45,10 @@ const Staff_Sidebar = ({ alertCount = 0 }) => {
         ))}
       </nav>
 
-      {/* Logout Section (Pinned to the bottom) */}
-      <div style={{ marginTop: 'auto', padding: '20px', borderTop: '1px solid #eee' }}>
-        <button 
-          onClick={handleLogout}
-          style={{ 
-            width: '100%', 
-            padding: '10px', 
-            backgroundColor: 'transparent', 
-            color: '#cc0000', 
-            border: '1px solid #cc0000', 
-            borderRadius: '5px', 
-            cursor: 'pointer',
-            fontWeight: 'bold',
-            transition: 'background-color 0.2s'
-          }}
-          onMouseOver={(e) => e.target.style.backgroundColor = '#ffebee'}
-          onMouseOut={(e) => e.target.style.backgroundColor = 'transparent'}
-        >
-          Sign Out
-        </button>
-      </div>
+      <SidebarActions
+        signInPath="/login/store-owner-staff"
+        extraKeys={LOGOUT_KEYS}
+      />
     </aside>
   );
 };

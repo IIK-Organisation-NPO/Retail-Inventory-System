@@ -1,7 +1,9 @@
+// src/pages/Admin/AdminProfile.jsx
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminProfile.css";
 
 const API_URL = "http://localhost:5000/api/admin";
@@ -28,6 +30,8 @@ const EMPTY_PASSWORDS = { currentPassword: "", newPassword: "", confirmPassword:
 
 const AdminProfile = () => {
   const navigate = useNavigate();
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
 
   const [profile, setProfile] = useState(null);
   const [draft, setDraft] = useState({ email: "", mobile: "" });
@@ -91,6 +95,15 @@ const AdminProfile = () => {
     setFeedback("");
     if (Object.keys(errors).length > 0) return;
 
+    // CHANGED: confirm before saving (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save profile changes?",
+      question: "Are you sure you want to save these profile changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
+
     setSaving(true);
     try {
       const res = await fetch(`${API_URL}/profile`, {
@@ -123,8 +136,18 @@ const AdminProfile = () => {
     }
   };
 
-  const cancelChanges = () => {
+  // CHANGED: confirm before discarding changes (from origin/kgotso).
+  const cancelChanges = async () => {
     if (!profile) return;
+
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard profile changes?",
+      question: "Are you sure you want to discard your unsaved profile changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (!confirmed) return;
+
     setDraft({ email: profile.email, mobile: profile.mobile });
     setFieldErrors({});
     setFormError("");
@@ -268,7 +291,7 @@ const AdminProfile = () => {
               <button type="submit" className="admin-profile-save" disabled={saving}>
                 {saving ? "Saving..." : "Save changes"}
               </button>
-              <button type="button" className="admin-profile-cancel" onClick={cancelChanges}>
+              <button type="button" className="admin-profile-cancel" onClick={cancelChanges} disabled={saving}>
                 Cancel
               </button>
             </div>

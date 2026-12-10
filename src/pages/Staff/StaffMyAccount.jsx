@@ -1,14 +1,16 @@
 // src/pages/Staff/StaffMyAccount.jsx
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import "../../Style/Staff/StaffMyAccount.css";
 
 const StaffMyAccount = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
-  
+
   // Data State
   const [profile, setProfile] = useState({ name: "", surname: "", mobile: "", role: "Cashier" });
   const [storeName, setStoreName] = useState("My Store");
@@ -40,7 +42,7 @@ const StaffMyAccount = () => {
         // Fetch Staff Profile
         const res = await fetch("http://localhost:5000/api/staff/profile", { headers });
         const data = await res.json();
-        
+
         if (res.ok) {
           setProfile({
             name: data.Name,
@@ -58,7 +60,7 @@ const StaffMyAccount = () => {
           if (currentStore) setStoreName(currentStore.StoreName);
         }
 
-      } catch (err) {
+      } catch{
         setError("Failed to load profile details.");
       } finally {
         setLoading(false);
@@ -80,9 +82,19 @@ const StaffMyAccount = () => {
   // --- 2. SAVE PROFILE TO BACKEND ---
   const handleSave = async (event) => {
     event.preventDefault();
-    setSaving(true);
     setError("");
     setSaved(false);
+
+    // CHANGED: confirm before hitting the API (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save account changes?",
+      question: "Are you sure you want to save your personal details?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
+
+    setSaving(true);
 
     try {
       const response = await fetch("http://localhost:5000/api/staff/profile", {
@@ -173,7 +185,7 @@ const StaffMyAccount = () => {
 
             <form className="staff-account-form" onSubmit={handleSave}>
               <h3>Personal details</h3>
-              
+
               {error && <p style={{ color: 'red', marginBottom: '10px' }}>{error}</p>}
 
               <div className="staff-account-name-fields">

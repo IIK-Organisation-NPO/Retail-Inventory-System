@@ -1,6 +1,8 @@
+// src/components/Supplier/SupplierSidebar.jsx
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { COUNTS_EVENT } from "../../utils/supplierCounts";
+import SidebarActions from "../common/SidebarActions";
 import "../../Style/components/Supplier/SupplierSidebar.css";
 
 // ---- MATCH THESE TWO LINES TO SupplierNotifications.jsx ----
@@ -37,6 +39,9 @@ const NAV_ITEMS = [
 const STATUS_KEY = "supplierApprovalStatus";
 const STATUS_EVENT = "supplier-status-changed";
 const REFRESH_MS = 60000; // pick up new notifications and requests every minute
+
+// CHANGED: supplier-specific keys that must be cleared on sign-out.
+const LOGOUT_EXTRA_KEYS = ["supplierApprovalStatus"];
 
 const readStatus = () => localStorage.getItem(STATUS_KEY);
 
@@ -136,6 +141,11 @@ const SupplierSidebar = () => {
           )
         )}
       </nav>
+
+      <SidebarActions
+        signInPath="/login/supplier"
+        extraKeys={LOGOUT_EXTRA_KEYS}
+      />
     </aside>
   );
 };

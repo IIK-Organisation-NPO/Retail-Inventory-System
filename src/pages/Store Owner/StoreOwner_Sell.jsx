@@ -5,10 +5,12 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
 const StoreOwner_Sell = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
 
   // The active store always comes from the store switcher (saved in localStorage)
@@ -198,6 +200,16 @@ const StoreOwner_Sell = () => {
       return;
     }
 
+    // CHANGED: confirm before completing (from origin/kgotso). Placed after
+    // validation so the user isn't asked to confirm an incomplete sale.
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Complete sale?",
+      question: `Are you sure you want to complete this sale for ${formatRand(total)}${storeName ? ` at ${storeName}` : ""}?`,
+      confirmLabel: "Complete sale",
+    });
+    if (!confirmed) return;
+
     // The backend validator accepts one value:
     // any cash tendered → record as "Cash"; otherwise "Card".
     const paymentLabel = cashPaid > 0 ? "Cash" : "Card";
@@ -269,7 +281,15 @@ const StoreOwner_Sell = () => {
     }
   };
 
-  const clearSale = () => {
+  const clearSale = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Clear current sale?",
+      question: "Are you sure you want to remove all items and payment details from this sale?",
+      confirmLabel: "Clear sale",
+    });
+    if (!confirmed) return;
+
     setCart([]);
     resetTender();
     setError("");

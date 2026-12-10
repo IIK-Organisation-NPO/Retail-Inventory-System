@@ -2,6 +2,7 @@
 // Popups for the supplier Orders page: Confirm order, Can't supply, and order Details
 import { useState } from "react";
 import { PopupShell } from "../Store Owner/StoreOwner_StockIn_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import formatOrderDate from "../../utils/formatOrderDate";
 import "../../Style/components/Supplier/SupplierOrderPopups.css";
@@ -110,16 +111,33 @@ export const SupplierConfirmOrderPopup = ({ order, onClose, onConfirm, onCantSup
 
 /* Popup 2: Can't supply this order */
 export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Discard decline details?",
+    question: "Are you sure you want to discard the reason and note for this order?",
+  });
+  const requestCancel = useConfirmedClose(onCancel, {
+    title: "Discard decline details?",
+    question: "Are you sure you want to discard the reason and return to the order?",
+  });
   const [reason, setReason] = useState(CANT_SUPPLY_REASONS[0]);
   const [note, setNote] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Decline order?",
+      question: "Are you sure you want to tell the stores you cannot supply this order?",
+      confirmLabel: "Decline order",
+    });
+    if (!confirmed) return;
+
     onDecline({ reason, note: note.trim() });
   };
 
   return (
-    <PopupShell title="Can't supply this order" onClose={onClose}>
+    <PopupShell title="Can't supply this order" onClose={requestClose}>
       <form className="sop" onSubmit={handleSubmit}>
         <p className="sop-intro">Choose why you can&apos;t supply this order.</p>
 
@@ -156,7 +174,7 @@ export const SupplierCantSupplyPopup = ({ onClose, onCancel, onDecline }) => {
           <button type="submit" className="sop-button sop-button-danger">
             Decline order
           </button>
-          <button type="button" className="sop-button sop-button-outline" onClick={onCancel}>
+          <button type="button" className="sop-button sop-button-outline" onClick={requestCancel}>
             Cancel
           </button>
         </div>

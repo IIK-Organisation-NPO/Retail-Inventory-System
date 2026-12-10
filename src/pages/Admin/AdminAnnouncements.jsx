@@ -1,6 +1,8 @@
+// src/pages/Admin/AdminAnnouncements.jsx
 import { useEffect, useState } from "react";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation, useConfirmedClose } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminAnnouncements.css";
 
 const API_URL = "http://localhost:5000/api";
@@ -76,6 +78,9 @@ const sentMessage = (data) => {
 };
 
 const AdminAnnouncements = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso, used only
+  // for the "send announcement?" dialog.
+  const confirm = useConfirmation();
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -116,6 +121,13 @@ const AdminAnnouncements = () => {
     setErrors({});
   };
 
+  // CHANGED: requestClose asks before discarding a draft (from origin/kgotso).
+  // It wraps closeModal, so the modal stays open until the user confirms.
+  const requestClose = useConfirmedClose(closeModal, {
+    title: "Discard announcement?",
+    question: "Are you sure you want to discard this announcement draft?",
+  });
+
   const validate = () => {
     const found = {};
     if (!form.title.trim()) found.title = "Enter a title.";
@@ -138,6 +150,15 @@ const AdminAnnouncements = () => {
       setErrors(found);
       return;
     }
+
+    // CHANGED: confirm before hitting the API (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Send announcement?",
+      question: `Are you sure you want to send "${form.title.trim()}" to ${form.audience.toLowerCase()}?`,
+      confirmLabel: "Send announcement",
+    });
+    if (!confirmed) return;
 
     try {
       setSending(true);
@@ -257,7 +278,7 @@ const AdminAnnouncements = () => {
         <div
           className="admin-announcements-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeModal();
+            if (event.target === event.currentTarget) requestClose();
           }}
         >
           <form
@@ -274,7 +295,7 @@ const AdminAnnouncements = () => {
                 type="button"
                 className="admin-announcements-close"
                 aria-label="Close"
-                onClick={closeModal}
+                onClick={requestClose}
               >
                 ×
               </button>
@@ -337,7 +358,7 @@ const AdminAnnouncements = () => {
               <button type="submit" className="admin-announcements-send" disabled={sending}>
                 {sending ? "Sending..." : "Send announcement"}
               </button>
-              <button type="button" className="admin-announcements-cancel" onClick={closeModal}>
+              <button type="button" className="admin-announcements-cancel" onClick={requestClose} disabled={sending}>
                 Cancel
               </button>
             </div>

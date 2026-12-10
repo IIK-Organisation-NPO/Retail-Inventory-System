@@ -6,11 +6,15 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import { STAFF_STORE } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 
 const StaffSell = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
+
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
   const [query, setQuery] = useState("");
@@ -177,6 +181,15 @@ const StaffSell = () => {
       return;
     }
 
+    // CHANGED: confirm before completing (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Complete sale?",
+      question: `Are you sure you want to complete this sale for ${formatRand(total)}?`,
+      confirmLabel: "Complete sale",
+    });
+    if (!confirmed) return;
+
     // Single value the backend validator accepts.
     // Any cash tendered → record as "Cash"; otherwise "Card".
     const paymentLabel = cashPaid > 0 ? "Cash" : "Card";
@@ -250,7 +263,15 @@ const StaffSell = () => {
     }
   };
 
-  const clearSale = () => {
+  const clearSale = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Clear current sale?",
+      question: "Are you sure you want to remove all items and payment details from this sale?",
+      confirmLabel: "Clear sale",
+    });
+    if (!confirmed) return;
+
     setCart([]);
     resetTender();
     setError("");

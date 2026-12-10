@@ -2,6 +2,7 @@
 // Popups for the supplier Company profile page: Add / Edit depot, Delete depot, Add delivery area
 import { useState } from "react";
 import { PopupShell } from "../Store Owner/StoreOwner_StockIn_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import "../../Style/components/Supplier/SupplierDepotPopups.css";
 
 const EMPTY_DEPOT = { name: "", address: "", municipality: "", contact: "" };
@@ -22,6 +23,13 @@ const validateDepot = (depot) => {
 /* Popup: Add depot (or Edit depot when `depot` is passed in) */
 export const SupplierDepotFormPopup = ({ depot, onClose, onSave }) => {
   const isEditing = Boolean(depot);
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Discard depot changes?",
+    question: isEditing
+      ? "Are you sure you want to discard your unsaved depot changes?"
+      : "Are you sure you want to cancel adding this depot?",
+  });
   const [values, setValues] = useState(depot ?? EMPTY_DEPOT);
   const [errors, setErrors] = useState({});
 
@@ -30,11 +38,21 @@ export const SupplierDepotFormPopup = ({ depot, onClose, onSave }) => {
     setErrors((current) => ({ ...current, [field]: undefined }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const nextErrors = validateDepot(values);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+
+    const confirmed = await confirm({
+      variant: "primary",
+      title: isEditing ? "Save depot changes?" : "Add depot?",
+      question: isEditing
+        ? `Are you sure you want to save changes to ${values.name.trim()}?`
+        : `Are you sure you want to add ${values.name.trim()} as a depot?`,
+      confirmLabel: isEditing ? "Save changes" : "Add depot",
+    });
+    if (!confirmed) return;
 
     onSave({
       ...values,
@@ -53,7 +71,7 @@ export const SupplierDepotFormPopup = ({ depot, onClose, onSave }) => {
   ];
 
   return (
-    <PopupShell title={isEditing ? "Edit depot" : "Add depot"} onClose={onClose}>
+    <PopupShell title={isEditing ? "Edit depot" : "Add depot"} onClose={requestClose}>
       <form className="sdp" onSubmit={handleSubmit} noValidate>
         <p className="sdp-intro">Where your goods are sent from. This helps work out delivery distance.</p>
 
@@ -82,7 +100,7 @@ export const SupplierDepotFormPopup = ({ depot, onClose, onSave }) => {
           <button type="submit" className="sdp-button sdp-button-primary">
             {isEditing ? "Save changes" : "Add depot"}
           </button>
-          <button type="button" className="sdp-button sdp-button-outline" onClick={onClose}>
+          <button type="button" className="sdp-button sdp-button-outline" onClick={requestClose}>
             Cancel
           </button>
         </div>
@@ -134,10 +152,15 @@ export const SupplierRemoveAreaPopup = ({ area, onClose, onRemove }) => (
 
 /* Popup: Add delivery area */
 export const SupplierAddAreaPopup = ({ existingAreas, onClose, onAdd }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Discard delivery area?",
+    question: "Are you sure you want to cancel adding this delivery area?",
+  });
   const [area, setArea] = useState("");
   const [error, setError] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const trimmed = area.trim();
     if (!trimmed) {
@@ -148,11 +171,19 @@ export const SupplierAddAreaPopup = ({ existingAreas, onClose, onAdd }) => {
       setError(`${trimmed} is already one of your delivery areas.`);
       return;
     }
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Add delivery area?",
+      question: `Are you sure you want to add ${trimmed} as a delivery area?`,
+      confirmLabel: "Add area",
+    });
+    if (!confirmed) return;
+
     onAdd(trimmed);
   };
 
   return (
-    <PopupShell title="Add delivery area" onClose={onClose}>
+    <PopupShell title="Add delivery area" onClose={requestClose}>
       <form className="sdp" onSubmit={handleSubmit} noValidate>
         <p className="sdp-intro">You see demand requests only in your delivery areas.</p>
 
@@ -177,7 +208,7 @@ export const SupplierAddAreaPopup = ({ existingAreas, onClose, onAdd }) => {
 
         <div className="sdp-actions">
           <button type="submit" className="sdp-button sdp-button-primary">Add area</button>
-          <button type="button" className="sdp-button sdp-button-outline" onClick={onClose}>
+          <button type="button" className="sdp-button sdp-button-outline" onClick={requestClose}>
             Cancel
           </button>
         </div>

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import {
   SupplierDepotFormPopup,
   SupplierDeleteDepotPopup,
@@ -103,6 +104,8 @@ const isValidSAPhone = (phone) => {
 };
 
 const Supplier_CompanyProfile = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const [savedProfile, setSavedProfile] = useState(EMPTY_PROFILE);
   const [profile, setProfile] = useState(EMPTY_PROFILE);
@@ -236,6 +239,16 @@ const Supplier_CompanyProfile = () => {
       return;
     }
 
+    // CHANGED: confirm before saving (from origin/kgotso). Placed after
+    // validation so an invalid form never prompts.
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save company profile?",
+      question: "Are you sure you want to save these company profile changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
+
     setSaving(true);
 
     try {
@@ -327,7 +340,15 @@ const Supplier_CompanyProfile = () => {
     }
   };
 
-  const handleCancel = () => {
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard company changes?",
+      question: "Are you sure you want to discard your unsaved company profile changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (!confirmed) return;
+
     setProfile(savedProfile);
     setErrors({});
     setSavedMessage("");

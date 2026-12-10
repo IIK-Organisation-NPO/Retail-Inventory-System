@@ -6,6 +6,7 @@ import { Navigate, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 // Styles
 import "../../Style/Store Owner/ReviewStore.css";
@@ -20,6 +21,7 @@ const readDraft = (key) => {
 };
 
 const ReviewStore = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
 
   // Drafts saved by the earlier steps, read once when the page first loads
@@ -59,6 +61,16 @@ const ReviewStore = () => {
     }
     setCheckErrors({});
 
+    // CHANGED: confirm before submitting (from origin/kgotso). Placed
+    // after validation so the user isn't asked to confirm an invalid form.
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Submit store application?",
+      question: "Are you sure you want to submit this store application for review?",
+      confirmLabel: "Submit application",
+    });
+    if (!confirmed) return;
+
     setLoading(true);
 
     const token = localStorage.getItem("token");
@@ -81,7 +93,7 @@ const ReviewStore = () => {
         }),
       });
 
-      // --- FIX: Handle HTML errors gracefully ---
+      // --- Handle HTML errors gracefully ---
       const contentType = response.headers.get("content-type");
       let data = {};
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/components/Supplier/SupplierDashboard.css";
 import "../../Style/components/Supplier/SupplierSettings.css";
 
@@ -13,6 +14,7 @@ const INITIAL_PREFERENCES = [
 ];
 
 const SupplierSettings = () => {
+  const confirm = useConfirmation();
   const [preferences, setPreferences] = useState(INITIAL_PREFERENCES);
   const [feedback, setFeedback] = useState("");
 
@@ -23,6 +25,16 @@ const SupplierSettings = () => {
         : preference
     )));
     setFeedback("");
+  };
+
+  const savePreferences = async () => {
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save notification preferences?",
+      question: "Are you sure you want to save these notification preferences?",
+      confirmLabel: "Save preferences",
+    });
+    if (confirmed) setFeedback("Preferences saved for this session.");
   };
 
   return (
@@ -97,7 +109,7 @@ const SupplierSettings = () => {
             <button
               type="button"
               className="supplier-settings-save"
-              onClick={() => setFeedback("Preferences saved for this session.")}
+              onClick={savePreferences}
             >
               Save preferences
             </button>

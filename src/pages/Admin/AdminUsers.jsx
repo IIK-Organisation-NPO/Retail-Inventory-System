@@ -1,7 +1,9 @@
+// src/pages/Admin/AdminUsers.jsx
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminUsers.css";
 
@@ -51,6 +53,9 @@ const request = async (path, options = {}) => {
 const errorStyle = { color: "#c62828", margin: "8px 0" };
 
 const AdminUsers = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
+
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -136,6 +141,18 @@ const AdminUsers = () => {
     }
   };
 
+  // CHANGED: confirm before enabling (from origin/kgotso). Used by both the
+  // detail page and the list row so the behaviour is the same.
+  const confirmEnableUser = async (user) => {
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Enable user?",
+      question: `Are you sure you want to enable ${user.name}? They will be able to sign in again.`,
+      confirmLabel: "Enable user",
+    });
+    if (confirmed) await updateUserStatus(user.id, "Active");
+  };
+
   const renderContent = () => {
     if (loading) {
       return (
@@ -174,7 +191,7 @@ const AdminUsers = () => {
             saving={saving}
             onBack={returnToList}
             onDisable={() => openDisableModal(selectedUser.id)}
-            onEnable={() => updateUserStatus(selectedUser.id, "Active")}
+            onEnable={() => confirmEnableUser(selectedUser)}
           />
         </>
       );
@@ -290,7 +307,8 @@ const AdminUsers = () => {
                             type="button"
                             className="admin-store-row-button admin-user-enable-button"
                             disabled={saving}
-                            onClick={() => updateUserStatus(user.id, "Active")}
+                            // CHANGED: same confirm flow as the detail page.
+                            onClick={() => confirmEnableUser(user)}
                           >
                             Enable
                           </button>

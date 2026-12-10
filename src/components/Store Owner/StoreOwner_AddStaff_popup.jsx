@@ -1,6 +1,7 @@
 // src/components/Store Owner/StoreOwner_AddStaff_popup.jsx
 import { useState } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_AddStaff_popup.css";
 
@@ -24,6 +25,13 @@ const isSequentialOrRepeating = (code) => {
 
 const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobileTaken, onSave, onClose }) => {
   const isEdit = Boolean(staffMember);
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: isEdit ? "Discard staff changes?" : "Cancel staff account?",
+    question: isEdit
+      ? "Are you sure you want to discard your unsaved staff member changes?"
+      : "Are you sure you want to cancel creating this staff account?",
+  });
 
   const [form, setForm] = useState(() => ({
     name: staffMember?.name ?? "",
@@ -35,11 +43,11 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     disabilityType: staffMember?.disabilityType ?? "",
     role: staffMember?.role ?? STAFF_ROLES[0],
     // REMOVED stores[0]?.id so it forces the user to select a store
-    storeId: staffMember?.storeId ?? defaultStoreId ?? "", 
+    storeId: staffMember?.storeId ?? defaultStoreId ?? "",
     code: "",
     confirmCode: "",
   }));
-  
+
   // State for validation errors
   const [validationErrors, setValidationErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -49,7 +57,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
       ? digitsOnly(e.target.value).slice(0, CODE_LENGTH)
       : e.target.value;
     setForm((current) => ({ ...current, [field]: value }));
-    
+
     // Clear the specific error as the user types
     if (validationErrors[field]) {
       setValidationErrors((prev) => ({ ...prev, [field]: "" }));
@@ -69,11 +77,11 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     if (!form.name.trim()) {
       errors.name = "Please enter a name";
     }
-    
+
     if (!form.surname.trim()) {
       errors.surname = "Please enter a surname";
     }
-    
+
     if (!form.email.trim() && !isEdit) {
       errors.email = "Please enter an email";
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
@@ -112,7 +120,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
       } else if (isSequentialOrRepeating(form.code)) {
         errors.code = "Can not proceed ascending/descending order or (e.g. 6 same number (111111)";
       }
-      
+
       if (!form.confirmCode) {
         errors.confirmCode = "Please confirm a user code";
       } else if (form.code !== form.confirmCode) {
@@ -125,7 +133,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+
     const errors = validate();
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
@@ -133,10 +141,24 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     }
 
     setValidationErrors({});
+
+    // CHANGED: confirm before hitting the API (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: isEdit ? "Save staff changes?" : "Create staff account?",
+      question: isEdit
+        ? `Are you sure you want to save changes for ${form.name.trim()} ${form.surname.trim()}?`
+        : `Are you sure you want to create an account for ${form.name.trim()} ${form.surname.trim()}?`,
+      confirmLabel: isEdit ? "Save changes" : "Create account",
+    });
+    if (!confirmed) return;
+
     setIsSubmitting(true);
 
     try {
-      // Wait for the parent component to finish the API call
+      // Wait for the parent component to finish the API call.
+      // NOTE: the user code is sent to the server, which stores it securely
+      // (hashed). It is never persisted in the browser.
       await onSave({
         ...(staffMember ?? {}),
         name: form.name.trim(),
@@ -150,7 +172,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
         storeId: form.storeId,
         code: form.code,
       });
-      
+
       onClose(); // Close the modal only if the API call was successful
     } catch (err) {
       // Catch backend errors and place them under the correct field
@@ -171,9 +193,9 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
   };
 
   return (
-    <PopupShell title={isEdit ? "Edit staff member" : "Add staff member"} onClose={onClose}>
+    <PopupShell title={isEdit ? "Edit staff member" : "Add staff member"} onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
-        
+
         {/* General Error Banner */}
         {validationErrors.general && (
           <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px', fontSize: '14px' }}>
@@ -304,7 +326,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
           />
           {validationErrors.code && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.code}</span>}
         </div>
-        
+
         <div className="sp-field">
           <label htmlFor="staff-confirm-code">Confirm user code</label>
           <input
@@ -324,7 +346,9 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
           <button type="submit" className="sp-btn sp-btn-primary" disabled={isSubmitting}>
             {isSubmitting ? "Saving..." : isEdit ? "Save changes" : "Create account"}
           </button>
-          <button type="button" className="sp-btn sp-btn-outline" onClick={onClose} disabled={isSubmitting}>Cancel</button>
+          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose} disabled={isSubmitting}>
+            Cancel
+          </button>
         </div>
       </form>
     </PopupShell>

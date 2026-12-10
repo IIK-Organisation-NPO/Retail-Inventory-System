@@ -1,5 +1,7 @@
+// src/components/Store Owner/StoreOwnerProcurementRequestPopup.jsx
 import { useEffect, useState } from "react";
 import { fetchProcurementProducts } from "../../data/storeOwnerProcurement";
+import StoreOwner_ConfirmModal from "./StoreOwner_ConfirmModal";
 
 const MAX_QUANTITY = 10000;
 
@@ -30,6 +32,8 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   const [productsError, setProductsError] = useState("");
   const [productId, setProductId] = useState("");
   const [quantity, setQuantity] = useState("");
+  // CHANGED: single source of truth for the confirm modal (from origin/kgotso).
+  const [confirmation, setConfirmation] = useState(null); // null | "cancel" | "save"
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -44,18 +48,39 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
 
   const selectedProduct = products.find((product) => String(product.id) === String(productId));
 
-  const clearError = (field) => setFieldErrors((current) => ({ ...current, [field]: undefined }));
+  const clearError = (field) =>
+    setFieldErrors((current) => ({ ...current, [field]: undefined }));
 
-  const submitRequest = async (event) => {
+  // CHANGED: opening the confirm dialog replaces the raw onClose
+  // (from origin/kgotso).
+  const requestClose = () => setConfirmation("cancel");
+
+  const confirmCancel = () => {
+    setConfirmation(null);
+    onClose();
+  };
+
+  const closeConfirmation = () => setConfirmation(null);
+
+  // Step 1: validate, then show the confirm dialog. The actual API call
+  // happens in confirmSave so the user has a chance to back out.
+  const submitRequest = (event) => {
     event.preventDefault();
     if (saving) return;
-    setSubmitError("");
 
+    setSubmitError("");
     const found = validate(productId, quantity);
     setFieldErrors(found);
     if (Object.keys(found).length > 0) return;
 
+    setConfirmation("save");
+  };
+
+  // Step 2: user confirmed — hit the API.
+  const confirmSave = async () => {
+    setConfirmation(null);
     setSaving(true);
+
     try {
       await onSave({ productId: Number(productId), quantity: Number(quantity) });
       onClose();
@@ -72,7 +97,9 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
     <div
       className="procurement-modal-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        // Don't let a backdrop click close mid-submit or while the
+        // confirm dialog is open.
+        if (event.target === event.currentTarget && !saving && !confirmation) requestClose();
       }}
     >
       <section
@@ -83,7 +110,9 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       >
         <div className="procurement-modal-heading">
           <h2 id="new-procurement-title">New procurement request</h2>
-          <button type="button" className="procurement-close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="procurement-close" aria-label="Close" onClick={requestClose}>
+            ×
+          </button>
         </div>
         <form onSubmit={submitRequest} className="procurement-form" noValidate>
           <label>
@@ -129,10 +158,34 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
             <button type="submit" className="so-btn so-btn-primary" disabled={saving}>
               {saving ? "Submitting..." : "Submit request"}
             </button>
-            <button type="button" className="so-btn so-btn-outline" onClick={onClose}>Cancel</button>
+            <button type="button" className="so-btn so-btn-outline" onClick={requestClose} disabled={saving}>
+              Cancel
+            </button>
           </div>
         </form>
       </section>
+      {confirmation === "cancel" && (
+        <StoreOwner_ConfirmModal
+          variant="danger"
+          title="Discard request?"
+          question="Are you sure you want to cancel this procurement request? Any information entered will be lost."
+          confirmLabel="Yes, discard"
+          cancelLabel="Keep editing"
+          onConfirm={confirmCancel}
+          onCancel={closeConfirmation}
+        />
+      )}
+      {confirmation === "save" && (
+        <StoreOwner_ConfirmModal
+          variant="primary"
+          title="Submit request?"
+          question={`Are you sure you want to submit a request for ${selectedProduct?.name ?? "this product"}?`}
+          confirmLabel="Yes, submit"
+          cancelLabel="Keep editing"
+          onConfirm={confirmSave}
+          onCancel={closeConfirmation}
+        />
+      )}
     </div>
   );
 };

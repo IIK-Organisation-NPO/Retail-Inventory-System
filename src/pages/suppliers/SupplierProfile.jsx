@@ -7,6 +7,7 @@
 // show the server's message inline and keep the page usable.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import PasswordInput from "../../components/common/PasswordInput";
@@ -203,6 +204,9 @@ const SupplierChangePasswordPopup = ({ onSave, onClose }) => {
 
 // ---------- Main page ----------
 const SupplierProfile = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
+
   const [supplier, setSupplier] = useState({
     name: "",
     surname: "",
@@ -305,6 +309,16 @@ const SupplierProfile = () => {
       return;
     }
 
+    // CHANGED: confirm before saving (from origin/kgotso). Placed after
+    // validation so an invalid form never prompts.
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save profile changes?",
+      question: "Are you sure you want to save these profile changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
+
     setError("");
     setIsSaving(true);
     const token = getToken();
@@ -359,7 +373,16 @@ const SupplierProfile = () => {
     }
   };
 
-  const handleCancel = () => {
+  // CHANGED: confirm before discarding (from origin/kgotso).
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard profile changes?",
+      question: "Are you sure you want to discard your unsaved profile changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (!confirmed) return;
+
     setForm({
       email: supplier.email,
       mobile: formatMobile(supplier.mobile),

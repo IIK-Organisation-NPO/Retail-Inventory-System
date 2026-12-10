@@ -1,5 +1,7 @@
+// src/pages/suppliers/SupplierDemandRequests.jsx
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import SupplierSidebar from "../../components/Supplier/SupplierSidebar";
 import SupplierUserMenu from "../../components/Supplier/SupplierUserMenu";
 import { notifyCountsChanged } from "../../utils/supplierCounts";
@@ -103,6 +105,7 @@ const formatRand = (value) => `R${Number(value).toLocaleString("en-US", {
 })}`;
 
 const SupplierDemandRequests = () => {
+  const confirm = useConfirmation();
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All categories");
   const [sortOrder, setSortOrder] = useState("Newest first");
@@ -170,6 +173,20 @@ const SupplierDemandRequests = () => {
     setShowSubmissionConfirmation(false);
   };
 
+  const requestCloseQuotation = async () => {
+    if (showSubmissionConfirmation) {
+      closeQuotationModal();
+      return;
+    }
+
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard quotation?",
+      question: "Are you sure you want to discard this quotation draft?",
+    });
+    if (confirmed) closeQuotationModal();
+  };
+
   const returnToRequests = () => {
     closeQuotationModal();
     setSearchParams({}, { replace: true });
@@ -182,6 +199,17 @@ const SupplierDemandRequests = () => {
     const found = validateQuote(quoteForm, selectedRequest.units);
     setFieldErrors(found);
     if (Object.keys(found).length > 0) return;
+
+    // CHANGED: confirm before submitting (from origin/kgotso). Placed after
+    // validation so an invalid form never prompts.
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Submit quotation?",
+      question: `Are you sure you want to submit your quotation for ${selectedRequest.product}?`,
+      confirmLabel: "Submit quotation",
+    });
+    if (!confirmed) return;
+
     setSubmitting(true);
     try {
       // Only send collection details when collection is ticked
@@ -232,7 +260,11 @@ const SupplierDemandRequests = () => {
 
       <main className="supplier-demand-main">
         <header className="supplier-demand-header">
-          <h1>{selectedRequest ? selectedRequest.product : "Demand requests"}</h1>
+          <h1>
+            {selectedRequest
+              ? selectedRequest.products ? "Request list" : selectedRequest.product
+              : "Demand requests"}
+          </h1>
           <div className="supplier-demand-account">
             <Link
               to="/supplier/company-profile"
@@ -329,9 +361,9 @@ const SupplierDemandRequests = () => {
                   </>
                 ) : (
                   <>
-                    <p>You have not quoted on this request yet.</p>
+                    <p>Quote this request and submit the details once.</p>
                     <button type="button" className="supplier-demand-primary-button" onClick={openQuotationForm}>
-                      Submit quotation
+                      {selectedRequest.products ? "Quote full list" : "Submit quotation"}
                     </button>
                     <div className="supplier-quote-privacy-note">
                       Quotes from other suppliers are not shown to you.
@@ -375,7 +407,7 @@ const SupplierDemandRequests = () => {
             </div>
 
             <section className="supplier-demand-card supplier-demand-list-card">
-              <h2>Combined demand from stores</h2>
+              <h2>Open store requests</h2>
               <div className="supplier-demand-table-scroll">
                 <table className="supplier-demand-table">
                   <thead>
@@ -406,7 +438,7 @@ const SupplierDemandRequests = () => {
                           </td>
                           <td>
                             <button type="button" className="supplier-demand-text-action" onClick={() => openRequest(request)}>
-                              {hasQuote ? "View" : "View and quote"}
+                              View
                             </button>
                           </td>
                         </tr>
@@ -437,9 +469,11 @@ const SupplierDemandRequests = () => {
           >
             <header className="supplier-demand-modal-header">
               <h2 id="supplier-demand-modal-title">
-                {showSubmissionConfirmation ? "Quotation submitted" : "Submit quotation"}
+                {showSubmissionConfirmation
+                  ? "Quotation submitted"
+                  : "Submit quotation"}
               </h2>
-              <button type="button" className="supplier-demand-modal-close" onClick={closeQuotationModal} aria-label="Close">
+              <button type="button" className="supplier-demand-modal-close" onClick={requestCloseQuotation} aria-label="Close">
                 ×
               </button>
             </header>
@@ -619,7 +653,7 @@ const SupplierDemandRequests = () => {
                   <button type="submit" disabled={submitting} className="supplier-demand-primary-button">
                     {submitting ? "Submitting..." : "Submit quotation"}
                   </button>
-                  <button type="button" className="supplier-demand-secondary-button" onClick={closeQuotationModal}>
+                  <button type="button" className="supplier-demand-secondary-button" onClick={requestCloseQuotation}>
                     Cancel
                   </button>
                 </div>

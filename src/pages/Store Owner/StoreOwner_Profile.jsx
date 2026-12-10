@@ -8,6 +8,7 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ChangePassword_popup from "../../components/Store Owner/StoreOwner_ChangePassword_popup";
 import VerifyEmailModal from "../../components/common/VerifyEmailModal";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 const API = "http://localhost:5000/api";
 const API_URL = `${API}/owner`;
@@ -50,12 +51,12 @@ const getStoreInitials = (name = "") =>
     .toUpperCase();
 
 // Builds a cache-busting logo URL from the store id.
-// This function is called OUTSIDE the render body (only in event handlers
-// and initialisers), so Date.now() here never runs during render.
 const buildLogoUrl = (storeId) =>
   storeId ? `${API}/stores/${storeId}/logo?t=${Date.now()}` : "";
 
 const StoreOwner_Profile = () => {
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
   const navigate = useNavigate();
 
   const [owner, setOwner] = useState({
@@ -76,9 +77,6 @@ const StoreOwner_Profile = () => {
     () => localStorage.getItem("activeStoreName") || ""
   );
 
-  // logoPreview is either "" (no logo) or a full URL (from the DB or a local
-  // data: URI while the user has an unsaved new logo). The cache-buster in
-  // the URL is added only when the URL is built, never during render.
   const [logoPreview, setLogoPreview] = useState(() => buildLogoUrl(storeId));
   const [logoDirty, setLogoDirty] = useState(false);
   const [logoFile, setLogoFile] = useState(null);
@@ -193,7 +191,16 @@ const StoreOwner_Profile = () => {
   };
 
   // --- 3. LOGO REMOVE (also just a local draft; saving is separate) ---
-  const handleRemoveLogo = () => {
+  // CHANGED: confirm before removing (from origin/kgotso).
+  const handleRemoveLogo = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Remove store logo?",
+      question: `Are you sure you want to remove the ${storeName || "store"} logo?`,
+      confirmLabel: "Remove logo",
+    });
+    if (!confirmed) return;
+
     setLogoFile(null);
     setLogoBase64("");
     setLogoPreview("");
@@ -224,9 +231,6 @@ const StoreOwner_Profile = () => {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Failed to save logo");
 
-      // Refresh the preview from the DB. buildLogoUrl already includes a
-      // fresh Date.now() cache-buster — so this is the ONLY place a timestamp
-      // is produced, and it runs inside an async handler, not during render.
       setLogoPreview(data.hasLogo ? buildLogoUrl(storeId) : "");
       setLogoDirty(false);
       setLogoFile(null);
@@ -263,6 +267,16 @@ const StoreOwner_Profile = () => {
       setFieldErrors(problems);
       return;
     }
+
+    // CHANGED: confirm before saving (from origin/kgotso). Placed after
+    // validation so the user isn't asked to confirm an invalid form.
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save profile changes?",
+      question: "Are you sure you want to save your profile and store logo changes?",
+      confirmLabel: "Save changes",
+    });
+    if (!confirmed) return;
 
     setError("");
     setFieldErrors({});
@@ -343,7 +357,22 @@ const StoreOwner_Profile = () => {
     }
   };
 
-  const handleCancel = () => {
+  const isDirty =
+    logoDirty ||
+    form.email.trim() !== owner.email ||
+    digitsOnly(form.mobile) !== owner.mobile;
+
+  const handleCancel = async () => {
+    if (isDirty) {
+      const confirmed = await confirm({
+        variant: "danger",
+        title: "Discard profile changes?",
+        question: "Are you sure you want to discard your unsaved profile and store logo changes?",
+        confirmLabel: "Discard changes",
+      });
+      if (!confirmed) return;
+    }
+
     setForm(toForm(owner));
     setLogoDirty(false);
     setLogoFile(null);
@@ -390,11 +419,6 @@ const StoreOwner_Profile = () => {
     setToast("Your password was changed successfully.");
   }, []);
 
-  const isDirty =
-    logoDirty ||
-    form.email.trim() !== owner.email ||
-    digitsOnly(form.mobile) !== owner.mobile;
-
   if (isLoading) {
     return (
       <div className="so-layout">
@@ -407,9 +431,6 @@ const StoreOwner_Profile = () => {
   }
 
   const fullName = `${owner.name} ${owner.surname}`.trim();
-  // logoPreview is already a complete URL, so we use it directly.
-  // React's `key={logoPreview}` remounts the <img> whenever the URL changes,
-  // which flushes the browser cache for that element.
   const logoUrl = logoPreview;
 
   return (

@@ -1,17 +1,21 @@
+// src/pages/Auth/SignupStoreOwner.jsx
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "../../Style/components/auth.css";
 import Footer from "../../components/common/Footer";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
-import Logo from "../../assets/images/IIK logo.png"; 
+import Logo from "../../assets/images/IIK logo.png";
 
 const OTP_LENGTH = 6;
 const OTP_RESEND_SECONDS = 30;
 
 const SignupStoreOwner = () => {
   const navigate = useNavigate();
+  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  const confirm = useConfirmation();
 
   // --- Form State ---
   const [formData, setFormData] = useState({
@@ -40,7 +44,7 @@ const SignupStoreOwner = () => {
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(""));
   const [otpError, setOtpError] = useState("");
   const [resendSeconds, setResendSeconds] = useState(OTP_RESEND_SECONDS);
-  
+
   const emailInputRef = useRef(null);
   const otpInputRefs = useRef([]);
 
@@ -70,7 +74,7 @@ const SignupStoreOwner = () => {
     setFormData({
       ...formData,
       disability: isDisabled,
-      disabilityDescription: isDisabled ? formData.disabilityDescription : "" 
+      disabilityDescription: isDisabled ? formData.disabilityDescription : ""
     });
   };
 
@@ -141,6 +145,17 @@ const SignupStoreOwner = () => {
       return; // Stop submission if there are errors
     }
 
+    // CHANGED: confirm before creating the account (from origin/kgotso,
+    // moved to the correct place — before the registration POST, not
+    // before OTP verification).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Create store owner account?",
+      question: `Are you sure you want to create an account for ${formData.email.trim()}?`,
+      confirmLabel: "Create account",
+    });
+    if (!confirmed) return;
+
     setValidationErrors({});
     setLoading(true);
 
@@ -191,10 +206,10 @@ const SignupStoreOwner = () => {
       const response = await fetch("http://localhost:5000/api/auth/verify-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          email: formData.email, 
-          otp: otp.join(""), 
-          role: "OWNER" 
+        body: JSON.stringify({
+          email: formData.email,
+          otp: otp.join(""),
+          role: "OWNER"
         })
       });
 
@@ -262,7 +277,7 @@ const SignupStoreOwner = () => {
 
   return (
     <div className="login-page-wrapper">
-      
+
       <div className="login-content signup-content">
         {/* LEFT SIDE: HERO SECTION */}
         <div className="login-left">
@@ -302,23 +317,23 @@ const SignupStoreOwner = () => {
               <div className="form-row">
                 <div className="input-group">
                   <label>Name</label>
-                  <input 
-                    type="text" 
-                    name="name" 
-                    value={formData.name} 
-                    onChange={handleChange} 
-                    className="form-input" 
+                  <input
+                    type="text"
+                    name="name"
+                    value={formData.name}
+                    onChange={handleChange}
+                    className="form-input"
                   />
                   {validationErrors.name && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.name}</span>}
                 </div>
                 <div className="input-group">
                   <label>Surname</label>
-                  <input 
-                    type="text" 
-                    name="surname" 
-                    value={formData.surname} 
-                    onChange={handleChange} 
-                    className="form-input" 
+                  <input
+                    type="text"
+                    name="surname"
+                    value={formData.surname}
+                    onChange={handleChange}
+                    className="form-input"
                   />
                   {validationErrors.surname && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.surname}</span>}
                 </div>
@@ -339,12 +354,12 @@ const SignupStoreOwner = () => {
 
               <div className="input-group">
                 <label>Mobile number</label>
-                <input 
-                  type="tel" 
-                  name="mobileNumber" 
-                  value={formData.mobileNumber} 
-                  onChange={handleChange} 
-                  className="form-input" 
+                <input
+                  type="tel"
+                  name="mobileNumber"
+                  value={formData.mobileNumber}
+                  onChange={handleChange}
+                  className="form-input"
                   placeholder="e.g., 0821234567 or +27821234567"
                 />
                 {validationErrors.mobileNumber && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.mobileNumber}</span>}
@@ -353,10 +368,10 @@ const SignupStoreOwner = () => {
               <div className="form-row">
                 <div className="input-group">
                   <label>Gender</label>
-                  <select 
-                    name="gender" 
-                    value={formData.gender} 
-                    onChange={handleChange} 
+                  <select
+                    name="gender"
+                    value={formData.gender}
+                    onChange={handleChange}
                     className="form-input select-input"
                   >
                     <option value="" disabled>Select your gender</option>
@@ -390,7 +405,7 @@ const SignupStoreOwner = () => {
               </div>
 
               {formData.disability && (
-                <div className="input-group disability-details" style={{marginBottom: '15px'}}>
+                <div className="input-group disability-details" style={{ marginBottom: '15px' }}>
                   <label htmlFor="store-disability-type">What type of disability?</label>
                   <input
                     id="store-disability-type"
@@ -463,18 +478,18 @@ const SignupStoreOwner = () => {
       {showPopup && (
         <div className="modal-overlay">
           <div className="modal-card">
-            
+
             <div className="modal-header">
               <h2>Verify your email</h2>
-              <button 
-                className="modal-close-btn" 
+              <button
+                className="modal-close-btn"
                 onClick={() => setShowPopup(false)}
                 aria-label="Close modal"
               >
                 ✕
               </button>
             </div>
-            
+
             <p className="modal-subtitle">
               We sent a 6-digit code to <strong>{maskedEmail}</strong>. Enter it below to activate your account.
             </p>
@@ -516,7 +531,7 @@ const SignupStoreOwner = () => {
             </div>
 
             {otpError && <p className="field-error" role="alert">{otpError}</p>}
-            
+
             <button type="button" className="modal-submit-btn" onClick={handleVerifyEmail}>
               Verify email
             </button>

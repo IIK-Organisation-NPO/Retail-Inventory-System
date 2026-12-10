@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
 import StoreOwner_ScanBarcode_popup from "./StoreOwner_ScanBarcode_popup";
+import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_RecordSale_popup.css";
@@ -32,6 +33,11 @@ const toCents = (amount) => Math.round(Number(amount) * 100);
  *             It throws if the server rejects the sale.
  */
 const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
+  const confirm = useConfirmation();
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Cancel sale?",
+    question: "Are you sure you want to discard this sale and its payment details?",
+  });
   const [query, setQuery] = useState("");
   const [showScanner, setShowScanner] = useState(false);
   const [lines, setLines] = useState([]); // items in this sale
@@ -105,7 +111,18 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
     setLines((current) => current.map((l) => (l.key === line.key ? { ...l, qty: nextQty } : l)));
   };
 
-  const removeLine = (key) => {
+  // CHANGED: confirm before removing an item (from origin/kgotso).
+  const removeLine = async (key) => {
+    const line = lines.find((item) => item.key === key);
+    if (!line) return;
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Remove sale item?",
+      question: `Are you sure you want to remove ${line.name} from this sale?`,
+      confirmLabel: "Remove item",
+    });
+    if (!confirmed) return;
+
     setItemsError("");
     setLines((current) => current.filter((line) => line.key !== key));
   };
@@ -191,7 +208,8 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
         const product = products.find((p) => p.id === line.productId);
         return product && line.qty > product.onHand;
       });
-      if (tooMany) itemsMessage = `Only ${products.find((p) => p.id === tooMany.productId).onHand} of ${tooMany.name} in stock.`;
+      if (tooMany)
+        itemsMessage = `Only ${products.find((p) => p.id === tooMany.productId).onHand} of ${tooMany.name} in stock.`;
     }
     const amountMessage = checkAmount();
 
@@ -199,6 +217,15 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
     setAmountError(amountMessage);
     setFormError("");
     if (itemsMessage || amountMessage) return;
+
+    // CHANGED: confirm before completing (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Complete sale?",
+      question: `Are you sure you want to complete this sale for ${formatRand(total)}?`,
+      confirmLabel: "Complete sale",
+    });
+    if (!confirmed) return;
 
     setSubmitting(true);
     try {
@@ -235,7 +262,7 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
   }
 
   return (
-    <PopupShell title="Record sale" onClose={onClose}>
+    <PopupShell title="Record sale" onClose={submitting ? undefined : requestClose}>
       <form onSubmit={handleSubmit} noValidate>
         {/* =========================================
             SEARCH / SCAN
@@ -425,7 +452,7 @@ const StoreOwner_RecordSale_popup = ({ products, onComplete, onClose }) => {
           <button type="submit" className="sp-btn sp-btn-primary" disabled={submitting}>
             {submitting ? "Saving..." : "Complete sale"}
           </button>
-          <button type="button" className="sp-btn sp-btn-outline" onClick={onClose} disabled={submitting}>
+          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose} disabled={submitting}>
             Cancel
           </button>
         </div>

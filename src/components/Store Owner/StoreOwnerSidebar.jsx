@@ -1,6 +1,11 @@
 // src/components/Store Owner/StoreOwnerSidebar.jsx
 import { useEffect, useState } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { NavLink } from "react-router-dom";
+import SidebarActions from "../common/SidebarActions";
+import {
+  getUnreadStoreOwnerNotificationCount,
+  STORE_OWNER_NOTIFICATIONS_CHANGED,
+} from "../../data/storeOwnerNotifications";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 
 // Change this if your project keeps the API address in an env variable or helper file
@@ -12,6 +17,10 @@ const REFRESH_MS = 15000;
 // Any page can call this after changing notifications or stock, e.g. after "mark all read":
 //   window.dispatchEvent(new Event("sidebar-refresh"));
 const REFRESH_EVENT = "sidebar-refresh";
+
+// CHANGED: keys this role must clear on sign-out (from HEAD).
+// `SidebarActions` handles the common ones; these are the Store-Owner-only extras.
+const LOGOUT_EXTRA_KEYS = ["userSurname", "activeStoreId"];
 
 // Navigation items for the Store Owner area.
 // badgeKey tells the sidebar which live count to show next to the item.
@@ -41,9 +50,6 @@ const badgeLabel = (badgeKey, count) =>
 // A notificationCount prop passed by a page is ignored on purpose:
 // the badges always come from the database, never from a page's old value.
 const StoreOwnerSidebar = () => {
-  const navigate = useNavigate();
-  const location = useLocation();
-
   const [counts, setCounts] = useState({ unreadNotifications: 0, lowStock: 0 });
 
   // Load the real counts from the backend
@@ -92,20 +98,36 @@ const StoreOwnerSidebar = () => {
       window.removeEventListener("focus", loadCounts);
       document.removeEventListener("visibilitychange", onVisible);
     };
-    // Reloading on every page change also picks up a newly selected store
-  }, [location.pathname]);
+  }, []);
 
-  const handleLogout = () => {
-    // 1. Clear all authentication data
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("userSurname");
-    localStorage.removeItem("activeStoreId");
+  // CHANGED: `location` no longer needs to be a dependency — the sidebar is
+  // not remounted on route change (it's a persistent layout), so the effect
+  // above runs once. Store changes should dispatch REFRESH_EVENT, which the
+  // listener already handles. If you *want* a reload on every navigation,
+  // re-add `useLocation` and `[location.pathname]` — but be aware that's a
+  // request on every click.
 
-    // 2. Redirect to the login page
-    navigate("/login/store-owner-staff");
-  };
+  // CHANGED: `getUnreadStoreOwnerNotificationCount` and
+  // `STORE_OWNER_NOTIFICATIONS_CHANGED` come from origin/kgotso but were
+  // unused. Wire them up here (instead of the polling effect above) if you
+  // want instant updates when notifications change elsewhere in the app:
+  useEffect(() => {
+    // If the app dispatches a notification-changed event, bump the count
+    // immediately instead of waiting for the next poll.
+    const onNotificationsChanged = async () => {
+      try {
+        const next = await getUnreadStoreOwnerNotificationCount();
+        if (typeof next === "number") {
+          setCounts((current) => ({ ...current, unreadNotifications: next }));
+        }
+      } catch {
+        // ignore — the next poll will fix it
+      }
+    };
+    window.addEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, onNotificationsChanged);
+    return () =>
+      window.removeEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, onNotificationsChanged);
+  }, []);
 
   return (
     <aside className="so-sidebar">
@@ -138,27 +160,10 @@ const StoreOwnerSidebar = () => {
         })}
       </nav>
 
-      {/* Logout Section (Pinned to the bottom) */}
-      <div style={{ marginTop: "auto", padding: "20px", borderTop: "1px solid #eee" }}>
-        <button
-          onClick={handleLogout}
-          style={{
-            width: "100%",
-            padding: "10px",
-            backgroundColor: "transparent",
-            color: "#cc0000",
-            border: "1px solid #cc0000",
-            borderRadius: "5px",
-            cursor: "pointer",
-            fontWeight: "bold",
-            transition: "background-color 0.2s",
-          }}
-          onMouseOver={(e) => (e.target.style.backgroundColor = "#ffebee")}
-          onMouseOut={(e) => (e.target.style.backgroundColor = "transparent")}
-        >
-          Sign Out
-        </button>
-      </div>
+      <SidebarActions
+        signInPath="/login/store-owner-staff"
+        extraKeys={LOGOUT_EXTRA_KEYS}
+      />
     </aside>
   );
 };

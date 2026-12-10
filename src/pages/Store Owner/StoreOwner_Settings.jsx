@@ -5,6 +5,7 @@ import "../../Style/Store Owner/StoreOwner_Settings.css";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 // Change this if your project keeps the API address in an env variable or helper file
 const API_BASE = "http://localhost:5000/api";
@@ -75,6 +76,7 @@ const Toggle = ({ checked, onChange, label }) => (
 );
 
 const StoreOwner_Settings = () => {
+  const confirm = useConfirmation();
   const [saved, setSaved] = useState(DEFAULT_PREFERENCES);
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [toast, setToast] = useState("");
@@ -145,6 +147,15 @@ const StoreOwner_Settings = () => {
 
   // --- 2. SAVE SETTINGS TO BACKEND ---
   const handleSave = async () => {
+    // CHANGED: confirm before saving (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Save notification preferences?",
+      question: "Are you sure you want to save these notification preferences?",
+      confirmLabel: "Save preferences",
+    });
+    if (!confirmed) return;
+
     setSaving(true);
     setError("");
 

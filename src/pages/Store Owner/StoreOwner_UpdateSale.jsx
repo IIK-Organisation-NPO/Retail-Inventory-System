@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, Navigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
@@ -18,6 +19,7 @@ const formatSaleDate = (isoDate, time) => {
 };
 
 const StoreOwner_UpdateSale = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const { saleId } = useParams();
 
@@ -183,6 +185,15 @@ const StoreOwner_UpdateSale = () => {
       return;
     }
 
+    // CHANGED: confirm before updating (from origin/kgotso).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Update sale?",
+      question: `Are you sure you want to save the changes to sale #${saleId}?`,
+      confirmLabel: "Update sale",
+    });
+    if (!confirmed) return;
+
     setSaving(true);
     try {
       const res = await fetch(`http://localhost:5000/api/sales/${saleId}`, {
@@ -224,6 +235,17 @@ const StoreOwner_UpdateSale = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  // CHANGED: confirm before leaving with unsaved changes (from origin/kgotso).
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard sale changes?",
+      question: `Are you sure you want to leave without updating sale #${saleId}?`,
+      confirmLabel: "Discard changes",
+    });
+    if (confirmed) navigate("/store-owner/sales-history");
   };
 
   if (!hasToken) return <Navigate to="/login/store-owner-staff" replace />;
@@ -427,11 +449,7 @@ const StoreOwner_UpdateSale = () => {
             >
               {saving ? "Saving..." : "Update sale"}
             </button>
-            <button
-              type="button"
-              className="staff-sell-button staff-sell-clear"
-              onClick={() => navigate("/store-owner/sales-history")}
-            >
+            <button type="button" className="staff-sell-button staff-sell-clear" onClick={handleCancel}>
               Cancel
             </button>
           </section>

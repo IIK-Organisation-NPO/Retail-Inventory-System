@@ -7,6 +7,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import OperatingHoursField from "../../components/Store Owner/OperatingHoursField";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 
 // Styles
 import "../../Style/Store Owner/EditStore.css";
@@ -57,6 +58,7 @@ const parseOperatingHours = (raw = "") => {
 };
 
 const EditStore = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
   const { storeId } = useParams();
   const token = localStorage.getItem("token");
@@ -217,7 +219,15 @@ const EditStore = () => {
     setLogoError("");
   };
 
-  const handleRemoveLogo = () => {
+  const handleRemoveLogo = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Remove store logo?",
+      question: "Are you sure you want to remove the selected store logo?",
+      confirmLabel: "Remove logo",
+    });
+    if (!confirmed) return;
+
     if (logoPreviewUrl.current) URL.revokeObjectURL(logoPreviewUrl.current);
     logoPreviewUrl.current = "";
     setLogoPreview("");
@@ -332,7 +342,19 @@ const EditStore = () => {
     navigate("/store-owner/stores");
   };
 
-  // --- Loading / error screens ---
+  // CHANGED: confirm before discarding changes (from origin/kgotso).
+  // Used by the Back button so navigating away doesn't silently lose edits.
+  const handleCancel = async () => {
+    const confirmed = await confirm({
+      variant: "danger",
+      title: "Discard store changes?",
+      question: "Are you sure you want to leave without saving your store changes?",
+      confirmLabel: "Discard changes",
+    });
+    if (confirmed) navigate("/store-owner/stores");
+  };
+
+  // --- Loading / error screens (kept from HEAD) ---
   if (isLoading) {
     return (
       <div className="app-layout">
@@ -701,7 +723,7 @@ const EditStore = () => {
           <button
             type="button"
             className="btn-outline"
-            onClick={() => navigate("/store-owner/stores")}
+            onClick={handleCancel}
           >
             Back
           </button>

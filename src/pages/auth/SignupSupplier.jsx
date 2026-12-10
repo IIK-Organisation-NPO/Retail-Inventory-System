@@ -1,7 +1,9 @@
+// src/pages/Auth/SignupSupplier.jsx
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "../../Style/components/auth.css";
 import Footer from "../../components/common/Footer";
+import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
@@ -11,8 +13,9 @@ const OTP_LENGTH = 6;
 const OTP_RESEND_SECONDS = 30;
 
 const SignupSupplier = () => {
+  const confirm = useConfirmation();
   const navigate = useNavigate();
-  
+
   // --- Form State ---
   const [formData, setFormData] = useState({
     companyName: "",
@@ -27,12 +30,12 @@ const SignupSupplier = () => {
     confirmPassword: "",
     acceptTerms: false
   });
-  
+
   // --- Validation Errors State ---
   const [validationErrors, setValidationErrors] = useState({});
-  
+
   // --- UI State ---
-  const [error, setError] = useState(""); 
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   // --- Verification Modal State ---
@@ -54,7 +57,7 @@ const SignupSupplier = () => {
     return () => clearTimeout(timer);
   }, [showPopup, resendSeconds]);
 
-  // Universal change handler
+  // Universal change handler (KEPT from HEAD — the form depends on this)
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setFormData({
@@ -70,7 +73,7 @@ const SignupSupplier = () => {
     setFormData({
       ...formData,
       disability: isDisabled,
-      disabilityDescription: isDisabled ? formData.disabilityDescription : "" 
+      disabilityDescription: isDisabled ? formData.disabilityDescription : ""
     });
   };
 
@@ -99,7 +102,7 @@ const SignupSupplier = () => {
     if (!passwordRegex.test(formData.password)) errors.password = "Use at least 8 characters, including UpperCase and lowerCase letters, a number and a special character";
 
     if (formData.password !== formData.confirmPassword) errors.confirmPassword = "Passwords do not match";
-    
+
     if (!formData.acceptTerms) errors.acceptTerms = "You must agree to the Terms of Service and Privacy Policy to continue.";
 
     return errors;
@@ -115,6 +118,17 @@ const SignupSupplier = () => {
       setValidationErrors(errors);
       return; // Stop submission
     }
+
+    // CHANGED: confirm before creating the account (from origin/kgotso,
+    // moved from handleVerifyEmail to here — where the account is
+    // actually created).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: "Create supplier account?",
+      question: `Are you sure you want to create an account for ${formData.email.trim()}?`,
+      confirmLabel: "Create account",
+    });
+    if (!confirmed) return;
 
     setValidationErrors({});
     setLoading(true);
@@ -164,10 +178,10 @@ const SignupSupplier = () => {
       const response = await fetch("http://localhost:5000/api/auth/verify-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          email: formData.email, 
-          otp: otp.join(""), 
-          role: "SUPPLIER" 
+        body: JSON.stringify({
+          email: formData.email,
+          otp: otp.join(""),
+          role: "SUPPLIER"
         })
       });
 
@@ -265,7 +279,7 @@ const SignupSupplier = () => {
             </div>
 
             <form onSubmit={handleSubmit} noValidate>
-              
+
               {error && (
                 <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px', fontSize: '14px', fontWeight: 'bold' }}>
                   {error}
@@ -347,7 +361,7 @@ const SignupSupplier = () => {
               </div>
 
               {formData.disability && (
-                <div className="input-group disability-details" style={{marginBottom: '15px'}}>
+                <div className="input-group disability-details" style={{ marginBottom: '15px' }}>
                   <label htmlFor="disability-type">What type of disability?</label>
                   <input
                     id="disability-type"
@@ -372,7 +386,7 @@ const SignupSupplier = () => {
                 <PasswordRequirements password={formData.password} />
                 {validationErrors.password && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.password}</span>}
               </div>
-              
+
               <div className="input-group">
                 <label>Confirm password</label>
                 <PasswordInput
@@ -393,7 +407,7 @@ const SignupSupplier = () => {
                   checked={formData.acceptTerms}
                   onChange={handleChange}
                 />
-                 <label htmlFor="supplier-terms">
+                <label htmlFor="supplier-terms">
                   I agree to the <a href="#" className="terms-link">Terms and Conditions</a> (POPIA compliant).
                 </label>
               </div>

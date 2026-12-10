@@ -2,12 +2,14 @@
 // Forgot password popup flow: email address -> OTP code -> new password
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useConfirmedClose } from "./ConfirmationContext";
 import "../../Style/components/auth.css";
 import PasswordInput from "./PasswordInput";
 import PasswordRequirements from "./PasswordRequirements";
 
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
 const TITLES = {
   email: "Forgot your password?",
@@ -23,6 +25,10 @@ const maskEmail = (email) => {
 
 // ADDED role prop with a default just in case
 const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
+  const requestClose = useConfirmedClose(onClose, {
+    title: "Cancel password reset?",
+    question: "Are you sure you want to leave the password reset flow?",
+  });
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState(Array(OTP_LENGTH).fill(""));
@@ -35,7 +41,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") requestClose();
     };
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -44,7 +50,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose]);
+  }, [requestClose]);
 
   useEffect(() => {
     if (step !== "code" || secondsLeft === 0) return;
@@ -62,17 +68,17 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:5000/api/auth/forgot-password/request-otp", {
+      const response = await fetch(`${API_BASE}/api/auth/forgot-password/request-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          identifier: email.trim(), 
-          role: role 
-        })
+        body: JSON.stringify({
+          identifier: email.trim(),
+          role: role,
+        }),
       });
-      
+
       const data = await response.json();
-      
+
       if (!response.ok) {
         throw new Error(data.message || "Failed to send OTP");
       }
@@ -164,20 +170,22 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
 
     setLoading(true);
     try {
-      const response = await fetch("http://localhost:5000/api/auth/forgot-password/reset", {
+      const response = await fetch(`${API_BASE}/api/auth/forgot-password/reset`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          identifier: email.trim(), // FIXED: Changed from mobileNumber to identifier
-          otp: code.join(""), 
-          newPassword: password, 
-          role: role 
-        })
+        body: JSON.stringify({
+          identifier: email.trim(),
+          otp: code.join(""),
+          newPassword: password,
+          role: role,
+        }),
       });
-      
+
       const data = await response.json();
-      
-      if (!response.ok) throw new Error(data.message);
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to reset password");
+      }
 
       alert("Password reset successfully! You can now log in with your new password.");
       onClose();
@@ -191,7 +199,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
   return createPortal(
     <div
       className="auth-modal-backdrop"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => e.target === e.currentTarget && requestClose()}
     >
       <div
         className="auth-modal"
@@ -201,7 +209,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
       >
         <div className="auth-modal-header">
           <h2 id="auth-modal-title">{TITLES[step]}</h2>
-          <button type="button" className="auth-modal-close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="auth-modal-close" aria-label="Close" onClick={requestClose}>
             ×
           </button>
         </div>
@@ -234,7 +242,7 @@ const ForgotPasswordModal = ({ onClose, role = "ADMIN" }) => {
             <button type="submit" className="submit-btn" disabled={loading}>
               {loading ? "Sending..." : "Send reset OTP"}
             </button>
-            <button type="button" className="outline-btn" onClick={onClose} disabled={loading}>
+            <button type="button" className="outline-btn" onClick={requestClose} disabled={loading}>
               Cancel
             </button>
           </form>

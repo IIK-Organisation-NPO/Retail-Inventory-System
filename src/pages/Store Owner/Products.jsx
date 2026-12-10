@@ -3,12 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import { useConfirmation, useConfirmedClose } from "../../components/common/ConfirmationContext";
 import "../../Style/Store Owner/Products.css";
 
 const API = "http://localhost:5000/api/products";
 const MAX_QTY = 100000;
 
-// Validation messages: red, directly under the field they belong to
 const ERROR_COLOR = "#c62828";
 const errorStyle = { color: ERROR_COLOR, fontSize: "0.85rem", margin: "5px 0 0", display: "block" };
 const redBorder = (invalid) => (invalid ? { borderColor: ERROR_COLOR } : undefined);
@@ -34,16 +34,15 @@ const checkCategoryMatch = (productName, selectedCategory) => {
   if (!productName || !selectedCategory) return true;
 
   const nameLower = productName.toLowerCase();
-  
+
   let matchedCategory = null;
   for (const [cat, keywords] of Object.entries(categoryKeywords)) {
     if (keywords.some(kw => nameLower.includes(kw))) {
       matchedCategory = cat;
-      break; // Stop at the first match found
+      break;
     }
   }
 
-  // If a keyword was found, but it belongs to a DIFFERENT category than the one selected
   if (matchedCategory && matchedCategory !== selectedCategory) {
     return false;
   }
@@ -82,7 +81,7 @@ const loadProducts = async (storeId, token) => {
       name: p.Name,
       categoryId: p.CategoryID,
       category: p.Category || "Uncategorised",
-      unit: p.UnitName || "", 
+      unit: p.UnitName || "",
       barcode: p.Barcode,
       cost: `R${Number(p.CostPrice).toFixed(2)}`,
       price: `R${Number(p.SellingPrice).toFixed(2)}`,
@@ -99,7 +98,7 @@ const emptyForm = {
   name: "",
   barcode: "",
   categoryId: "",
-  unitOfMeasure: "", 
+  unitOfMeasure: "",
   costPrice: "",
   sellingPrice: "",
   reorderLevel: "",
@@ -111,7 +110,7 @@ const isWholeNumber = (value, min, max) =>
   !isBlank(value) && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
 const isMoney = (value) => !isBlank(value) && !Number.isNaN(Number(value)) && Number(value) >= 0;
 
-// --- UPDATED VALIDATION FUNCTION ---
+// --- VALIDATION FUNCTION ---
 const validateForm = (form, isEditing, categoryOptions, editingOnHand) => {
   const errors = {};
   const name = form.name.trim();
@@ -125,8 +124,7 @@ const validateForm = (form, isEditing, categoryOptions, editingOnHand) => {
   }
 
   if (!form.categoryId) errors.categoryId = "Please select a category.";
-  
-  // Text validation for Unit
+
   if (!form.unitOfMeasure) {
     errors.unitOfMeasure = "Please enter a required unit";
   } else {
@@ -157,13 +155,11 @@ const validateForm = (form, isEditing, categoryOptions, editingOnHand) => {
       errors.onHand = `Enter a whole number between 0 and ${MAX_QTY}.`;
   }
 
-  // NEW: Reorder level must be less than Current quantity
   const compareOnHand = isEditing ? Number(editingOnHand) : Number(form.onHand);
   if (!errors.reorderLevel && !isBlank(compareOnHand) && !isNaN(compareOnHand) && Number(form.reorderLevel) >= compareOnHand) {
     errors.reorderLevel = "Reorder level must be less than a Current quantity";
   }
 
-  // NEW: Category match validation
   if (!errors.name && !errors.categoryId && form.name && form.categoryId) {
     const selectedCatObj = categoryOptions.find(c => String(c.CategoryID) === String(form.categoryId));
     if (selectedCatObj && !checkCategoryMatch(form.name, selectedCatObj.CategoryName)) {
@@ -177,6 +173,7 @@ const validateForm = (form, isEditing, categoryOptions, editingOnHand) => {
 // ---------- the page ----------
 
 const Products = () => {
+  const confirm = useConfirmation();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All categories");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -251,7 +248,7 @@ const Products = () => {
       name: product.name ?? "",
       barcode: product.barcode ?? "",
       categoryId: String(product.categoryId ?? ""),
-      unitOfMeasure: product.unit ?? "", 
+      unitOfMeasure: product.unit ?? "",
       costPrice: String(product.rawCost ?? ""),
       sellingPrice: String(product.rawPrice ?? ""),
       reorderLevel: String(product.reorder ?? ""),
@@ -280,28 +277,48 @@ const Products = () => {
     });
   };
 
+  // CHANGED: confirmed-close wrapper (from origin/kgotso).
+  // The × and Cancel buttons use this; it prompts before discarding.
+  const requestCloseProductModal = useConfirmedClose(closeProductModal, {
+    title: "Discard product changes?",
+    question: editingProduct
+      ? "Are you sure you want to discard your unsaved product changes?"
+      : "Are you sure you want to cancel adding this product?",
+  });
+
   const handleSaveProduct = async (event) => {
     event.preventDefault();
     if (submitting) return;
 
-    // Pass categoryOptions and editingOnHand to the validator
     const found = validateForm(form, Boolean(editingProduct), categoryOptions, editingProduct?.onHand);
     setValidationErrors(found);
     setFormError("");
-    if (Object.keys(found).length > 0) return; 
+    if (Object.keys(found).length > 0) return;
 
     const payload = {
       storeId: Number(storeId),
       name: form.name.trim(),
       barcode: form.barcode.trim(),
       categoryId: Number(form.categoryId),
-      unitOfMeasureName: form.unitOfMeasure.trim(), 
+      unitOfMeasureName: form.unitOfMeasure.trim(),
       costPrice: Number(form.costPrice),
       sellingPrice: Number(form.sellingPrice),
       reorderLevel: Number(form.reorderLevel),
     };
-    
+
     if (!editingProduct) payload.onHand = Number(form.onHand);
+
+    // CHANGED: confirm before hitting the API (from origin/kgotso),
+    // but keeping the real save (unlike the branch's stub).
+    const confirmed = await confirm({
+      variant: "primary",
+      title: editingProduct ? "Save product changes?" : "Save product?",
+      question: editingProduct
+        ? `Are you sure you want to save changes to ${payload.name}?`
+        : `Are you sure you want to add ${payload.name} to the product catalogue?`,
+      confirmLabel: editingProduct ? "Save changes" : "Save product",
+    });
+    if (!confirmed) return;
 
     setSubmitting(true);
     try {
@@ -474,7 +491,12 @@ const Products = () => {
           <div className="modal-content add-product-modal">
             <div className="modal-header">
               <h2>{editingProduct ? "Edit Product" : "Add Product"}</h2>
-              <button type="button" className="modal-close-btn" onClick={closeProductModal} aria-label="Close modal">
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={requestCloseProductModal}
+                aria-label="Close modal"
+              >
                 ✕
               </button>
             </div>
@@ -588,8 +610,8 @@ const Products = () => {
 
               <div className="input-group">
                 <label htmlFor="product-on-hand">
-                 Current quantity
-                  </label>
+                  Current quantity
+                </label>
                 <input
                   id="product-on-hand"
                   type="number"
@@ -616,7 +638,12 @@ const Products = () => {
                 <button type="submit" className="btn-primary save-btn" disabled={submitting}>
                   {submitting ? "Saving..." : editingProduct ? "Save changes" : "Save product"}
                 </button>
-                <button type="button" className="btn-outline cancel-btn" onClick={closeProductModal} disabled={submitting}>
+                <button
+                  type="button"
+                  className="btn-outline cancel-btn"
+                  onClick={requestCloseProductModal}
+                  disabled={submitting}
+                >
                   Cancel
                 </button>
               </div>
