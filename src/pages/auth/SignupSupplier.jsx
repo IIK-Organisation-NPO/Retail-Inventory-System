@@ -6,6 +6,8 @@ import Footer from "../../components/common/Footer";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
+import RecoveryCodesModal from "../../components/common/RecoveryCodesModal";
+import { createRecoveryCodes } from "../../utils/recoveryCodes";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
 import Logo from "../../assets/images/IIK logo.png";
 
@@ -41,6 +43,7 @@ const SignupSupplier = () => {
   // --- Verification Modal State ---
   const [showPopup, setShowPopup] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState(null);
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(""));
   const [otpError, setOtpError] = useState("");
   const [resendSeconds, setResendSeconds] = useState(OTP_RESEND_SECONDS);
@@ -57,7 +60,7 @@ const SignupSupplier = () => {
     return () => clearTimeout(timer);
   }, [showPopup, resendSeconds]);
 
-  // Universal change handler (KEPT from HEAD — the form depends on this)
+  // Universal change handler
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setFormData({
@@ -119,9 +122,7 @@ const SignupSupplier = () => {
       return; // Stop submission
     }
 
-    // CHANGED: confirm before creating the account (from origin/kgotso,
-    // moved from handleVerifyEmail to here — where the account is
-    // actually created).
+    // Confirm before creating the account
     const confirmed = await confirm({
       variant: "primary",
       title: "Create supplier account?",
@@ -167,6 +168,8 @@ const SignupSupplier = () => {
   };
 
   // --- API Call: Verify Email ---
+  // Kept HEAD's backend verify. On success we now generate/show recovery
+  // codes — that's the new work from origin/kgotso, preserved.
   const handleVerifyEmail = async () => {
     if (otp.some((digit) => !digit)) {
       setOtpError("Enter all six digits to verify your email.");
@@ -188,6 +191,14 @@ const SignupSupplier = () => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Verification failed");
 
+      // Generate recovery codes — Kgotso's new feature.
+      // Prefer server-issued codes if the API returns them; otherwise
+      // fall back to the client generator.
+      const codes = Array.isArray(data.recoveryCodes) && data.recoveryCodes.length > 0
+        ? data.recoveryCodes
+        : createRecoveryCodes();
+
+      setRecoveryCodes(codes);
       setShowPopup(false);
       setAccountCreated(true);
     } catch (err) {
@@ -481,8 +492,22 @@ const SignupSupplier = () => {
         </div>
       )}
 
-      {/* ACCOUNT CREATED MESSAGE */}
-      {accountCreated && (
+      {/* =========================================
+          ACCOUNT CREATED MESSAGE
+          Kgotso's RecoveryCodesModal kept; HEAD's plain success modal
+          kept as a fallback so the user isn't stranded if codes fail.
+          ========================================= */}
+      {accountCreated && recoveryCodes && (
+        <RecoveryCodesModal
+          codes={recoveryCodes}
+          onContinue={() => {
+            setAccountCreated(false);
+            setRecoveryCodes(null);
+            navigate("/login/supplier");
+          }}
+        />
+      )}
+      {accountCreated && !recoveryCodes && (
         <div className="modal-overlay">
           <div className="modal-card" role="status" aria-live="polite">
             <div className="modal-header">

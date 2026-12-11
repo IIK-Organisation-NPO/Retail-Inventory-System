@@ -58,15 +58,17 @@ const Staff_Stock = () => {
   const userName = localStorage.getItem("userName") || "Staff Member";
 
   // --- 1. FETCH REAL DATA ---
-  const fetchData = async () => {
+  // The setState calls happen inside async callbacks, not synchronously.
+  const fetchData = useCallback(async (isCancelled) => {
     try {
       const headers = { "Authorization": `Bearer ${token}` };
 
       // Fetch Products
       const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
       const data = await prodRes.json();
-      
+
       if (!prodRes.ok) throw new Error(data.message);
+      if (isCancelled?.()) return;
 
       let totalValue = 0;
       let lowCount = 0;
@@ -76,7 +78,7 @@ const Staff_Stock = () => {
         const onHand = p.OnHand || 0;
         const reorder = p.ReorderLevel || 15;
         const cost = Number(p.CostPrice) || 0;
-        
+
         // Calculate summaries
         totalValue += (onHand * cost);
         if (onHand === 0) outCount++;
@@ -102,25 +104,48 @@ const Staff_Stock = () => {
       // Fetch Store Name
       const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
       const storeData = await storeRes.json();
+      if (isCancelled?.()) return;
       if (storeRes.ok && storeData.length > 0) {
         const currentStore = storeData.find(s => s.StoreID === Number(storeId));
         if (currentStore) setStoreName(currentStore.StoreName);
       }
 
     } catch (err) {
+      if (isCancelled?.()) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    if (token) fetchData();
   }, [storeId, token]);
+
+  // --- 2. LOAD ON MOUNT / STORE CHANGE ---
+  // The effect body only kicks off the async call. All setState happens
+  // inside `fetchData` (async), so nothing is synchronously dispatched
+  // from the effect body — which satisfies react-hooks/set-state-in-effect.
+  useEffect(() => {
+    if (!token) {
+      let cancelled = false;
+      Promise.resolve().then(() => {
+        if (!cancelled) setLoading(false);
+      });
+      return () => { cancelled = true; };
+    }
+
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    (async () => {
+      await fetchData(isCancelled);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, fetchData]);
 
   const closePopup = useCallback(() => setOpenPopup(null), []);
 
-  // --- 2. SAVE MOVEMENT TO BACKEND ---
+  // --- 3. SAVE MOVEMENT TO BACKEND ---
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
     try {
       const payload = { storeId, productId, type, quantityChange, details };

@@ -31,8 +31,6 @@ const API = "http://localhost:5000/api";
 //       procurement:[{ product, myRequest, combinedDemand, status }]
 //     }
 //   }
-//
-// The UI uses `dashboardData`, so the component unwraps it after the fetch.
 // ---------------------------------------------------------------------------
 const DASHBOARD_PATH = "/owner/dashboard";
 
@@ -159,17 +157,16 @@ const Dashboard = () => {
     }
 
     setShowAddStaff(false);
-    // Reload the dashboard so the new staff row appears immediately
     await loadDashboard();
   };
 
-  // --- 4. SAVE PROCUREMENT / DEMAND REQUEST (kgotso's popup) ---
+  // --- 4. SAVE PROCUREMENT REQUEST ---
+  // Backend is the single source of truth; refresh so "Open requests"
+  // and the network table stay current.
   const handleSaveProcurementRequest = async (request) => {
-    // Pass the active store along in case the save function uses it
-    const result = await saveStoreOwnerProcurementRequest(request, String(storeId));
-    // Refresh so "Open requests" and the procurement table stay current
+    await saveStoreOwnerProcurementRequest(request, String(storeId));
     await loadDashboard();
-    return result;
+    return true;
   };
 
   if (!token) {
@@ -197,7 +194,7 @@ const Dashboard = () => {
   const salesData = data.salesData || [];
   const topSelling = data.topSelling || [];
   const lowStock = data.lowStock || [];
-  const staff = data.staff || []; // real staff from the dashboard payload
+  const staff = data.staff || [];
   const procurement = data.procurement || [];
 
   const avgSale =
@@ -214,10 +211,18 @@ const Dashboard = () => {
   const storeLogo = readStoreLogo(String(storeId));
   const storeInitials = getInitials(storeName);
 
-  // The dashboard staff payload may not include mobile numbers, so only
-  // compare when one is present. The backend should still reject duplicates.
+  // Only compare mobile when present — dashboard staff payload may omit it.
   const isMobileTaken = (mobile) =>
     staff.some((member) => member.mobile && member.mobile === mobile);
+
+  // Server is the single source of truth — one row per request.
+  const procurementRows = procurement.map((row, index) => ({
+    id: `server-${index}-${row.product}`,
+    product: row.product,
+    myRequest: row.myRequest,
+    combinedDemand: row.combinedDemand,
+    status: row.status,
+  }));
 
   return (
     <div className="app-layout">
@@ -498,8 +503,9 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <div className="card">
-          <div className="card-header">
+        {/* Procurement Network — Kgotso's styling + product-link buttons kept */}
+        <div className="card procurement-network-card">
+          <div className="card-header procurement-network-header">
             <h3>Procurement network</h3>
             <button
               type="button"
@@ -509,34 +515,52 @@ const Dashboard = () => {
               New Request
             </button>
           </div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Product</th>
-                <th>My request</th>
-                <th>Combined demand</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {procurement.length === 0 ? (
+          <div className="procurement-network-table-scroll">
+            <table className="data-table procurement-network-table">
+              <thead>
                 <tr>
-                  <td colSpan="4">No requests yet.</td>
+                  <th>Product</th>
+                  <th>My request</th>
+                  <th>Combined demand</th>
+                  <th>Status</th>
                 </tr>
-              ) : (
-                procurement.map((row) => (
-                  <tr key={row.product}>
-                    <td>{row.product}</td>
-                    <td>{row.myRequest}</td>
-                    <td>{row.combinedDemand}</td>
-                    <td>
-                      <span className="status-pill status-neutral">{row.status}</span>
-                    </td>
+              </thead>
+              <tbody>
+                {procurementRows.length === 0 ? (
+                  <tr>
+                    <td colSpan="4">No requests yet.</td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  procurementRows.map((request) => (
+                    <tr key={request.id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="procurement-network-product"
+                          onClick={() => navigate("/store-owner/procurement")}
+                        >
+                          {request.product}
+                        </button>
+                      </td>
+                      <td>{request.myRequest}</td>
+                      <td>{request.combinedDemand}</td>
+                      <td>
+                        <span
+                          className={`status-pill procurement-network-status status-${String(
+                            request.status
+                          )
+                            .toLowerCase()
+                            .replace(/\s+/g, "-")}`}
+                        >
+                          {request.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </main>
 

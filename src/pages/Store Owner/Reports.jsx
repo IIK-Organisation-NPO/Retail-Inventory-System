@@ -120,13 +120,9 @@ const Reports = () => {
   };
 
   // --- 1. FETCH REAL DATA FROM BACKEND ---
-  // All setState calls happen inside async callbacks, never synchronously
-  // in the effect body.
   useEffect(() => {
     let cancelled = false;
 
-    // No token / no store → nothing to fetch. Defer the setState a microtask
-    // so it is not synchronous with the effect body.
     if (!token || !storeId) {
       Promise.resolve().then(() => {
         if (!cancelled) setLoading(false);
@@ -138,7 +134,6 @@ const Reports = () => {
 
     const headers = { Authorization: `Bearer ${token}` };
 
-    // One report: returns its data, or throws an error with a readable message
     const getReport = async (name, label) => {
       const res = await fetch(`${API}/reports/${name}?storeId=${storeId}&${periodQuery}`, { headers });
       if (!res.ok) {
@@ -149,7 +144,6 @@ const Reports = () => {
     };
 
     const fetchReports = async () => {
-      // Each report loads on its own, so one failing report does not blank the others
       const [sales, inventory, procurement] = await Promise.allSettled([
         getReport("sales", "Sales"),
         getReport("inventory", "Inventory"),
@@ -158,7 +152,6 @@ const Reports = () => {
 
       if (cancelled) return;
 
-      // Merge with the safe defaults so a missing field never crashes the page
       if (sales.status === "fulfilled") {
         setSalesReport({
           ...EMPTY_SALES_REPORT,
@@ -202,7 +195,7 @@ const Reports = () => {
     };
   }, [storeId, token, periodQuery]);
 
-  // --- 2. MEMOIZED CALCULATIONS (Improves Rendering Performance) ---
+  // --- 2. MEMOIZED CALCULATIONS ---
   const totalPayments = useMemo(() => {
     return salesReport.payments.reduce((sum, p) => sum + Number(p.amount), 0);
   }, [salesReport.payments]);
@@ -373,7 +366,6 @@ const Reports = () => {
       <StoreOwnerSidebar />
 
       <main className="main-content">
-        {/* Page Header */}
         <header className="page-header">
           <div>
             <h1 className="page-title">Reports</h1>
@@ -400,8 +392,7 @@ const Reports = () => {
           </div>
         )}
 
-        {/* Tabs and Filter Row */}
-        <div className="reports-toolbar">
+        <div className={`reports-toolbar ${activeTab === "Procurement" ? "procurement-toolbar" : ""}`}>
           <div className="reports-tabs">
             {REPORT_TABS.map((tab) => (
               <button

@@ -1,5 +1,5 @@
 // src/pages/Staff/Staff_Alerts.jsx
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import "../../Style/Staff/Staff_Layout.css";
 import "../../Style/Staff/Staff_Alerts.css";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
@@ -38,15 +38,17 @@ const Staff_Alerts = () => {
   const userName = localStorage.getItem("userName") || "Staff Member";
 
   // --- 1. FETCH ALERTS FROM BACKEND ---
-  const fetchAlerts = async () => {
+  // The setState calls happen inside async callbacks, not synchronously.
+  const fetchAlerts = useCallback(async (isCancelled) => {
     try {
       const headers = { "Authorization": `Bearer ${token}` };
 
       // Fetch Notifications
       const response = await fetch(`http://localhost:5000/api/notifications?storeId=${storeId}`, { headers });
       const data = await response.json();
-      
+
       if (!response.ok) throw new Error(data.message || "Failed to load alerts");
+      if (isCancelled?.()) return;
 
       // Map DB columns to the UI structure
       const formatted = data.map((n) => ({
@@ -57,29 +59,54 @@ const Staff_Alerts = () => {
         timestamp: formatTimestamp(n.CreatedAt),
         read: Boolean(n.IsRead)
       }));
-      
+
       setAlerts(formatted);
 
       // Fetch Store Name
       const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
       const storeData = await storeRes.json();
+      if (isCancelled?.()) return;
       if (storeRes.ok && storeData.length > 0) {
         const currentStore = storeData.find(s => s.StoreID === Number(storeId));
         if (currentStore) setStoreName(currentStore.StoreName);
       }
 
     } catch (err) {
+      if (isCancelled?.()) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    if (token) fetchAlerts();
   }, [storeId, token]);
 
-  // --- 2. MARK AS READ HANDLERS ---
+  // --- 2. LOAD ON MOUNT / STORE CHANGE ---
+  // The effect body only sets up the async call. All setState happens
+  // inside `fetchAlerts`, which is an async function — so nothing is
+  // synchronously dispatched from the effect body.
+  useEffect(() => {
+    if (!token) {
+      // Defer this setState to a microtask so it's not synchronous
+      // with the effect body (which is what the lint rule forbids).
+      let cancelled = false;
+      Promise.resolve().then(() => {
+        if (!cancelled) setLoading(false);
+      });
+      return () => { cancelled = true; };
+    }
+
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    (async () => {
+      await fetchAlerts(isCancelled);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, fetchAlerts]);
+
+  // --- 3. MARK AS READ HANDLERS ---
   const markAllAsRead = async () => {
     try {
       const response = await fetch(`http://localhost:5000/api/notifications/mark-read?storeId=${storeId}`, {

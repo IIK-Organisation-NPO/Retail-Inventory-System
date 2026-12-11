@@ -1,11 +1,17 @@
 // src/pages/Auth/SignupStoreOwner.jsx
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+
+// Import the stylesheet for the auth/registration pages
 import "../../Style/components/auth.css";
 import Footer from "../../components/common/Footer";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import PasswordInput from "../../components/common/PasswordInput";
 import PasswordRequirements from "../../components/common/PasswordRequirements";
+import RecoveryCodesModal from "../../components/common/RecoveryCodesModal";
+import { createRecoveryCodes } from "../../utils/recoveryCodes";
+
+// Import background and logo images from the assets directory
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
 import Logo from "../../assets/images/IIK logo.png";
 
@@ -14,7 +20,7 @@ const OTP_RESEND_SECONDS = 30;
 
 const SignupStoreOwner = () => {
   const navigate = useNavigate();
-  // CHANGED: adopt the confirmation hook from origin/kgotso.
+  // Adopt the confirmation hook from origin/kgotso
   const confirm = useConfirmation();
 
   // --- Form State ---
@@ -41,6 +47,7 @@ const SignupStoreOwner = () => {
   // --- Verification Modal State ---
   const [showPopup, setShowPopup] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState(null); // NEW from origin/kgotso
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(""));
   const [otpError, setOtpError] = useState("");
   const [resendSeconds, setResendSeconds] = useState(OTP_RESEND_SECONDS);
@@ -145,9 +152,7 @@ const SignupStoreOwner = () => {
       return; // Stop submission if there are errors
     }
 
-    // CHANGED: confirm before creating the account (from origin/kgotso,
-    // moved to the correct place — before the registration POST, not
-    // before OTP verification).
+    // Confirm before creating the account
     const confirmed = await confirm({
       variant: "primary",
       title: "Create store owner account?",
@@ -195,6 +200,10 @@ const SignupStoreOwner = () => {
   };
 
   // --- API Call: Verify Email ---
+  // Kept HEAD's backend verify. Kgotso's client-only stub (generate codes
+  // without hitting the server) was replaced, BUT we now generate recovery
+  // codes on success and show Kgotso's RecoveryCodesModal — that's the new
+  // work being preserved.
   const handleVerifyEmail = async () => {
     if (otp.some((digit) => !digit)) {
       setOtpError("Enter all six digits to verify your email.");
@@ -219,6 +228,14 @@ const SignupStoreOwner = () => {
         throw new Error(data.message || "Verification failed");
       }
 
+      // Generate recovery codes — Kgotso's new feature, kept.
+      // Prefer server-issued codes if the API returns them; otherwise
+      // fall back to the client generator.
+      const codes = Array.isArray(data.recoveryCodes) && data.recoveryCodes.length > 0
+        ? data.recoveryCodes
+        : createRecoveryCodes();
+
+      setRecoveryCodes(codes);
       setShowPopup(false);
       setAccountCreated(true);
     } catch (err) {
@@ -431,7 +448,7 @@ const SignupStoreOwner = () => {
                 {validationErrors.password && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.password}</span>}
               </div>
 
-              {/* NOTE: I deleted the duplicate Confirm Password block here */}
+              {/* NOTE: duplicate Confirm Password block deleted earlier */}
               <div className="input-group">
                 <label>Confirm password</label>
                 <PasswordInput
@@ -544,9 +561,22 @@ const SignupStoreOwner = () => {
       )}
 
       {/* =========================================
-          SUCCESS MODAL
+          SUCCESS / RECOVERY CODES MODAL
+          Kgotso's RecoveryCodesModal kept; if for some reason
+          recoveryCodes is missing, HEAD's plain success modal
+          is used as a fallback so the user isn't stranded.
           ========================================= */}
-      {accountCreated && (
+      {accountCreated && recoveryCodes && (
+        <RecoveryCodesModal
+          codes={recoveryCodes}
+          onContinue={() => {
+            setAccountCreated(false);
+            setRecoveryCodes(null);
+            navigate("/login/store-owner-staff");
+          }}
+        />
+      )}
+      {accountCreated && !recoveryCodes && (
         <div className="modal-overlay">
           <div className="modal-card" role="status" aria-live="polite">
             <div className="modal-header">

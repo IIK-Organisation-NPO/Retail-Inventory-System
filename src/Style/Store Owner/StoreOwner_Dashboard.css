@@ -301,6 +301,78 @@
   color: #1e40af;
 }
 
+.procurement-network-card {
+  padding: 14px 16px;
+}
+
+.procurement-network-header {
+  margin-bottom: 10px;
+}
+
+.procurement-network-header h3 {
+  font-size: 1rem;
+}
+
+.procurement-network-header .btn-outline {
+  padding: 6px 10px;
+  font-size: 0.75rem;
+}
+
+.procurement-network-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.procurement-network-table {
+  min-width: 560px;
+}
+
+.procurement-network-table th,
+.procurement-network-table td {
+  padding: 7px 8px;
+  font-size: 0.78rem;
+}
+
+.procurement-network-table th:first-child,
+.procurement-network-table td:first-child {
+  padding-left: 0;
+}
+
+.procurement-network-product {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #111;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.procurement-network-product:hover {
+  color: #4b5563;
+}
+
+.procurement-network-status {
+  padding: 3px 8px;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.procurement-network-status.status-quoted {
+  background-color: #eff6ff;
+  color: #1e40af;
+}
+
+.procurement-network-status.status-mixed-status,
+.procurement-network-status.status-open,
+.procurement-network-status.status-cancelled,
+.procurement-network-status.status-supplier-confirmed {
+  background-color: #f3f4f6;
+  color: #4b5563;
+}
+
 /* --- Responsive Adjustments --- */
 @media (max-width: 1200px) {
   .stat-cards-grid {

@@ -7,15 +7,69 @@ import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/Stor
 import {
   acceptProcurementQuote,
   fetchProcurement,
+  fetchProcurementProducts,
   getActiveStoreId,
   saveStoreOwnerProcurementRequest,
 } from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwnerProcument.css";
 
+const PAGE_SIZE = 7;
+
 const formatRand = (amount) =>
   `R${Number(amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const errorStyle = { color: "#b00020", fontSize: "0.875rem" };
+
+// Labels shown on screen (the server's own status words are kept for the logic)
+const requestLabel = (status) => (status === "Pending" ? "Open" : status);
+const quoteLabel = (status) => (status === "New" ? "Submitted" : status);
+const statusClass = (label) =>
+  `procurement-status ${String(label).toLowerCase().replace(/\s+/g, "-")}`;
+
+// The server sends the closing date as "14 Dec". Add the year that puts it closest to today.
+const closesWithYear = (short) => {
+  const match = /^(\d{1,2}) (\w{3})$/.exec(String(short || "").trim());
+  if (!match) return short || "";
+  const now = new Date();
+  let best = null;
+  [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].forEach((year) => {
+    const date = new Date(`${match[1]} ${match[2]} ${year}`);
+    if (Number.isNaN(date.getTime())) return;
+    if (!best || Math.abs(date - now) < Math.abs(best - now)) best = date;
+  });
+  return best
+    ? best.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
+    : short;
+};
+
+const paginate = (items, page) => {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), pages);
+  const start = (safePage - 1) * PAGE_SIZE;
+  return { rows: items.slice(start, start + PAGE_SIZE), page: safePage, pages, start };
+};
+
+const Pager = ({ total, view, onPage }) => {
+  if (total === 0) return null;
+  const first = view.start + 1;
+  const last = Math.min(view.start + PAGE_SIZE, total);
+  return (
+    <div className="procurement-demand-pagination">
+      <span>Showing {first}-{last} of {total}</span>
+      {view.pages > 1 && (
+        <div>
+          <button type="button" disabled={view.page <= 1} onClick={() => onPage(view.page - 1)}>
+            Previous
+          </button>
+          <span>{view.page} / {view.pages}</span>
+          <button type="button" disabled={view.page >= view.pages} onClick={() => onPage(view.page + 1)}>
+            Next
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => (
   <div className="procurement-modal-backdrop" onMouseDown={(event) => {
@@ -33,18 +87,15 @@ const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => 
 );
 
 const StoreOwnerProcument = () => {
-  // CHANGED: adopt the confirmation hook from origin/kgotso.
   const confirm = useConfirmation();
-
   const storeId = getActiveStoreId();
 
   const [requests, setRequests] = useState([]);
   const [quotes, setQuotes] = useState([]);
+  const [units, setUnits] = useState({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All statuses");
-  const [dateFilter, setDateFilter] = useState("Any date");
+  const [demandPage, setDemandPage] = useState(1);
   const [requestPage, setRequestPage] = useState(1);
   const [quotePage, setQuotePage] = useState(1);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
@@ -73,7 +124,21 @@ const StoreOwnerProcument = () => {
     return () => { cancelled = true; };
   }, [storeId]);
 
-  // Used after saving a request or confirming an order, and by the Reload button
+  // Units (kg, l, unit...) come from the product list; the page still works without them
+  useEffect(() => {
+    let cancelled = false;
+    fetchProcurementProducts()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list)) return;
+        setUnits(Object.fromEntries(
+          list.filter((p) => p.name).map((p) => [p.name, p.unit || ""])
+        ));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Used after saving a request or confirming an order, and by the Refresh button
   const reload = async () => {
     setLoadError("");
     try {
@@ -85,29 +150,47 @@ const StoreOwnerProcument = () => {
     }
   };
 
+  const unitFor = (product) => units[product] || "unit";
+
   const activeQuotes = useMemo(
     () => quotes.filter((quote) => !declinedIds.includes(quote.id)),
     [quotes, declinedIds]
   );
 
-  const matchingRequests = useMemo(() => requests.filter((request) => {
-    const matchesSearch = `${request.product} ${activeQuotes
-      .filter((quote) => quote.requestId === request.id)
-      .map((quote) => quote.supplier)
-      .join(" ")}`.toLowerCase().includes(search.trim().toLowerCase());
-    const matchesStatus = statusFilter === "All statuses" || request.status === statusFilter;
-    const matchesDate = dateFilter === "Any date" ||
-      (dateFilter === "Closed" ? request.status === "Closed" : request.status !== "Closed");
-    return matchesSearch && matchesStatus && matchesDate;
-  }), [dateFilter, activeQuotes, requests, search, statusFilter]);
+  // Combined demand: this store's requests grouped by product
+  const demandGroups = useMemo(() => {
+    const map = new Map();
+    requests.forEach((request) => {
+      const group = map.get(request.product) || {
+        product: request.product,
+        total: 0,
+        statuses: new Set(),
+        requestIds: [],
+      };
+      group.total += Number(request.quantity) || 0;
+      group.statuses.add(requestLabel(request.status));
+      group.requestIds.push(request.id);
+      map.set(request.product, group);
+    });
+    return [...map.values()]
+      .map((group) => ({
+        product: group.product,
+        total: group.total,
+        stores: 1,
+        status: group.statuses.size === 1 ? [...group.statuses][0] : "Mixed status",
+        responses: activeQuotes.filter((quote) => group.requestIds.includes(quote.requestId)).length,
+      }))
+      .sort((a, b) => a.product.localeCompare(b.product));
+  }, [requests, activeQuotes]);
 
-  const matchingQuotes = useMemo(() => activeQuotes.filter((quote) => (
-    `${quote.product} ${quote.supplier}`.toLowerCase().includes(search.trim().toLowerCase())
-  )), [activeQuotes, search]);
+  const pendingCount = requests.filter(
+    (request) => request.status === "Pending" || request.status === "Quoted"
+  ).length;
 
-  const pageSize = 4;
-  const visibleRequests = matchingRequests.slice((requestPage - 1) * pageSize, requestPage * pageSize);
-  const visibleQuotes = matchingQuotes.slice((quotePage - 1) * pageSize, quotePage * pageSize);
+  const demandView = paginate(demandGroups, demandPage);
+  const requestView = paginate(requests, requestPage);
+  const quoteView = paginate(activeQuotes, quotePage);
+
   const selectedRequest = selectedQuote
     ? requests.find((request) => request.id === selectedQuote.requestId)
     : null;
@@ -117,19 +200,15 @@ const StoreOwnerProcument = () => {
 
   const openNewRequest = () => setRequestModalOpen(true);
 
-  const clearFilters = () => {
-    setSearch("");
-    setStatusFilter("All statuses");
-    setDateFilter("Any date");
-    setRequestPage(1);
-    setQuotePage(1);
-  };
-
-  // Throws when the server rejects the request, so the popup can show the errors under its fields
+  // Throws when the server rejects the request, so the popup can show the errors under its fields.
+  // The list is reloaded either way, because a multi-product request can be partly saved.
   const submitRequest = async (nextRequest) => {
-    await saveStoreOwnerProcurementRequest(nextRequest, storeId);
-    setRequestPage(1);
-    await reload();
+    try {
+      await saveStoreOwnerProcurementRequest(nextRequest, storeId);
+    } finally {
+      setRequestPage(1);
+      await reload();
+    }
   };
 
   const openQuote = (quote) => {
@@ -168,9 +247,6 @@ const StoreOwnerProcument = () => {
 
   const declineQuote = async () => {
     if (!selectedQuote) return;
-
-    // CHANGED: confirm before declining (from origin/kgotso). Declining is
-    // irreversible, so a guard here is meaningful.
     const confirmed = await confirm({
       variant: "danger",
       title: "Decline supplier quote?",
@@ -179,36 +255,39 @@ const StoreOwnerProcument = () => {
     });
     if (!confirmed) return;
 
-    // KEPT: hide the quote locally (from HEAD). origin/kgotso's approach of
-    // mutating the quote's status doesn't persist and duplicates the same
-    // "don't show this quote again" intent.
     setDeclinedIds((current) => [...current, selectedQuote.id]);
     setSelectedQuote(null);
   };
 
-  const openRequestDetails = (request) => setRequestDetails(request);
+  const requestResponses = (requestId) =>
+    activeQuotes.filter((quote) => quote.requestId === requestId).length;
 
-  const pageCount = (items) => Math.max(1, Math.ceil(items / pageSize));
-  const paginationLabel = (page, total, count) => {
-    if (count === 0) return "Showing 0 results";
-    const first = (page - 1) * pageSize + 1;
-    return `Showing ${first} to ${Math.min(page * pageSize, count)} of ${count} ${total}`;
-  };
+  const detailQuotes = requestDetails
+    ? activeQuotes.filter((quote) => quote.requestId === requestDetails.id && quote.status === "New")
+    : [];
 
   return (
     <div className="so-layout procurement-layout">
       <StoreOwnerSidebar />
       <main className="so-main procurement-main">
         <header className="so-header procurement-header">
-          <h1 className="so-page-title">Procurement network</h1>
+          <h1 className="so-page-title">Procurement</h1>
           <div className="so-header-actions">
             <StoreOwner_StoreSwitcher />
             <button type="button" className="so-btn so-btn-primary" onClick={openNewRequest}>
-              New request
+              Create request
             </button>
             <StoreOwner_UserMenu />
           </div>
         </header>
+
+        <section className="procurement-intro-card">
+          <div>
+            <h2>Buy together, source locally</h2>
+            <p>Create a product request. Eligible suppliers can quote, and you can accept a quote for your store.</p>
+          </div>
+          <button type="button" className="so-btn so-btn-outline" onClick={reload}>Refresh</button>
+        </section>
 
         {loading && <p role="status">Loading procurement…</p>}
         {loadError && (
@@ -218,179 +297,157 @@ const StoreOwnerProcument = () => {
           </div>
         )}
 
-        <div className="procurement-toolbar">
-          <label className="procurement-search">
-            <span className="procurement-visually-hidden">Search by product or supplier</span>
-            <input
-              type="search"
-              placeholder="Search by product or supplier"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setRequestPage(1);
-                setQuotePage(1);
-              }}
-            />
-          </label>
-          <label>
-            <span className="procurement-visually-hidden">Filter by status</span>
-            <select value={statusFilter} onChange={(event) => {
-              setStatusFilter(event.target.value);
-              setRequestPage(1);
-            }}>
-              <option>All statuses</option>
-              <option>Pending</option>
-              <option>Quoted</option>
-              <option>Ordered</option>
-              <option>Closed</option>
-            </select>
-          </label>
-          <label>
-            <span className="procurement-visually-hidden">Filter by date</span>
-            <select value={dateFilter} onChange={(event) => {
-              setDateFilter(event.target.value);
-              setRequestPage(1);
-            }}>
-              <option>Any date</option>
-              <option>Open requests</option>
-              <option>Closed</option>
-            </select>
-          </label>
-          <button type="button" className="so-btn so-btn-outline procurement-clear" onClick={clearFilters}>
-            Clear
-          </button>
-        </div>
+        <section className="procurement-demand-summary">
+          <div className="procurement-demand-summary-card">
+            <span>Pending requests</span>
+            <strong>{pendingCount}</strong>
+            <small>Open or quoted requests from this store</small>
+          </div>
+          <div className="procurement-demand-summary-card">
+            <span>Aggregated demand</span>
+            <strong>{demandGroups.length}</strong>
+            <small>Open product groups across requests</small>
+          </div>
+          <div className="procurement-demand-summary-card">
+            <span>Supplier responses</span>
+            <strong>{activeQuotes.length}</strong>
+            <small>Quotes received for this store&apos;s requests</small>
+          </div>
+        </section>
 
-        <section className="procurement-panel" aria-labelledby="procurement-requests-heading">
-          <h2 id="procurement-requests-heading">My requests</h2>
+        <section className="procurement-panel procurement-demand-panel" aria-labelledby="procurement-demand-heading">
+          <div className="procurement-panel-heading">
+            <h2 id="procurement-demand-heading">Combined demand by product</h2>
+            <p>Requests are grouped by product, so suppliers can quote on the total demand.</p>
+          </div>
           <div className="procurement-table-scroll">
-            <table className="procurement-table">
+            <table className="procurement-table procurement-demand-table">
               <thead>
                 <tr>
                   <th scope="col">Product</th>
-                  <th scope="col">My quantity</th>
-                  <th scope="col">Closes</th>
+                  <th scope="col">Aggregated demand</th>
+                  <th scope="col">Stores</th>
                   <th scope="col">Status</th>
-                  <th scope="col"><span className="procurement-visually-hidden">Actions</span></th>
+                  <th scope="col">Supplier responses</th>
                 </tr>
               </thead>
               <tbody>
-                {visibleRequests.map((request) => (
-                  <tr key={request.id}>
-                    <td>{request.product}</td>
-                    <td>{request.quantity}</td>
-                    <td>{request.closes}</td>
-                    <td><span className={`procurement-status ${request.status.toLowerCase().replace(/\s+/g, "-")}`}>{request.status}</span></td>
-                    <td>
-                      <button type="button" className="procurement-link" onClick={() => openRequestDetails(request)}>
-                        {request.status === "Quoted" ? "View quote" : "View"}
-                      </button>
-                    </td>
+                {demandView.rows.map((group) => (
+                  <tr key={group.product}>
+                    <td>{group.product}</td>
+                    <td>{group.total} {unitFor(group.product)}</td>
+                    <td>{group.stores}</td>
+                    <td><span className={statusClass(group.status)}>{group.status}</span></td>
+                    <td>{group.responses}</td>
                   </tr>
                 ))}
-                {visibleRequests.length === 0 && (
-                  <tr>
-                    <td className="procurement-empty" colSpan="5">
-                      {requests.length === 0 ? "No requests yet." : "No requests match your filters."}
-                    </td>
-                  </tr>
+                {demandGroups.length === 0 && (
+                  <tr><td className="procurement-empty" colSpan="5">No requests yet.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
-          <div className="procurement-pagination">
-            <span>{paginationLabel(requestPage, "requests", matchingRequests.length)}</span>
-            <div>
-              <button
-                type="button"
-                className="so-btn so-btn-outline"
-                disabled={requestPage <= 1}
-                onClick={() => setRequestPage((page) => page - 1)}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="so-btn so-btn-primary"
-                disabled={requestPage >= pageCount(matchingRequests.length)}
-                onClick={() => setRequestPage((page) => page + 1)}
-              >
-                Next
-              </button>
-            </div>
+          <Pager total={demandGroups.length} view={demandView} onPage={setDemandPage} />
+        </section>
+
+        <section className="procurement-panel" aria-labelledby="procurement-requests-heading">
+          <div className="procurement-panel-heading">
+            <h2 id="procurement-requests-heading">My requests</h2>
+            <p>Track request status and supplier responses for this store.</p>
           </div>
+          <div className="procurement-table-scroll">
+            <table className="procurement-table procurement-requests-table">
+              <thead>
+                <tr>
+                  <th scope="col">Request ID</th>
+                  <th scope="col">Product(s)</th>
+                  <th scope="col">Quantity / items</th>
+                  <th scope="col">Closes</th>
+                  <th scope="col">Supplier responses</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {requestView.rows.map((request) => {
+                  const label = requestLabel(request.status);
+                  return (
+                    <tr key={request.id}>
+                      <td>
+                        <button type="button" className="procurement-request-id" onClick={() => setRequestDetails(request)}>
+                          #{request.id}
+                        </button>
+                      </td>
+                      <td>{request.product}</td>
+                      <td>{request.quantity} {unitFor(request.product)}</td>
+                      <td>{closesWithYear(request.closes)}</td>
+                      <td>{requestResponses(request.id)}</td>
+                      <td><span className={statusClass(label)}>{label}</span></td>
+                      <td>
+                        {request.status === "Quoted" && (
+                          <button type="button" className="procurement-cancel-link" onClick={() => setRequestDetails(request)}>
+                            Review quote
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {requests.length === 0 && (
+                  <tr><td className="procurement-empty" colSpan="7">No requests yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <Pager total={requests.length} view={requestView} onPage={setRequestPage} />
         </section>
 
         <section className="procurement-panel" aria-labelledby="procurement-responses-heading">
-          <h2 id="procurement-responses-heading">Supplier responses</h2>
+          <div className="procurement-panel-heading">
+            <h2 id="procurement-responses-heading">Supplier responses</h2>
+            <p>Review prices and fulfilment options, then choose a quote for your request.</p>
+          </div>
           <div className="procurement-table-scroll">
             <table className="procurement-table procurement-response-table">
               <thead>
                 <tr>
                   <th scope="col">Product</th>
                   <th scope="col">Supplier</th>
-                  <th scope="col">Price per unit</th>
-                  <th scope="col">Delivery or collection</th>
+                  <th scope="col">Your quantity</th>
+                  <th scope="col">Unit price</th>
+                  <th scope="col">Delivery date</th>
                   <th scope="col">Status</th>
-                  <th scope="col"><span className="procurement-visually-hidden">Actions</span></th>
+                  <th scope="col">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {visibleQuotes.map((quote) => (
-                  <tr key={quote.id}>
-                    <td>{quote.product}</td>
-                    <td>{quote.supplier}</td>
-                    <td>{formatRand(quote.unitPrice)}</td>
-                    <td>
-                      {quote.delivery}
-                      {quote.collectionAvailable && quote.collectionDate
-                        ? `, or collect from ${quote.collectionDate}`
-                        : ""}
-                    </td>
-                    <td><span className={`procurement-status ${quote.status.toLowerCase().replace(/\s+/g, "-")}`}>{quote.status}</span></td>
-                    <td>
-                      <button type="button" className="procurement-link" onClick={() => openQuote(quote)}>
-                        {quote.status === "New" ? "View quote" : "View"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {visibleQuotes.length === 0 && (
-                  <tr>
-                    <td className="procurement-empty" colSpan="6">
-                      {quotes.length === 0 ? "No supplier responses yet." : "No supplier responses match your search."}
-                    </td>
-                  </tr>
+                {quoteView.rows.map((quote) => {
+                  const request = requests.find((item) => item.id === quote.requestId);
+                  const label = quoteLabel(quote.status);
+                  return (
+                    <tr key={quote.id}>
+                      <td>{quote.product}</td>
+                      <td>{quote.supplier}</td>
+                      <td>{request ? request.quantity : ""}</td>
+                      <td>{formatRand(quote.unitPrice)}</td>
+                      <td>{quote.deliveryDate}</td>
+                      <td><span className={statusClass(label)}>{label}</span></td>
+                      <td>
+                        <button type="button" className="procurement-link" onClick={() => openQuote(quote)}>
+                          Review
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {activeQuotes.length === 0 && (
+                  <tr><td className="procurement-empty" colSpan="7">No supplier responses yet.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
-          <div className="procurement-pagination">
-            <span>{paginationLabel(quotePage, "responses", matchingQuotes.length)}</span>
-            <div>
-              <button
-                type="button"
-                className="so-btn so-btn-outline"
-                disabled={quotePage <= 1}
-                onClick={() => setQuotePage((page) => page - 1)}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="so-btn so-btn-primary"
-                disabled={quotePage >= pageCount(matchingQuotes.length)}
-                onClick={() => setQuotePage((page) => page + 1)}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <Pager total={activeQuotes.length} view={quoteView} onPage={setQuotePage} />
         </section>
-
-        <aside className="procurement-privacy-note">
-          Suppliers can see your store name, address and units for each request you submit. Your contact person and number are shared when you confirm an order.
-        </aside>
       </main>
 
       {requestModalOpen && (
@@ -401,17 +458,48 @@ const StoreOwnerProcument = () => {
       )}
 
       {requestDetails && (
-        <ProcurementModal labelledBy="request-details-title" onClose={() => setRequestDetails(null)}>
+        <ProcurementModal
+          labelledBy="request-details-title"
+          onClose={() => setRequestDetails(null)}
+          className="procurement-request-detail-modal"
+        >
           <div className="procurement-modal-heading">
-            <h2 id="request-details-title">Request details</h2>
+            <h2 id="request-details-title">Request #{requestDetails.id}</h2>
             <button type="button" className="procurement-close" aria-label="Close" onClick={() => setRequestDetails(null)}>×</button>
           </div>
           <p className="procurement-modal-description">
-            {requestDetails.product} · {requestDetails.quantity} units · {requestDetails.status}
+            Product details and supplier responses for this request.
           </p>
-          {activeQuotes.some((quote) => quote.requestId === requestDetails.id && quote.status === "New") ? (
+          <div className="procurement-request-summary">
+            <div><span>Closes</span><strong>{closesWithYear(requestDetails.closes)}</strong></div>
+            <div>
+              <span>Status</span>
+              <span className={statusClass(requestLabel(requestDetails.status))}>
+                {requestLabel(requestDetails.status)}
+              </span>
+            </div>
+          </div>
+          <div className="procurement-table-scroll">
+            <table className="procurement-table procurement-request-items-table">
+              <thead>
+                <tr>
+                  <th scope="col">Product</th>
+                  <th scope="col">Quantity</th>
+                  <th scope="col">Responses</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>{requestDetails.product}</td>
+                  <td>{requestDetails.quantity} {unitFor(requestDetails.product)}</td>
+                  <td>{requestResponses(requestDetails.id)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {detailQuotes.length > 0 ? (
             <div className="procurement-modal-actions">
-              {activeQuotes.filter((quote) => quote.requestId === requestDetails.id && quote.status === "New").map((quote) => (
+              {detailQuotes.map((quote) => (
                 <button
                   type="button"
                   className="so-btn so-btn-primary"
@@ -428,9 +516,9 @@ const StoreOwnerProcument = () => {
           ) : (
             <p className="procurement-modal-note">No new supplier quotes are available for this request yet.</p>
           )}
-          <div className="procurement-modal-actions">
-            <button type="button" className="so-btn so-btn-outline" onClick={() => setRequestDetails(null)}>Close</button>
-          </div>
+          <button type="button" className="so-btn so-btn-outline procurement-request-close" onClick={() => setRequestDetails(null)}>
+            Close
+          </button>
         </ProcurementModal>
       )}
 

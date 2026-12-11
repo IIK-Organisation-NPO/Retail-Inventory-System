@@ -80,6 +80,10 @@
   transform: rotate(45deg) translateY(-2px);
 }
 
+.reports-toolbar.procurement-toolbar {
+  margin-bottom: 12px;
+}
+
 .inventory-report {
   display: flex;
   flex-direction: column;
@@ -263,70 +267,67 @@
 .procurement-report {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
-.procurement-report-stats {
-  gap: 16px;
+.procurement-report .procurement-report-stats {
+  gap: 12px;
   margin-bottom: 0;
 }
 
 .procurement-report .stat-card {
   min-width: 0;
-  padding: 16px;
+  padding: 12px;
   border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  border-radius: 6px;
   background: #fff;
 }
 
 .procurement-report .stat-label {
-  margin-bottom: 4px;
-  font-size: 13px;
+  margin-bottom: 2px;
+  font-size: 12px;
+  line-height: 1.2;
   color: #60636a;
 }
 
-.procurement-report .stat-value {
-  margin: 0 0 3px;
-  font-size: 25px;
+.procurement-report .report-stats-grid .stat-value {
+  margin: 0 0 2px;
+  font-size: 24px;
   line-height: 1.15;
 }
 
 .procurement-report .stat-sub {
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.2;
   color: #737780;
 }
 
 .procurement-report-main {
   display: grid;
   grid-template-columns: 1.45fr 1fr;
-  gap: 16px;
-}
-
-.procurement-report-secondary {
-  display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 16px;
+  gap: 12px;
 }
 
 .procurement-report .card {
   min-width: 0;
-  padding: 20px;
+  min-height: 340px;
+  padding: 14px;
   border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  border-radius: 6px;
   background: #fff;
 }
 
 .procurement-card-title {
-  margin: 0 0 20px;
+  margin: 0 0 14px;
   color: #111;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 700;
 }
 
 .procurement-demand-list {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
 }
 
 .procurement-demand-heading {
@@ -334,20 +335,23 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 4px 4px;
-  font-size: 13px;
+  margin: 0 2px 6px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .procurement-demand-heading strong {
   white-space: nowrap;
+  color: #777;
+  font-weight: 400;
 }
 
 .procurement-demand-bar {
   display: flex;
-  height: 18px;
+  height: 10px;
   overflow: hidden;
-  margin: 0 4px;
-  border-radius: 5px;
+  margin: 0 2px;
+  border-radius: 3px;
   background: #efeff0;
 }
 
@@ -360,28 +364,30 @@
 }
 
 .procurement-demand-item p {
-  margin: 3px 4px 0;
+  margin: 4px 2px 0;
   color: #666;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .procurement-demand-legend {
   display: flex;
-  gap: 18px;
-  margin: 18px 4px 0;
+  gap: 14px;
+  margin: 16px 2px 0;
   color: #666;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .procurement-demand-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
 }
 
 .procurement-demand-dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 1px;
 }
 
@@ -404,35 +410,31 @@
 
 .procurement-quotes-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   color: #222;
-  font-size: 13px;
+  font-size: 11px;
+  line-height: 1.4;
   text-align: left;
 }
+
+.procurement-quotes-table th:nth-child(1) { width: 30%; }
+.procurement-quotes-table th:nth-child(2) { width: 36%; }
+.procurement-quotes-table th:nth-child(3) { width: 16%; }
+.procurement-quotes-table th:nth-child(4) { width: 18%; }
 
 .procurement-quotes-table th,
 .procurement-quotes-table td {
   padding: 12px 8px;
   border-bottom: 1px solid #ececee;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .procurement-quotes-table th {
   color: #666;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-}
-
-.procurement-note-card .procurement-card-title {
-  margin-bottom: 14px;
-}
-
-.procurement-note-card p {
-  margin: 0;
-  padding: 12px 4px 0;
-  border-top: 1px solid #ececee;
-  color: #333;
-  font-size: 14px;
 }
 
 .export-btn {
@@ -637,8 +639,7 @@
     grid-template-columns: 1fr 1fr;
   }
 
-  .procurement-report-main,
-  .procurement-report-secondary {
+  .procurement-report-main {
     grid-template-columns: 1fr;
   }
 }
@@ -677,6 +678,6 @@
   }
 
   .procurement-report .card {
-    padding: 16px;
+    padding: 12px;
   }
 }
