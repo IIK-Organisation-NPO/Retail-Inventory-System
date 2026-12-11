@@ -10,7 +10,6 @@ const PERIOD_OPTIONS = [
 
 const StoreOwner_PeriodPopup = ({
   value,
-  buttonLabel,
   onApply,
   onClose,
   includeAllTime = false,
