@@ -1,6 +1,20 @@
 const jwt = require('jsonwebtoken');
+const db = require('../config/db');
+
+// Works whether config/db exports a callback pool or a promise pool
+const pool = typeof db.promise === 'function' ? db.promise() : db;
+
+// Which table and ID column hold each role's account (used to check IsActive).
+const ACCOUNT_TABLES = {
+  ADMIN:    { table: 'admin',    idColumn: 'AdminID' },
+  OWNER:    { table: 'owner',    idColumn: 'OwnerID' },
+  STAFF:    { table: 'staff',    idColumn: 'StaffID' },
+  SUPPLIER: { table: 'supplier', idColumn: 'SupplierID' },
+};
 
 // --- VERIFY TOKEN ---
+// Checks the token AND that the account is still active, so disabling a user
+// stops them straight away instead of when their token expires.
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -9,10 +23,37 @@ const verifyToken = (req, res, next) => {
     return res.status(401).json({ message: "Access Denied. No token provided." });
   }
 
-  jwt.verify(token, process.env.JWT_SECRET || 'super_secret_mvp_key', (err, decoded) => {
+  jwt.verify(token, process.env.JWT_SECRET || 'super_secret_mvp_key', async (err, decoded) => {
     if (err) {
       return res.status(403).json({ message: "Invalid or expired token." });
     }
+
+    const account = ACCOUNT_TABLES[String(decoded.role || '').toUpperCase()];
+    if (!account) {
+      return res.status(403).json({ message: "Access Denied. User role not found in token." });
+    }
+
+    try {
+      const [rows] = await pool.query(
+        `SELECT IsActive FROM ${account.table} WHERE ${account.idColumn} = ? LIMIT 1`,
+        [decoded.id]
+      );
+
+      if (rows.length === 0) {
+        return res.status(401).json({ message: "Account not found.", code: "ACCOUNT_NOT_FOUND" });
+      }
+
+      if (Number(rows[0].IsActive) !== 1) {
+        return res.status(403).json({
+          message: "Account disabled. Contact Administrator.",
+          code: "ACCOUNT_DISABLED",
+        });
+      }
+    } catch (dbErr) {
+      console.error('verifyToken account check error:', dbErr.message);
+      return res.status(500).json({ message: "Could not verify your account." });
+    }
+
     req.user = decoded;
     next();
   });

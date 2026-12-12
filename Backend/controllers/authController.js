@@ -3,6 +3,7 @@ const sendSMS = require('../config/sms');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
+const { recordLogin } = require('../services/sessionService');
 
 const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
@@ -132,6 +133,10 @@ const processLogin = async (user, actualRole, providedPassword, res) => {
       process.env.JWT_SECRET || 'super_secret_mvp_key', 
       { expiresIn: '1d' }
     );
+
+    // Record the sign-in (feeds "Last sign-in" on the admin Users page).
+    // recordLogin never throws, so a problem here cannot block the login.
+    await recordLogin(actualRole, userId);
 
     res.status(200).json({
       message: "Login successful",

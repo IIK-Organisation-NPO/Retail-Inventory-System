@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+// src/components/Admin/AdminSidebar.jsx
+import { useCallback, useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
-import {
-  getAdminApprovalCounts,
-  subscribeToAdminApprovalChanges,
-} from "../../data/adminApprovalStatus";
+import { subscribeToAdminCountsChanged } from "../../utils/adminCounts";
 import SidebarActions from "../common/SidebarActions";
 import "../../Style/Admin/AdminSidebar.css";
+
+const API_BASE = "http://localhost:5000";
 
 const ADMIN_NAV_ITEMS = [
   { label: "Dashboard", to: "/admin/dashboard" },
@@ -17,13 +17,52 @@ const ADMIN_NAV_ITEMS = [
   { label: "Announcements", to: "/admin/announcements" },
 ];
 
-const AdminSidebar = () => {
-  const [approvalCounts, setApprovalCounts] = useState(getAdminApprovalCounts);
+const getAuthToken = () =>
+  localStorage.getItem("adminToken") || localStorage.getItem("token");
 
-  useEffect(
-    () => subscribeToAdminApprovalChanges(() => setApprovalCounts(getAdminApprovalCounts())),
-    []
-  );
+const AdminSidebar = () => {
+  // Number of applications waiting for review.
+  const [counts, setCounts] = useState({ stores: 0, suppliers: 0 });
+
+  const loadCounts = useCallback(async () => {
+    const token = getAuthToken();
+    if (!token) return;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/sidebar-counts`, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const body = await res.json();
+      setCounts({
+        stores: Number(body.stores) || 0,
+        suppliers: Number(body.suppliers) || 0,
+      });
+    } catch {
+      // Keep the last known numbers if the server cannot be reached.
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      await loadCounts();
+    };
+    run();
+
+    // Refresh after an approve / reject / suspend, and when the tab regains focus.
+    const unsubscribe = subscribeToAdminCountsChanged(loadCounts);
+    window.addEventListener("focus", loadCounts);
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      window.removeEventListener("focus", loadCounts);
+    };
+  }, [loadCounts]);
 
   return (
     <aside className="admin-sidebar">
@@ -34,9 +73,9 @@ const AdminSidebar = () => {
       <nav className="admin-sidebar-nav" aria-label="Administrator navigation">
         {ADMIN_NAV_ITEMS.map((item) => {
           const badge = item.to === "/admin/stores"
-            ? approvalCounts.stores
+            ? counts.stores
             : item.to === "/admin/suppliers"
-              ? approvalCounts.suppliers
+              ? counts.suppliers
               : 0;
 
           return (

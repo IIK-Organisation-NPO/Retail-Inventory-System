@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
@@ -12,6 +12,7 @@ import "../../Style/Staff/StaffSell.css";
 const StoreOwner_Sell = () => {
   const confirm = useConfirmation();
   const navigate = useNavigate();
+  const searchInputRef = useRef(null);
 
   // The active store always comes from the store switcher (saved in localStorage)
   const storeId = localStorage.getItem("activeStoreId") || 1;
@@ -138,6 +139,22 @@ const StoreOwner_Sell = () => {
     setCashChange(0);
     setReceived("");
     setCardAmount("");
+  };
+
+  // Puts the whole screen back to a blank, ready-for-the-next-customer state:
+  // no items, no search text, no payment amounts, payment method back to Cash,
+  // no messages, receipt closed, and the cursor back in the search box.
+  const startNewSale = () => {
+    setCompletedSale(null);
+    setCart([]);
+    setQuery("");
+    setPayment("Cash");
+    resetTender();
+    setError("");
+    setNotice("");
+    setPendingRemovalId(null);
+    // Wait for the receipt to close before moving the cursor.
+    setTimeout(() => searchInputRef.current?.focus(), 0);
   };
 
   const changeQuantity = (productId, changeBy) => {
@@ -269,7 +286,10 @@ const StoreOwner_Sell = () => {
         recordedAt: new Date(),
       });
 
+      // Clear the screen behind the receipt straight away.
       setCart([]);
+      setQuery("");
+      setPayment("Cash");
       resetTender();
       setError("");
       setNotice("");
@@ -352,6 +372,7 @@ const StoreOwner_Sell = () => {
             <div className="staff-sell-search-row">
               <input
                 id="staff-sell-search"
+                ref={searchInputRef}
                 type="search"
                 aria-label="Search products by name or barcode"
                 placeholder=""
@@ -592,7 +613,7 @@ const StoreOwner_Sell = () => {
       {completedSale && (
         <SaleReceiptPopup
           sale={completedSale}
-          onClose={() => setCompletedSale(null)}
+          onClose={startNewSale}
           onUpdateSale={() => {
             setCart(
               completedSale.items.map((item) => ({
@@ -608,12 +629,7 @@ const StoreOwner_Sell = () => {
               `/store-owner/sales-history/${encodeURIComponent(completedSale.saleId)}/update`
             );
           }}
-          onNewSale={() => {
-            setCompletedSale(null);
-            resetTender();
-            setError("");
-            setNotice("");
-          }}
+          onNewSale={startNewSale}
         />
       )}
     </div>

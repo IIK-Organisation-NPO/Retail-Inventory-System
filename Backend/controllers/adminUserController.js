@@ -16,6 +16,7 @@ const ROLE_ORDER = ['admin', 'owner', 'staff', 'supplier'];
 // auditlog column discovery
 // The auditlog column names are read from the database once, so this file does
 // not break if they are called Admin_id, AdminID, etc.
+// (Only used for writing the disable/enable audit rows.)
 // ---------------------------------------------------------------------------
 const normalize = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 const SAFE_NAME = /^[A-Za-z0-9_]+$/;
@@ -53,27 +54,25 @@ const getAuditColumns = async () => {
   }
 };
 
-// Last sign-in comes from auditlog rows with Action = 'USER_LOGIN'.
-// Until the login controller writes those rows this is NULL for everyone.
-const lastSignIn = (cols, type, idExpression) => {
-  if (!cols[type] || !cols.action || !cols.createdAt) return 'NULL';
-  return `(SELECT MAX(al.${cols.createdAt}) FROM auditlog al
-            WHERE al.${cols.action} = 'USER_LOGIN' AND al.${cols[type]} = ${idExpression})`;
-};
+// Last sign-in = the newest row in the SESSIONS table for that user.
+// A row is added by the login controller (services/sessionService.js) every time
+// someone signs in. Users who have never signed in since then get NULL.
+const lastSignIn = (sessionColumn, idExpression) =>
+  `(SELECT MAX(se.CreatedAt) FROM sessions se WHERE se.${sessionColumn} = ${idExpression})`;
 
-const buildQueries = (cols) => ({
+const QUERIES = {
   admin: `
     SELECT a.AdminID AS id, a.Name, a.Surname, a.Email, a.MobileNumber,
            a.IsActive, a.CreatedAt,
            NULL AS organizations,
-           ${lastSignIn(cols, 'admin', 'a.AdminID')} AS lastSignIn
+           ${lastSignIn('AdminID', 'a.AdminID')} AS lastSignIn
       FROM admin a`,
   owner: `
     SELECT o.OwnerID AS id, o.Name, o.Surname, o.Email, o.MobileNumber,
            o.IsActive, o.CreatedAt,
            (SELECT GROUP_CONCAT(s.StoreName ORDER BY s.StoreName SEPARATOR '||')
               FROM stores s WHERE s.OwnerID = o.OwnerID) AS organizations,
-           ${lastSignIn(cols, 'owner', 'o.OwnerID')} AS lastSignIn
+           ${lastSignIn('OwnerID', 'o.OwnerID')} AS lastSignIn
       FROM owner o`,
   staff: `
     SELECT sf.StaffID AS id, sf.Name, sf.Surname, sf.Email, sf.MobileNumber,
@@ -82,15 +81,15 @@ const buildQueries = (cols) => ({
               FROM storeusers su
               JOIN stores st ON st.StoreID = su.StoreID
              WHERE su.StaffID = sf.StaffID AND su.IsActive = 1) AS organizations,
-           ${lastSignIn(cols, 'staff', 'sf.StaffID')} AS lastSignIn
+           ${lastSignIn('StaffID', 'sf.StaffID')} AS lastSignIn
       FROM staff sf`,
   supplier: `
     SELECT sp.SupplierID AS id, sp.Name, sp.Surname, sp.Email, sp.MobileNumber,
            sp.IsActive, sp.CreatedAt,
            sp.CompanyName AS organizations,
-           ${lastSignIn(cols, 'supplier', 'sp.SupplierID')} AS lastSignIn
+           ${lastSignIn('SupplierID', 'sp.SupplierID')} AS lastSignIn
       FROM supplier sp`,
-});
+};
 
 const mapUser = (type, r) => {
   const names = r.organizations ? String(r.organizations).split('||') : [];
@@ -130,9 +129,6 @@ const parseUserKey = (value) => {
 // GET /api/admin/users
 exports.listUsers = async (req, res) => {
   try {
-    const cols = await getAuditColumns();
-    const QUERIES = buildQueries(cols);
-
     const results = await Promise.all(
       ROLE_ORDER.map((type) => db.query(QUERIES[type]))
     );

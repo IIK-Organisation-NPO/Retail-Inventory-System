@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { notifyAdminCountsChanged } from "../../utils/adminCounts";
 import "../../Style/Admin/AdminStores.css";
 
 const API_BASE = "http://localhost:5000";
@@ -255,6 +256,8 @@ const AdminStores = () => {
       });
       closeDialog();
       setActionMessage(successMessage);
+      // The pending-applications badge in the sidebar has changed.
+      notifyAdminCountsChanged();
       await loadStores();
       if (selectedStoreId) await loadDetail(selectedStoreId);
     } catch (err) {

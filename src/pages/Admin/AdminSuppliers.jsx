@@ -1,7 +1,9 @@
+// src/pages/Admin/AdminSuppliers.jsx
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminSidebar from "../../components/Admin/AdminSidebar";
 import AdminUserMenu from "../../components/Admin/AdminUserMenu";
+import { notifyAdminCountsChanged } from "../../utils/adminCounts";
 import "../../Style/Admin/AdminStores.css";
 import "../../Style/Admin/AdminSuppliers.css";
 
@@ -166,6 +168,8 @@ const AdminSuppliers = () => {
         body: JSON.stringify({ reason }),
       });
       closeDialog();
+      // The pending-applications badge in the sidebar has changed.
+      notifyAdminCountsChanged();
       await reloadSuppliers();
     } catch (err) {
       setActionError(err.message);

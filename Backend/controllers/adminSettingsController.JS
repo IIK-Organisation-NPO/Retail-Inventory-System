@@ -1,21 +1,28 @@
 // Backend/controllers/adminSettingsController.js
 //
-// Notification preferences are stored in the EXISTING `notifications` table (no database changes).
-// Each saved choice is one row per admin per event:
-//   Admin_id         = the admin
-//   NotificationType = 'SETTING:<EVENT_KEY>'   (e.g. SETTING:SYNC_PROBLEMS)
-//   Title            = 'Notification setting'
-//   Message          = JSON, e.g. {"inApp":true,"email":false}
-//   IsRead           = 1  (so it is never counted as unread)
+// Notification preferences are stored in the existing `notifications` table.
+// Requires this one-time change (adds AdminID and the 'setting' enum value):
+//   ALTER TABLE notifications
+//     MODIFY NotificationType ENUM('stock','quotes','system','requests','orders','setting') NOT NULL,
+//     ADD COLUMN AdminID INT NULL,
+//     ADD INDEX idx_notifications_admin (AdminID);
 //
-// IMPORTANT: every query that lists or counts an admin's notifications must exclude these rows:
-//   AND NotificationType NOT LIKE 'SETTING:%'
+// Each saved choice is one row per admin per event:
+//   AdminID          = the admin
+//   NotificationType = 'setting'
+//   Title            = the event key (e.g. SYNC_PROBLEMS)
+//   Message          = JSON, e.g. {"inApp":true,"email":false}
+//   IsRead = 1, IsForAdmin = 0, and the Owner/Supplier/Staff/Store IDs stay NULL,
+//   so these rows never show up in anyone's notification list.
+//
+// If you have any notification query with no IsForAdmin / ID filter,
+// add:  AND NotificationType <> 'setting'
 const db = require('../config/db');
 
 // Works whether config/db exports a callback pool or a promise pool
 const pool = typeof db.promise === 'function' ? db.promise() : db;
 
-const SETTING_PREFIX = 'SETTING:';
+const SETTING_TYPE = 'setting';
 
 // The events an admin can choose notifications for.
 // emailAvailable: false means the event can only be shown in the app.
@@ -28,18 +35,15 @@ const EVENTS = [
 
 const loadPreferences = async (adminId) => {
   const [rows] = await pool.query(
-    'SELECT NotificationType, Message FROM notifications WHERE Admin_id = ? AND NotificationType LIKE ?',
-    [adminId, `${SETTING_PREFIX}%`]
+    'SELECT Title, Message FROM notifications WHERE AdminID = ? AND NotificationType = ?',
+    [adminId, SETTING_TYPE]
   );
 
   const saved = {};
   rows.forEach((row) => {
     try {
       const value = JSON.parse(row.Message);
-      saved[row.NotificationType.slice(SETTING_PREFIX.length)] = {
-        inApp: !!value.inApp,
-        email: !!value.email,
-      };
+      saved[row.Title] = { inApp: !!value.inApp, email: !!value.email };
     } catch {
       // Unreadable row: ignore it and fall back to the default for that event
     }
@@ -98,7 +102,7 @@ const saveNotificationPreferences = async (req, res) => {
       }
 
       choices.push({
-        type: `${SETTING_PREFIX}${event.key}`,
+        key: event.key,
         message: JSON.stringify({
           inApp: item.inApp,
           email: event.emailAvailable ? item.email : false,
@@ -108,20 +112,20 @@ const saveNotificationPreferences = async (req, res) => {
 
     for (const choice of choices) {
       const [existing] = await pool.query(
-        'SELECT Notification_id FROM notifications WHERE Admin_id = ? AND NotificationType = ? ORDER BY Notification_id LIMIT 1',
-        [req.user.id, choice.type]
+        'SELECT NotificationID FROM notifications WHERE AdminID = ? AND NotificationType = ? AND Title = ? ORDER BY NotificationID LIMIT 1',
+        [req.user.id, SETTING_TYPE, choice.key]
       );
 
       if (existing.length > 0) {
         await pool.query(
-          'UPDATE notifications SET Message = ?, IsRead = 1 WHERE Notification_id = ?',
-          [choice.message, existing[0].Notification_id]
+          'UPDATE notifications SET Message = ?, IsRead = 1, IsForAdmin = 0 WHERE NotificationID = ?',
+          [choice.message, existing[0].NotificationID]
         );
       } else {
         await pool.query(
-          `INSERT INTO notifications (Admin_id, Title, Message, NotificationType, IsRead)
-           VALUES (?, 'Notification setting', ?, ?, 1)`,
-          [req.user.id, choice.message, choice.type]
+          `INSERT INTO notifications (AdminID, Title, Message, NotificationType, IsRead, IsForAdmin)
+           VALUES (?, ?, ?, ?, 1, 0)`,
+          [req.user.id, choice.key, choice.message, SETTING_TYPE]
         );
       }
     }
@@ -134,4 +138,4 @@ const saveNotificationPreferences = async (req, res) => {
   }
 };
 
-module.exports = { getNotificationPreferences, saveNotificationPreferences, SETTING_PREFIX };
+module.exports = { getNotificationPreferences, saveNotificationPreferences, SETTING_TYPE };
