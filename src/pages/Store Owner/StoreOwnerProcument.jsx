@@ -26,6 +26,20 @@ const quoteLabel = (status) => (status === "New" ? "Submitted" : status);
 const statusClass = (label) =>
   `procurement-status ${String(label).toLowerCase().replace(/\s+/g, "-")}`;
 
+// The order the stages are listed in when a product's requests are at different stages
+const STAGE_ORDER = ["Open", "Quoted", "Ordered", "Closed"];
+
+// "1 Ordered, 2 Quoted" from a Map of label -> number of requests
+const describeStages = (counts) =>
+  [...counts.entries()]
+    .sort((a, b) => {
+      const first = STAGE_ORDER.indexOf(a[0]);
+      const second = STAGE_ORDER.indexOf(b[0]);
+      return (first === -1 ? STAGE_ORDER.length : first) - (second === -1 ? STAGE_ORDER.length : second);
+    })
+    .map(([label, count]) => `${count} ${label}`)
+    .join(", ");
+
 // The server sends the closing date as "14 Dec". Add the year that puts it closest to today.
 const closesWithYear = (short) => {
   const match = /^(\d{1,2}) (\w{3})$/.exec(String(short || "").trim());
@@ -124,10 +138,10 @@ const StoreOwnerProcument = () => {
     return () => { cancelled = true; };
   }, [storeId]);
 
-  // Units (kg, l, unit...) come from the product list; the page still works without them
+  // Units (kg, l, unit...) come from this store's product list; the page still works without them
   useEffect(() => {
     let cancelled = false;
-    fetchProcurementProducts()
+    fetchProcurementProducts(storeId)
       .then((list) => {
         if (cancelled || !Array.isArray(list)) return;
         setUnits(Object.fromEntries(
@@ -136,7 +150,7 @@ const StoreOwnerProcument = () => {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [storeId]);
 
   // Used after saving a request or confirming an order, and by the Refresh button
   const reload = async () => {
@@ -157,29 +171,37 @@ const StoreOwnerProcument = () => {
     [quotes, declinedIds]
   );
 
-  // Combined demand: this store's requests grouped by product
+  // Combined demand: this store's requests grouped by product.
+  // When a product's requests are at different stages the status reads "Mixed status",
+  // and `breakdown` says how many requests are at each stage (for example "1 Ordered, 1 Quoted").
   const demandGroups = useMemo(() => {
     const map = new Map();
     requests.forEach((request) => {
       const group = map.get(request.product) || {
         product: request.product,
         total: 0,
-        statuses: new Set(),
+        stages: new Map(),
         requestIds: [],
       };
+      const label = requestLabel(request.status);
       group.total += Number(request.quantity) || 0;
-      group.statuses.add(requestLabel(request.status));
+      group.stages.set(label, (group.stages.get(label) || 0) + 1);
       group.requestIds.push(request.id);
       map.set(request.product, group);
     });
     return [...map.values()]
-      .map((group) => ({
-        product: group.product,
-        total: group.total,
-        stores: 1,
-        status: group.statuses.size === 1 ? [...group.statuses][0] : "Mixed status",
-        responses: activeQuotes.filter((quote) => group.requestIds.includes(quote.requestId)).length,
-      }))
+      .map((group) => {
+        const mixed = group.stages.size > 1;
+        return {
+          product: group.product,
+          total: group.total,
+          stores: 1,
+          status: mixed ? "Mixed status" : [...group.stages.keys()][0],
+          breakdown: mixed ? describeStages(group.stages) : "",
+          requestIds: group.requestIds,
+          responses: activeQuotes.filter((quote) => group.requestIds.includes(quote.requestId)).length,
+        };
+      })
       .sort((a, b) => a.product.localeCompare(b.product));
   }, [requests, activeQuotes]);
 
@@ -334,10 +356,27 @@ const StoreOwnerProcument = () => {
               <tbody>
                 {demandView.rows.map((group) => (
                   <tr key={group.product}>
-                    <td>{group.product}</td>
-                    <td>{group.total} {unitFor(group.product)}</td>
+                    <td>
+                      {group.product}
+                      {units[group.product] && (
+                        <span style={{ marginLeft: 6, opacity: 0.7 }}>{units[group.product]}</span>
+                      )}
+                    </td>
+                    <td>{group.total}</td>
                     <td>{group.stores}</td>
-                    <td><span className={statusClass(group.status)}>{group.status}</span></td>
+                    <td>
+                      <span
+                        className={statusClass(group.status)}
+                        title={group.breakdown
+                          ? `Requests #${group.requestIds.join(", #")}: ${group.breakdown}`
+                          : undefined}
+                      >
+                        {group.status}
+                      </span>
+                      {group.breakdown && (
+                        <small style={{ display: "block", marginTop: 4 }}>{group.breakdown}</small>
+                      )}
+                    </td>
                     <td>{group.responses}</td>
                   </tr>
                 ))}

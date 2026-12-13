@@ -1,6 +1,6 @@
 // src/components/Store Owner/StoreOwnerProcurementRequestPopup.jsx
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchProcurementProducts } from "../../data/storeOwnerProcurement";
+import { fetchProcurementProducts, getActiveStoreId } from "../../data/storeOwnerProcurement";
 import StoreOwner_ConfirmModal from "./StoreOwner_ConfirmModal";
 import StoreOwner_ScanBarcode_popup from "./StoreOwner_ScanBarcode_popup";
 
@@ -30,6 +30,7 @@ const normaliseProduct = (p) => ({
 });
 
 const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
+  const storeId = getActiveStoreId();
   const rowKey = useRef(2);
   const [items, setItems] = useState([createEmptyItem(0), createEmptyItem(1)]);
   const [note, setNote] = useState("");
@@ -39,15 +40,16 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   const [pendingRequest, setPendingRequest] = useState(null);
   const [showScanner, setShowScanner] = useState(false);
 
-  // Products come from the server only. The old static demo list used fake ids
-  // ("coca-cola", "rice") that the backend cannot match to real products.
+  // Products come from the server only, and only the ones that exist in the active store.
+  // The old static demo list used fake ids ("coca-cola", "rice") that the backend
+  // cannot match to real products.
   const [catalogue, setCatalogue] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productsError, setProductsError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    fetchProcurementProducts()
+    fetchProcurementProducts(storeId)
       .then((list) => {
         if (cancelled) return;
         setCatalogue(Array.isArray(list) ? list.map(normaliseProduct) : []);
@@ -61,7 +63,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [storeId]);
 
   const closeConfirmation = useCallback(() => setConfirmation(null), []);
   const requestClose = () => setConfirmation("cancel");
@@ -121,7 +123,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       || product.product.toLowerCase() === query
     );
     if (!match) {
-      setRowError(item.key, "search", "No product matches that name or barcode.");
+      setRowError(item.key, "search", "No product in this store matches that name or barcode.");
       return;
     }
     selectProduct(item.key, match.id);
@@ -445,7 +447,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
 
           {!loadingProducts && !productsError && catalogue.length === 0 && (
             <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
-              No products are available to request yet.
+              This store has no products yet. Add products to this store before creating a request.
             </p>
           )}
 

@@ -19,7 +19,9 @@ const call = async (path = "", options = {}) => {
 
 export const getActiveStoreId = () => localStorage.getItem("activeStoreId") || "1";
 
-export const fetchProcurementProducts = async () => (await call("/products")).products;
+// Only the products that exist in the given store
+export const fetchProcurementProducts = async (storeId = getActiveStoreId()) =>
+  (await call(`/products?storeId=${encodeURIComponent(storeId)}`)).products;
 
 // Returns { requests, quotes } for the store
 export const fetchProcurement = (storeId) =>

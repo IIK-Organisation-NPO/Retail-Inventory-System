@@ -116,13 +116,21 @@ const DEMAND_FOR_REQUEST_SQL = `
 
 const DEMAND_ID_SQL = `COALESCE(pri.Demand_id, ${DEMAND_FOR_REQUEST_SQL})`;
 
-// GET /api/procurement/products
+// GET /api/procurement/products?storeId=
+// Only the products that exist in the selected store (they have an inventory row for it).
 const listProducts = handle(async (req, res) => {
+  const storeId = await getActiveOwnedStoreId(req.query.storeId, req.user.id);
+
   const [rows] = await db.query(
     `SELECT p.ProductID AS id, p.ProductName AS name, u.UnitName AS unit
        FROM products p
        LEFT JOIN unitofmeasure u ON u.UnitOfMeasureID = p.UnitOfMeasure
-      ORDER BY p.ProductName`
+      WHERE EXISTS (
+              SELECT 1 FROM inventory i
+               WHERE i.ProductID = p.ProductID AND i.StoreID = ?
+            )
+      ORDER BY p.ProductName`,
+    [storeId]
   );
   res.json({ products: rows });
 });
@@ -242,6 +250,17 @@ const createRequest = handle(async (req, res) => {
       });
     }
     const product = products[0];
+
+    // The product must exist in this store, not only in another store
+    const [inStore] = await conn.query(
+      "SELECT 1 FROM inventory WHERE StoreID = ? AND ProductID = ? LIMIT 1",
+      [storeId, product.ProductID]
+    );
+    if (inStore.length === 0) {
+      throw new HttpError(400, "Check the fields marked in red.", {
+        errors: { productId: "This product does not exist in this store. Choose a product from the list." },
+      });
+    }
 
     // The unit id the procurement tables expect (productunits.Unit_id)
     const procurementUnitId = await getProcurementUnitId(conn, product.UnitName);

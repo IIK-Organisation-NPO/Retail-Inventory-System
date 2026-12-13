@@ -35,7 +35,6 @@ const lastSevenDays = () => {
 
 // FIXED: Changed SaleDateTime to SaleDate
 const SINCE_7_DAYS = "SaleDate >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)";
-const SINCE_MONTH_START = "SaleDate >= DATE_FORMAT(CURDATE(), '%Y-%m-01')";
 
 const buildPlatformReport = async () => {
   // 1. Totals for the last 7 days
@@ -76,18 +75,39 @@ const buildPlatformReport = async () => {
     "SELECT COUNT(*) AS total FROM Stores WHERE Status = 'Approved'"
   );
 
-  // 4. Users who recorded a sale this month
-  // FIXED: Removed OwnerID because the Sales table doesn't have an OwnerID column, only StaffID
+  // 4. Active users this month: every person (admin, owner, staff or supplier)
+  // who signed in or was active this month, taken from the sessions table.
+  // UNION removes duplicates, so someone who signed in five times counts once.
   const [[users]] = await db.query(
-    `SELECT COUNT(DISTINCT StaffID) AS total 
-       FROM Sales 
-      WHERE ${SINCE_MONTH_START}`
+    `SELECT COUNT(*) AS total
+       FROM (
+         SELECT CONCAT('admin-', AdminID) AS u FROM sessions
+          WHERE AdminID IS NOT NULL
+            AND COALESCE(LastActiveAt, CreatedAt) >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+         UNION
+         SELECT CONCAT('owner-', OwnerID) FROM sessions
+          WHERE OwnerID IS NOT NULL
+            AND COALESCE(LastActiveAt, CreatedAt) >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+         UNION
+         SELECT CONCAT('staff-', StaffID) FROM sessions
+          WHERE StaffID IS NOT NULL
+            AND COALESCE(LastActiveAt, CreatedAt) >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+         UNION
+         SELECT CONCAT('supplier-', SupplierID) FROM sessions
+          WHERE SupplierID IS NOT NULL
+            AND COALESCE(LastActiveAt, CreatedAt) >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+       ) AS active_users`
   );
 
   // ----- Shape the data exactly like REPORT_DATA.Platform on the page -----
   const total7 = Number(totals.total) || 0;
   const transactions = Number(totals.transactions) || 0;
   const activeStores = Number(approved.total) || 0;
+
+  // Average number of sales per day over the same 7 days as the chart.
+  // Shown with one decimal so a small number (e.g. 6 sales / 7 days = 0.9)
+  // is not rounded up to a misleading whole number.
+  const transactionsPerDay = transactions / 7;
 
   const byDay = {};
   dailyRows.forEach((r) => {
@@ -146,7 +166,11 @@ const buildPlatformReport = async () => {
     summary: [
       { measure: 'Stores onboarded', now: String(activeStores), target: TARGETS.stores },
       { measure: 'Active users this month', now: String(Number(users.total) || 0), target: TARGETS.activeUsers },
-      { measure: 'Transactions a day', now: String(Math.round(transactions / 7)), target: TARGETS.transactionsPerDay },
+      {
+        measure: 'Transactions a day (7-day average)',
+        now: formatNumber(transactionsPerDay, 1),
+        target: TARGETS.transactionsPerDay,
+      },
       { measure: 'User retention', now: 'Measured after the first month', target: TARGETS.retention },
     ],
   };
