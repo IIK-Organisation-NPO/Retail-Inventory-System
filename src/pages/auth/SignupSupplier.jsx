@@ -350,7 +350,7 @@ const SignupSupplier = () => {
                   aria-describedby={termsError ? "supplier-terms-error" : undefined}
                 />
                 <label htmlFor="supplier-terms">
-                  I agree to the <a href="#" className="terms-link">Terms and Conditions</a> (POPIA compliant).
+                  I agree to the <a href="https://portal.iik.co.za/terms_and_conditions" target="_blank" rel="noopener noreferrer" className="terms-link">Terms and Conditions</a> (POPIA compliant).
                 </label>
               </div>
               {termsError && (
