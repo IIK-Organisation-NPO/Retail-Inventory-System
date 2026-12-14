@@ -15,6 +15,7 @@ const ACCOUNT_TABLES = {
 // --- VERIFY TOKEN ---
 // Checks the token AND that the account is still active, so disabling a user
 // stops them straight away instead of when their token expires.
+// Staff are also stopped when their store owner disables them (storeusers.IsActive).
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -48,6 +49,24 @@ const verifyToken = (req, res, next) => {
           message: "Account disabled. Contact Administrator.",
           code: "ACCOUNT_DISABLED",
         });
+      }
+
+      // A staff member is blocked when they have store links and none of them is active.
+      // A staff member with no link rows at all (not assigned yet) is not blocked here.
+      if (account.table === 'staff') {
+        const [links] = await pool.query(
+          `SELECT COUNT(*) AS total, COALESCE(SUM(IsActive = 1), 0) AS active
+             FROM storeusers
+            WHERE StaffID = ?`,
+          [decoded.id]
+        );
+
+        if (Number(links[0].total) > 0 && Number(links[0].active) === 0) {
+          return res.status(403).json({
+            message: "Your account has been disabled. Contact your store owner.",
+            code: "ACCOUNT_DISABLED",
+          });
+        }
       }
     } catch (dbErr) {
       console.error('verifyToken account check error:', dbErr.message);

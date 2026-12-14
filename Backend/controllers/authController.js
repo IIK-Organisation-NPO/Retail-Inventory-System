@@ -24,6 +24,20 @@ const getTableForRole = (role) => {
   return null;
 };
 
+// A staff member is linked to their store in storeusers. When the store owner disables
+// them, that link is switched off (IsActive = 0). They are blocked when they have store
+// links and none of them is active. A staff member with no link rows at all (not assigned
+// yet) is not blocked here.
+const isStaffDisabledByStore = async (staffId) => {
+  const [[row]] = await db.query(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(IsActive = 1), 0) AS active
+       FROM storeusers
+      WHERE StaffID = ?`,
+    [staffId]
+  );
+  return Number(row.total) > 0 && Number(row.active) === 0;
+};
+
 // Password validation regex (8+ chars, upper, lower, number, special char)
 const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/;
 
@@ -115,7 +129,13 @@ exports.verifyEmail = async (req, res) => {
 // --- HELPER: Process Login ---
 const processLogin = async (user, actualRole, providedPassword, res) => {
   try {
-    if (!user.IsActive) return res.status(403).json({ message: "Account disabled. Contact Administrator." });
+    if (!user.IsActive) {
+      return res.status(403).json({
+        message: actualRole === 'STAFF'
+          ? "Your account has been disabled. Contact your store owner."
+          : "Account disabled. Contact Administrator.",
+      });
+    }
     if (!user.PasswordHash) return res.status(500).json({ message: "Database error: Missing password hash" });
 
     const isMatch = await bcrypt.compare(providedPassword, user.PasswordHash);
@@ -123,6 +143,13 @@ const processLogin = async (user, actualRole, providedPassword, res) => {
     if (!isMatch) {
       console.log(`❌ [LOGIN FAILED] Password mismatch for ${user.Email}`);
       return res.status(401).json({ message: "Invalid email or password" });
+    }
+
+    // A staff member the store owner has disabled cannot sign in
+    if (actualRole === 'STAFF' && await isStaffDisabledByStore(user.StaffID)) {
+      return res.status(403).json({
+        message: "Your account has been disabled. Contact your store owner.",
+      });
     }
 
     console.log(`✅ [LOGIN SUCCESS] Password matched for ${user.Email}`);

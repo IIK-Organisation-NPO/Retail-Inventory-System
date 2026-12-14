@@ -22,12 +22,19 @@ const createEmptyItem = (key) => ({
 });
 
 // Normalise whatever shape the server sends into the field names the form uses.
-const normaliseProduct = (p) => ({
-  id: String(p.id ?? p.productId ?? p.ProductID),
-  product: p.name ?? p.product ?? p.ProductName ?? "",
-  barcode: p.barcode ?? p.Barcode ?? "",
-  unit: p.unit ?? p.UnitName ?? "",
-});
+// `label` is the name with its unit ("Fanta Orange drink · 2l"), so products
+// that share a name can be told apart.
+const normaliseProduct = (p) => {
+  const product = p.name ?? p.product ?? p.ProductName ?? "";
+  const unit = p.unit ?? p.UnitName ?? "";
+  return {
+    id: String(p.id ?? p.productId ?? p.ProductID),
+    product,
+    unit,
+    label: unit ? `${product} · ${unit}` : product,
+    barcode: p.barcode ?? p.Barcode ?? "",
+  };
+};
 
 const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   const storeId = getActiveStoreId();
@@ -98,7 +105,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
     const product = catalogue.find((entry) => entry.id === productId);
     updateItem(key, {
       productId,
-      search: product?.product ?? "",
+      search: product?.label ?? "",
     });
     clearRowError(key, ["search", "product"]);
   };
@@ -117,16 +124,26 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   const handleSearchKeyDown = (event, item) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
-    const query = item.search.trim().toLowerCase();
-    const match = catalogue.find((product) =>
-      (product.barcode && product.barcode === item.search.trim())
+    const typed = item.search.trim();
+    const query = typed.toLowerCase();
+
+    // A barcode or the full "name · unit" label points at one product.
+    // A bare name can point at several products that only differ by unit.
+    const matches = catalogue.filter((product) =>
+      (product.barcode && product.barcode === typed)
+      || product.label.toLowerCase() === query
       || product.product.toLowerCase() === query
     );
-    if (!match) {
+
+    if (matches.length === 0) {
       setRowError(item.key, "search", "No product in this store matches that name or barcode.");
       return;
     }
-    selectProduct(item.key, match.id);
+    if (matches.length > 1) {
+      setRowError(item.key, "search", "More than one product has that name. Choose the unit from the list.");
+      return;
+    }
+    selectProduct(item.key, matches[0].id);
   };
 
   const addItem = () => {
@@ -163,7 +180,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
         const emptyIndex = next.findIndex((item) => !item.productId && !item.quantity);
         const scannedItem = {
           key: `scan-${productId}`,
-          search: product.product,
+          search: product.label,
           productId,
           quantity: String(qty),
         };
@@ -217,7 +234,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       const numericId = Number(item.productId);
       return {
         productId: Number.isFinite(numericId) ? numericId : item.productId,
-        product: product.product,
+        product: product.label,
         quantity: Number(item.quantity),
       };
     });
@@ -326,8 +343,10 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   }, [onClose]);
 
   if (showScanner) {
+    // The scanner shows `product`, so give it the name with its unit
     const scanProducts = catalogue.map((product) => ({
       ...product,
+      product: product.label,
       onHand: Number.MAX_SAFE_INTEGER,
     }));
     return (
@@ -367,7 +386,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
               const search = item.search.trim().toLowerCase();
               const matchingProducts = catalogue.filter((product) =>
                 !search
-                || product.product.toLowerCase().includes(search)
+                || product.label.toLowerCase().includes(search)
                 || product.barcode?.includes(search)
               );
               const errors = rowErrors[item.key] || {};
@@ -375,7 +394,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
               return (
                 <div className="procurement-request-line" key={item.key}>
                   <label className="procurement-request-search">
-                    <span>Search product name or barcode</span>
+                    <span>Search product name, unit or barcode</span>
                     <input
                       type="search"
                       value={item.search}
@@ -404,7 +423,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
                           {loadingProducts ? "Loading products..." : "Select a product"}
                         </option>
                         {matchingProducts.map((product) => (
-                          <option key={product.id} value={product.id}>{product.product}</option>
+                          <option key={product.id} value={product.id}>{product.label}</option>
                         ))}
                       </select>
                       {errors.product && (

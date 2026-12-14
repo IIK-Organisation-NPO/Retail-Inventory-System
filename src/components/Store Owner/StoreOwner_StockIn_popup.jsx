@@ -42,6 +42,9 @@ const isWholeNumber = (value, min) =>
 const findProduct = (products, productId) =>
   products.find((p) => String(p.id) === productId);
 
+// "Fanta Orange drink · 2l": the unit tells apart products that share a name
+const productLabel = (p) => (p?.unit ? `${p.product} · ${p.unit}` : p?.product || "");
+
 // Case-insensitive name comparison, e.g. "Drinks" and "drinks " match
 const sameName = (a, b) =>
   String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
@@ -133,7 +136,7 @@ const FieldError = ({ message }) =>
     </p>
   ) : null;
 
-/* Shared: Product dropdown */
+/* Shared: Product dropdown (each option shows the unit of measure) */
 const ProductSelect = ({ id, products, value, onChange, error }) => (
   <div className="sp-field">
     <label htmlFor={id}>Product</label>
@@ -147,7 +150,7 @@ const ProductSelect = ({ id, products, value, onChange, error }) => (
     >
       {products.length === 0 && <option value="">No products available</option>}
       {products.map((p) => (
-        <option key={p.id} value={String(p.id)}>{p.product}</option>
+        <option key={p.id} value={String(p.id)}>{productLabel(p)}</option>
       ))}
     </select>
     <FieldError message={error} />
@@ -242,7 +245,7 @@ export const StockInPopup = ({
     const confirmed = await confirm({
       variant: "primary",
       title: "Save stock in?",
-      question: "Are you sure you want to record this stock-in entry?",
+      question: `Are you sure you want to record this stock-in entry for ${productLabel(product)}?`,
       confirmLabel: "Save stock in",
     });
     if (!confirmed) return;
@@ -363,13 +366,13 @@ export const StockOutPopup = ({ products, onSave, onClose }) => {
     if (!product) {
       next.productId = "Select a product.";
     } else if (product.onHand === 0) {
-      next.productId = `${product.product} is out of stock.`;
+      next.productId = `${productLabel(product)} is out of stock.`;
     }
 
     if (!isWholeNumber(quantity, 1)) {
       next.quantity = `Enter a whole number between 1 and ${MAX_QTY}.`;
     } else if (product && Number(quantity) > product.onHand) {
-      next.quantity = `You only have ${product.onHand} of ${product.product} in stock.`;
+      next.quantity = `You only have ${product.onHand} of ${productLabel(product)} in stock.`;
     }
 
     if (!reason) next.reason = "Select a reason.";
@@ -380,7 +383,7 @@ export const StockOutPopup = ({ products, onSave, onClose }) => {
     const confirmed = await confirm({
       variant: "danger",
       title: "Save stock out?",
-      question: "Are you sure you want to record this stock-out entry? It will reduce the recorded stock.",
+      question: `Are you sure you want to record this stock-out entry for ${productLabel(product)}? It will reduce the recorded stock.`,
       confirmLabel: "Save stock out",
     });
     if (!confirmed) return;
@@ -489,7 +492,7 @@ export const StockAdjustmentPopup = ({ products, onSave, onClose }) => {
     const confirmed = await confirm({
       variant: "danger",
       title: "Save stock adjustment?",
-      question: "Are you sure you want to update the recorded stock quantity?",
+      question: `Are you sure you want to update the recorded stock quantity for ${productLabel(product)}?`,
       confirmLabel: "Save adjustment",
     });
     if (!confirmed) return;

@@ -53,6 +53,8 @@ const loadInventory = async (storeId, token) => {
     return {
       id: p.ProductID,
       product: p.Name,
+      // Unit of measure, so products with the same name can be told apart
+      unit: p.UnitName || p.Unit || "",
       category: p.Category || "", // used by Stock in to match suppliers
       onHand,
       reorderLevel: reorder,
@@ -258,6 +260,7 @@ const StoreOwnerInventory = () => {
               <thead>
                 <tr>
                   <th>Product</th>
+                  <th>Unit</th>
                   <th>On hand</th>
                   <th>Reorder level</th>
                   <th>Status</th>
@@ -266,13 +269,14 @@ const StoreOwnerInventory = () => {
               </thead>
               <tbody>
                 {stockItems.length === 0 ? (
-                  <tr><td colSpan="5" style={{ textAlign: "center", padding: "20px" }}>No products found. Add products first.</td></tr>
+                  <tr><td colSpan="6" style={{ textAlign: "center", padding: "20px" }}>No products found. Add products first.</td></tr>
                 ) : (
                   stockItems.map((item) => {
                     const status = getStatus(item.onHand, item.reorderLevel);
                     return (
                       <tr key={item.id}>
                         <td>{item.product}</td>
+                        <td>{item.unit || "N/A"}</td>
                         <td>{item.onHand}</td>
                         <td>{item.reorderLevel}</td>
                         <td>

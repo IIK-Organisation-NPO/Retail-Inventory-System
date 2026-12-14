@@ -37,6 +37,9 @@ const formatShortDate = (isoString) => {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 };
 
+// "Fanta Orange drink · 2l": the unit tells apart products that share a name
+const labelOf = (name, unit) => (unit ? `${name} · ${unit}` : name);
+
 const Staff_Stock = () => {
   // Data State
   const [stockItems, setStockItems] = useState([]);
@@ -70,6 +73,16 @@ const Staff_Stock = () => {
       if (!prodRes.ok) throw new Error(data.message);
       if (isCancelled?.()) return;
 
+      // When each product's stock last changed
+      let lastMovements = {};
+      try {
+        const moveRes = await fetch(`http://localhost:5000/api/stock/last-movements?storeId=${storeId}`, { headers });
+        if (moveRes.ok) lastMovements = await moveRes.json();
+      } catch (err) {
+        console.error("Load last movements error:", err);
+      }
+      if (isCancelled?.()) return;
+
       let totalValue = 0;
       let lowCount = 0;
       let outCount = 0;
@@ -86,10 +99,10 @@ const Staff_Stock = () => {
 
         return {
           id: p.ProductID,
-          product: p.Name,
+          product: labelOf(p.Name, p.UnitName || p.Unit),
           onHand: onHand,
           reorderLevel: reorder,
-          lastMovement: p.LastMovementDate ? `Updated, ${formatShortDate(p.LastMovementDate)}` : "No recent movements",
+          lastMovement: lastMovements[p.ProductID] ? `Updated, ${formatShortDate(lastMovements[p.ProductID])}` : "No recent movements",
         };
       });
 
@@ -149,6 +162,11 @@ const Staff_Stock = () => {
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
     try {
       const payload = { storeId, productId, type, quantityChange, details };
+      // For an adjustment the server expects the new total
+      if (type === "Adjustment") {
+        const item = stockItems.find((i) => i.id === productId);
+        payload.newQuantity = item.onHand + quantityChange;
+      }
 
       const response = await fetch("http://localhost:5000/api/inventory/movement", {
         method: "POST",
@@ -159,7 +177,10 @@ const Staff_Stock = () => {
         body: JSON.stringify(payload)
       });
 
-      if (!response.ok) throw new Error("Failed to update stock");
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || "Failed to update stock");
+      }
 
       closePopup();
       fetchData(); // Refresh table and stats from DB

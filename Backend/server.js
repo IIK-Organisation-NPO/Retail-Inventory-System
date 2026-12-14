@@ -27,6 +27,9 @@ const adminProfileRoutes = require('./routes/adminProfileRoutes');
 const adminSettingsRoutes = require('./routes/adminSettingsRoutes');
 const adminAnnouncementRoutes = require('./routes/adminAnnouncementRoutes');
 const cipcRoutes = require('./routes/cipcRoutes');
+const { verifyToken, authorizeRole } = require('./middleware/authMiddleware');
+const { getLastMovements } = require('./controllers/inventoryController');
+const syncRoutes = require('./routes/syncRoutes'); // NEW: offline sales sync
 
 const app = express();
 app.use(cors());
@@ -35,7 +38,14 @@ app.use(express.json({ limit: '10mb' }));
 // Uploaded files (supplier logos)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
+// NEW: lets the till check that the server is reachable
+app.get('/api/health', (req, res) => res.sendStatus(204));
+
+// NEW: "Last movement" column on the stock page
+app.get('/api/stock/last-movements', verifyToken, authorizeRole('STAFF', 'OWNER'), getLastMovements);
+
 app.use('/api/auth', authRoutes);
+app.use('/api/sync', syncRoutes); // NEW: keep this above app.use('/api', dashboardRoutes)
 app.use('/api', dashboardRoutes);
 app.use('/api/stores', storeRoutes);
 app.use('/api/owner', ownerRoutes);

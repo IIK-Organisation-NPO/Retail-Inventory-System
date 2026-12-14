@@ -81,7 +81,8 @@ const loadProducts = async (storeId, token) => {
       name: p.Name,
       categoryId: p.CategoryID,
       category: p.Category || "Uncategorised",
-      unit: p.UnitName || "",
+      // The server sends the unit name as UnitName (and as Unit)
+      unit: p.UnitName || p.Unit || "",
       barcode: p.Barcode,
       cost: `R${Number(p.CostPrice).toFixed(2)}`,
       price: `R${Number(p.SellingPrice).toFixed(2)}`,
@@ -365,7 +366,7 @@ const Products = () => {
   const normalizedSearchTerm = searchTerm.trim().toLowerCase();
 
   const filteredProducts = products.filter((product) => {
-    const matchesSearch = [product.name, product.barcode, product.category].some(
+    const matchesSearch = [product.name, product.barcode, product.category, product.unit].some(
       (value) => value && String(value).toLowerCase().includes(normalizedSearchTerm)
     );
     const matchesCategory =
@@ -408,7 +409,7 @@ const Products = () => {
           <input
             type="text"
             className="search-input"
-            placeholder="Search by name, barcode or category"
+            placeholder="Search by name, barcode, category or unit"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -442,6 +443,7 @@ const Products = () => {
             <thead>
               <tr>
                 <th>Product</th>
+                <th>Unit</th>
                 <th>Category</th>
                 <th>Barcode</th>
                 <th>Unit cost</th>
@@ -456,6 +458,7 @@ const Products = () => {
               {filteredProducts.map((product) => (
                 <tr key={product.id}>
                   <td>{product.name}</td>
+                  <td>{product.unit || "N/A"}</td>
                   <td>{product.category}</td>
                   <td>{product.barcode || "N/A"}</td>
                   <td>{product.cost}</td>
@@ -476,7 +479,7 @@ const Products = () => {
               ))}
               {filteredProducts.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="empty-products" style={{ textAlign: "center", padding: "20px" }}>
+                  <td colSpan={10} className="empty-products" style={{ textAlign: "center", padding: "20px" }}>
                     No products found. Add your first product to get started!
                   </td>
                 </tr>

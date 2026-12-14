@@ -7,7 +7,6 @@ import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/Stor
 import {
   acceptProcurementQuote,
   fetchProcurement,
-  fetchProcurementProducts,
   getActiveStoreId,
   saveStoreOwnerProcurementRequest,
 } from "../../data/storeOwnerProcurement";
@@ -23,8 +22,20 @@ const errorStyle = { color: "#b00020", fontSize: "0.875rem" };
 // Labels shown on screen (the server's own status words are kept for the logic)
 const requestLabel = (status) => (status === "Pending" ? "Open" : status);
 const quoteLabel = (status) => (status === "New" ? "Submitted" : status);
+
+// For an ordered request the label follows the supplier's order stage
+// (Ordered, Confirmed, Dispatched, Delivered or Can't supply)
+const requestStageLabel = (request) =>
+  request.status === "Ordered" && request.orderStage
+    ? request.orderStage
+    : requestLabel(request.status);
+
+// "Can't supply" becomes the class "can-t-supply"
 const statusClass = (label) =>
-  `procurement-status ${String(label).toLowerCase().replace(/\s+/g, "-")}`;
+  `procurement-status ${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+
+// Filter buttons above the Supplier responses table (labels match what the table shows)
+const QUOTE_FILTERS = ["All", "Submitted", "Ordered", "Confirmed", "Dispatched", "Delivered", "Can't supply"];
 
 // The order the stages are listed in when a product's requests are at different stages
 const STAGE_ORDER = ["Open", "Quoted", "Ordered", "Closed"];
@@ -106,12 +117,12 @@ const StoreOwnerProcument = () => {
 
   const [requests, setRequests] = useState([]);
   const [quotes, setQuotes] = useState([]);
-  const [units, setUnits] = useState({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [demandPage, setDemandPage] = useState(1);
   const [requestPage, setRequestPage] = useState(1);
   const [quotePage, setQuotePage] = useState(1);
+  const [quoteFilter, setQuoteFilter] = useState("All");
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestDetails, setRequestDetails] = useState(null);
   const [selectedQuote, setSelectedQuote] = useState(null);
@@ -138,20 +149,6 @@ const StoreOwnerProcument = () => {
     return () => { cancelled = true; };
   }, [storeId]);
 
-  // Units (kg, l, unit...) come from this store's product list; the page still works without them
-  useEffect(() => {
-    let cancelled = false;
-    fetchProcurementProducts(storeId)
-      .then((list) => {
-        if (cancelled || !Array.isArray(list)) return;
-        setUnits(Object.fromEntries(
-          list.filter((p) => p.name).map((p) => [p.name, p.unit || ""])
-        ));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [storeId]);
-
   // Used after saving a request or confirming an order, and by the Refresh button
   const reload = async () => {
     setLoadError("");
@@ -164,11 +161,23 @@ const StoreOwnerProcument = () => {
     }
   };
 
-  const unitFor = (product) => units[product] || "unit";
+  // The unit comes with each request and quote from the server, so two products
+  // with the same name but different units are never mixed up
+  const unitTag = (unit) => (
+    unit ? <span style={{ marginLeft: 6, opacity: 0.7 }}>{unit}</span> : null
+  );
 
   const activeQuotes = useMemo(
     () => quotes.filter((quote) => !declinedIds.includes(quote.id)),
     [quotes, declinedIds]
+  );
+
+  // The Supplier responses table after the status filter is applied
+  const filteredQuotes = useMemo(
+    () => (quoteFilter === "All"
+      ? activeQuotes
+      : activeQuotes.filter((quote) => quoteLabel(quote.status) === quoteFilter)),
+    [activeQuotes, quoteFilter]
   );
 
   // Combined demand: this store's requests grouped by product.
@@ -177,8 +186,12 @@ const StoreOwnerProcument = () => {
   const demandGroups = useMemo(() => {
     const map = new Map();
     requests.forEach((request) => {
-      const group = map.get(request.product) || {
+      // Same name with a different unit is a different product, so it gets its own row
+      const key = `${request.product}|${request.unit || ""}`;
+      const group = map.get(key) || {
+        key,
         product: request.product,
+        unit: request.unit || "",
         total: 0,
         stages: new Map(),
         requestIds: [],
@@ -187,13 +200,15 @@ const StoreOwnerProcument = () => {
       group.total += Number(request.quantity) || 0;
       group.stages.set(label, (group.stages.get(label) || 0) + 1);
       group.requestIds.push(request.id);
-      map.set(request.product, group);
+      map.set(key, group);
     });
     return [...map.values()]
       .map((group) => {
         const mixed = group.stages.size > 1;
         return {
+          key: group.key,
           product: group.product,
+          unit: group.unit,
           total: group.total,
           stores: 1,
           status: mixed ? "Mixed status" : [...group.stages.keys()][0],
@@ -211,7 +226,7 @@ const StoreOwnerProcument = () => {
 
   const demandView = paginate(demandGroups, demandPage);
   const requestView = paginate(requests, requestPage);
-  const quoteView = paginate(activeQuotes, quotePage);
+  const quoteView = paginate(filteredQuotes, quotePage);
 
   const selectedRequest = selectedQuote
     ? requests.find((request) => request.id === selectedQuote.requestId)
@@ -355,12 +370,10 @@ const StoreOwnerProcument = () => {
               </thead>
               <tbody>
                 {demandView.rows.map((group) => (
-                  <tr key={group.product}>
+                  <tr key={group.key}>
                     <td>
                       {group.product}
-                      {units[group.product] && (
-                        <span style={{ marginLeft: 6, opacity: 0.7 }}>{units[group.product]}</span>
-                      )}
+                      {unitTag(group.unit)}
                     </td>
                     <td>{group.total}</td>
                     <td>{group.stores}</td>
@@ -409,7 +422,7 @@ const StoreOwnerProcument = () => {
               </thead>
               <tbody>
                 {requestView.rows.map((request) => {
-                  const label = requestLabel(request.status);
+                  const label = requestStageLabel(request);
                   return (
                     <tr key={request.id}>
                       <td>
@@ -417,8 +430,8 @@ const StoreOwnerProcument = () => {
                           #{request.id}
                         </button>
                       </td>
-                      <td>{request.product}</td>
-                      <td>{request.quantity} {unitFor(request.product)}</td>
+                      <td>{request.product}{unitTag(request.unit)}</td>
+                      <td>{request.quantity} {request.unit || "unit"}</td>
                       <td>{closesWithYear(request.closes)}</td>
                       <td>{requestResponses(request.id)}</td>
                       <td><span className={statusClass(label)}>{label}</span></td>
@@ -446,6 +459,22 @@ const StoreOwnerProcument = () => {
             <h2 id="procurement-responses-heading">Supplier responses</h2>
             <p>Review prices and fulfilment options, then choose a quote for your request.</p>
           </div>
+          <div className="procurement-filter-tabs" role="group" aria-label="Filter supplier responses by status">
+            {QUOTE_FILTERS.map((filter) => (
+              <button
+                type="button"
+                key={filter}
+                className={`procurement-filter-tab${quoteFilter === filter ? " active" : ""}`}
+                aria-pressed={quoteFilter === filter}
+                onClick={() => {
+                  setQuoteFilter(filter);
+                  setQuotePage(1);
+                }}
+              >
+                {filter}
+              </button>
+            ))}
+          </div>
           <div className="procurement-table-scroll">
             <table className="procurement-table procurement-response-table">
               <thead>
@@ -465,7 +494,7 @@ const StoreOwnerProcument = () => {
                   const label = quoteLabel(quote.status);
                   return (
                     <tr key={quote.id}>
-                      <td>{quote.product}</td>
+                      <td>{quote.product}{unitTag(quote.unit)}</td>
                       <td>{quote.supplier}</td>
                       <td>{request ? request.quantity : ""}</td>
                       <td>{formatRand(quote.unitPrice)}</td>
@@ -479,13 +508,19 @@ const StoreOwnerProcument = () => {
                     </tr>
                   );
                 })}
-                {activeQuotes.length === 0 && (
-                  <tr><td className="procurement-empty" colSpan="7">No supplier responses yet.</td></tr>
+                {filteredQuotes.length === 0 && (
+                  <tr>
+                    <td className="procurement-empty" colSpan="7">
+                      {activeQuotes.length === 0
+                        ? "No supplier responses yet."
+                        : "No supplier responses with this status."}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
           </div>
-          <Pager total={activeQuotes.length} view={quoteView} onPage={setQuotePage} />
+          <Pager total={filteredQuotes.length} view={quoteView} onPage={setQuotePage} />
         </section>
       </main>
 
@@ -513,8 +548,8 @@ const StoreOwnerProcument = () => {
             <div><span>Closes</span><strong>{closesWithYear(requestDetails.closes)}</strong></div>
             <div>
               <span>Status</span>
-              <span className={statusClass(requestLabel(requestDetails.status))}>
-                {requestLabel(requestDetails.status)}
+              <span className={statusClass(requestStageLabel(requestDetails))}>
+                {requestStageLabel(requestDetails)}
               </span>
             </div>
           </div>
@@ -529,8 +564,8 @@ const StoreOwnerProcument = () => {
               </thead>
               <tbody>
                 <tr>
-                  <td>{requestDetails.product}</td>
-                  <td>{requestDetails.quantity} {unitFor(requestDetails.product)}</td>
+                  <td>{requestDetails.product}{unitTag(requestDetails.unit)}</td>
+                  <td>{requestDetails.quantity} {requestDetails.unit || "unit"}</td>
                   <td>{requestResponses(requestDetails.id)}</td>
                 </tr>
               </tbody>
@@ -573,10 +608,20 @@ const StoreOwnerProcument = () => {
           </p>
           <dl className="procurement-quote-details">
             <div><dt>Supplier</dt><dd>{selectedQuote.supplier}</dd></div>
-            <div><dt>Product</dt><dd>{selectedQuote.product}</dd></div>
+            <div><dt>Product</dt><dd>{selectedQuote.product}{selectedQuote.unit ? ` · ${selectedQuote.unit}` : ""}</dd></div>
             <div><dt>Your units</dt><dd>{selectedRequest.quantity}</dd></div>
             <div><dt>Price per unit</dt><dd>{formatRand(selectedQuote.unitPrice)}</dd></div>
             <div><dt>Your total</dt><dd>{formatRand(quoteTotal)}</dd></div>
+            {selectedQuote.status !== "New" && (
+              <div>
+                <dt>Order status</dt>
+                <dd>
+                  <span className={statusClass(quoteLabel(selectedQuote.status))}>
+                    {quoteLabel(selectedQuote.status)}
+                  </span>
+                </dd>
+              </div>
+            )}
           </dl>
 
           {selectedQuote.status === "New" ? (

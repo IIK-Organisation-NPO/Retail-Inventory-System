@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
+import { startAutoSync } from './services/syncService.js'
 import './index.css'
 
 // ---------------------------------------------------------------------------
@@ -44,6 +45,17 @@ if (!window.__spazanetFetchWrapped) {
 
     return response
   }
+}
+
+startAutoSync()
+
+// NEW: saves the app's files so it can open without internet
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('/sw.js')
+      .catch((err) => console.error('Service worker failed:', err))
+  })
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(

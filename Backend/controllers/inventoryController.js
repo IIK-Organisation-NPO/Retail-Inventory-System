@@ -10,6 +10,48 @@ const getOwnedStore = async (conn, storeId, ownerId) => {
   return rows[0] || null;
 };
 
+const roleOf = (user) => String(user?.role || "").trim().toUpperCase();
+
+// An owner's own store, or a store where this staff member is active
+const getAuthorizedStore = async (conn, storeId, user) => {
+  if (roleOf(user) === "OWNER") return getOwnedStore(conn, storeId, user.id);
+  if (roleOf(user) !== "STAFF") return null;
+  const [rows] = await conn.query(
+    `SELECT s.StoreID, s.Status
+     FROM StoreUsers su
+     JOIN Stores s ON s.StoreID = su.StoreID
+     WHERE su.StoreID = ? AND su.StaffID = ?
+       AND su.IsActive = TRUE AND su.Status = 'Active'`,
+    [storeId, user.id]
+  );
+  return rows[0] || null;
+};
+
+// --- DATE OF EACH PRODUCT'S LATEST STOCK MOVEMENT ---
+// Returns { productId: date }
+exports.getLastMovements = async (req, res) => {
+  const storeId = Number(req.query.storeId);
+  if (!Number.isInteger(storeId) || storeId <= 0)
+    return res.status(400).json({ message: "Valid storeId is required" });
+
+  try {
+    const store = await getAuthorizedStore(db, storeId, req.user);
+    if (!store) return res.status(403).json({ message: "You do not have access to this store" });
+
+    const [rows] = await db.query(
+      `SELECT ProductID, MAX(CreatedAt) AS lastDate
+       FROM InventoryMovement
+       WHERE StoreID = ?
+       GROUP BY ProductID`,
+      [storeId]
+    );
+    res.status(200).json(Object.fromEntries(rows.map((r) => [r.ProductID, r.lastDate])));
+  } catch (error) {
+    console.error("GET LAST MOVEMENTS ERROR:", error);
+    res.status(500).json({ message: "Failed to load last movements" });
+  }
+};
+
 // Turns the supplier's CategoriesJSON (JSON column or text) into a plain array of names.
 // Anything missing or broken becomes an empty array.
 const parseCategories = (raw) => {
@@ -57,12 +99,13 @@ exports.recordMovement = async (req, res) => {
   const storeId = Number(req.body.storeId);
   const productId = Number(req.body.productId);
   const { type, details } = req.body;
-  const ownerId = req.user.id;
+  const ownerId = roleOf(req.user) === "OWNER" ? req.user.id : null;
+  const staffId = roleOf(req.user) === "STAFF" ? req.user.id : null;
 
   const conn = await db.getConnection();
   try {
-    const store = await getOwnedStore(conn, storeId, ownerId);
-    if (!store) return res.status(403).json({ message: "You do not own this store" });
+    const store = await getAuthorizedStore(conn, storeId, req.user);
+    if (!store) return res.status(403).json({ message: "You do not have access to this store" });
     if (store.Status !== "Approved")
       return res.status(403).json({ message: "This store is not approved yet" });
 
@@ -104,6 +147,10 @@ exports.recordMovement = async (req, res) => {
         
     const newQty = current + change;
 
+    if (!Number.isInteger(change)) {
+      await conn.rollback();
+      return res.status(400).json({ message: "A valid quantity is required" });
+    }
     if (change === 0) {
       await conn.rollback();
       return res.status(400).json({ message: "This would not change the stock level" });
@@ -124,8 +171,8 @@ exports.recordMovement = async (req, res) => {
     await conn.query(
       `INSERT INTO InventoryMovement
          (StoreID, ProductID, OwnerID, StaffID, MovementType, Quantity, Reason)
-       VALUES (?, ?, ?, NULL, ?, ?, ?)`,
-      [storeId, productId, ownerId, type, change, reason || null]
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [storeId, productId, ownerId, staffId, type, change, reason || null]
     );
 
     await conn.commit();
@@ -153,7 +200,8 @@ exports.getMovementHistory = async (req, res) => {
     return res.status(400).json({ message: "Valid storeId is required" });
 
   try {
-    const store = await getOwnedStore(db, storeId, req.user.id);
+    // Full history stays owner-only
+    const store = roleOf(req.user) === "OWNER" && (await getOwnedStore(db, storeId, req.user.id));
     if (!store) return res.status(403).json({ message: "You do not own this store" });
 
     // FIXED: Changed 'p.Name' to 'p.ProductName'

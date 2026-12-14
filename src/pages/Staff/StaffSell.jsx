@@ -7,9 +7,17 @@ import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMen
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
-import { STAFF_STORE } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
+import { saveSaleOffline, makeID } from "../../services/offlineDB";
+import useOnlineStatus from "../../utils/useOnlineStatus";
 import "../../Style/Staff/StaffSell.css";
+
+// How many matches the search shows at once
+const MAX_RESULTS = 6;
+
+// "Fanta Orange drink · 2l": the unit tells apart products that share a name
+const labelOf = (product) =>
+  product?.unit ? `${product.product} · ${product.unit}` : product?.product ?? "";
 
 const StaffSell = () => {
   // CHANGED: adopt the confirmation hook from origin/kgotso.
@@ -30,6 +38,8 @@ const StaffSell = () => {
   const [loading, setLoading] = useState(true);
   const [globalError, setGlobalError] = useState("");
   const [pendingRemovalId, setPendingRemovalId] = useState(null);
+  const online = useOnlineStatus();
+  const [storeName, setStoreName] = useState("");
 
   const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
@@ -48,20 +58,29 @@ const StaffSell = () => {
       );
       const data = await prodRes.json();
 
-      if (prodRes.ok) {
-        setProducts(
-          data.map((p) => ({
-            id: p.ProductID,
-            product: p.Name,
-            price: Number(p.SellingPrice),
-            onHand: p.OnHand,
-            barcode: p.Barcode,
-          }))
-        );
-      }
+      if (!prodRes.ok) throw new Error(data.message || "Failed to load products.");
+
+      const list = data.map((p) => ({
+        id: p.ProductID,
+        product: p.Name,
+        unit: p.UnitName || p.Unit || "",
+        price: Number(p.SellingPrice),
+        onHand: p.OnHand,
+        barcode: p.Barcode,
+      }));
+      setProducts(list);
+      // Keep a copy so the till still works without internet
+      localStorage.setItem(`staffProducts_${storeId}`, JSON.stringify(list));
+      setGlobalError("");
     } catch (err) {
       console.error("Failed to load products:", err);
-      setGlobalError("Failed to load products.");
+      const saved = localStorage.getItem(`staffProducts_${storeId}`);
+      if (saved) {
+        setProducts(JSON.parse(saved));
+        setGlobalError("");
+      } else {
+        setGlobalError("Failed to load products.");
+      }
     }
   }, [storeId, token]);
 
@@ -78,6 +97,39 @@ const StaffSell = () => {
     };
   }, [hasToken, fetchProducts]);
 
+  // Load the active store's name (shown on the receipt)
+  useEffect(() => {
+    if (!hasToken) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok || cancelled) return;
+        const match = data.find((s) => String(s.StoreID) === String(storeId));
+        if (match) {
+          setStoreName(match.StoreName);
+          localStorage.setItem(`posStoreName_${storeId}`, match.StoreName);
+        }
+      } catch (err) {
+        console.error("Load store name error:", err);
+        if (!cancelled) setStoreName(localStorage.getItem(`posStoreName_${storeId}`) || "");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, token, storeId]);
+
+  // Reload stock once the server is reachable again
+  useEffect(() => {
+    if (!online) return;
+    const timer = setTimeout(fetchProducts, 5000); // give queued sales time to sync
+    return () => clearTimeout(timer);
+  }, [online, fetchProducts]);
+
   // Clear the notice message after 3 seconds
   useEffect(() => {
     if (!notice) return;
@@ -92,6 +144,7 @@ const StaffSell = () => {
     return products.filter(
       (product) =>
         product.product.toLowerCase().includes(search) ||
+        (product.unit && product.unit.toLowerCase().includes(search)) ||
         (product.barcode && product.barcode.includes(search))
     );
   }, [products, query]);
@@ -149,7 +202,7 @@ const StaffSell = () => {
 
   const addProductToSale = (product) => {
     if (quantityInCart(product.id) >= product.onHand) {
-      setError(`No more ${product.product} in stock.`);
+      setError(`No more ${labelOf(product)} in stock.`);
       return;
     }
 
@@ -163,7 +216,7 @@ const StaffSell = () => {
         : [...current, { productId: product.id, qty: 1, price: product.price }];
     });
     setError("");
-    setNotice(`${product.product} added to current sale.`);
+    setNotice(`${labelOf(product)} added to current sale.`);
   };
 
   // --- 2. COMPLETE SALE TO DB ---
@@ -198,65 +251,113 @@ const StaffSell = () => {
       const product = products.find((entry) => entry.id === item.productId);
       return {
         productId: item.productId,
-        product: product?.product ?? "",
+        product: labelOf(product),
         qty: item.qty,
         price: item.price ?? product?.price ?? 0,
       };
     });
 
-    // Optimistically reduce stock in the UI
-    setProducts((current) =>
-      current.map((product) => {
-        const soldItem = cart.find((item) => item.productId === product.id);
-        return soldItem
-          ? { ...product, onHand: product.onHand - soldItem.qty }
-          : product;
-      })
-    );
+    const amountPaid = (cashPaid + cardPaid) / 100;
+    // One ID per sale. The server uses it to never save the same sale twice.
+    const clientRequestID = makeID();
+
+    const receipt = {
+      items: itemsSnapshot,
+      total,
+      payment: paymentLabel,
+      cashPaid: cashPaid / 100,
+      cardPaid: cardPaid / 100,
+      cashReceived: (cashPaid + cashChange) / 100,
+      change: cashChange / 100,
+      storeId: Number(storeId),
+      storeName: storeName || "Store",
+      cashier: userName,
+      recordedAt: new Date(),
+    };
+
+    // Shows the receipt and clears the screen behind it
+    const finishSale = (details) => {
+      setCompletedSale({ ...receipt, ...details });
+      setCart([]);
+      setQuery("");
+      resetTender();
+      setError("");
+      setNotice("");
+    };
+
+    // Saves the sale in the browser. syncService sends it to MySQL later.
+    const completeOffline = async () => {
+      await saveSaleOffline(
+        {
+          ClientRequestID: clientRequestID,
+          StoreID: Number(storeId),
+          TotalAmount: total,
+          AmountPaid: amountPaid,
+          PaymentMethod: paymentLabel,
+          SaleDate: receipt.recordedAt.toISOString(),
+        },
+        itemsSnapshot.map((item) => ({
+          ProductID: Number(item.productId),
+          Quantity: Number(item.qty),
+          UnitPrice: item.price,
+          Subtotal: Math.round(item.price * item.qty * 100) / 100,
+        }))
+      );
+
+      // Reduce the stock on screen so we don't sell the same items twice
+      const updated = products.map((p) => {
+        const sold = itemsSnapshot.find((item) => item.productId === p.id);
+        return sold ? { ...p, onHand: Math.max(p.onHand - sold.qty, 0) } : p;
+      });
+      setProducts(updated);
+      localStorage.setItem(`staffProducts_${storeId}`, JSON.stringify(updated));
+
+      finishSale({
+        saleId: `OFFLINE-${clientRequestID.slice(0, 8)}`,
+        offline: true,
+        stockUpdated: false,
+      });
+    };
 
     try {
-      const amountPaid = (cashPaid + cardPaid) / 100;
+      if (!navigator.onLine) {
+        await completeOffline();
+        return;
+      }
 
-      const payload = {
-        storeId: Number(storeId),
-        paymentMethod: paymentLabel,
-        amountPaid,
-        items: itemsSnapshot.map((item) => ({
-          productId: Number(item.productId),
-          quantity: Number(item.qty),
-        })),
-      };
-
-      const response = await fetch("http://localhost:5000/api/sales", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
+      let response;
+      try {
+        response = await fetch("http://localhost:5000/api/sales", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            clientRequestID,
+            storeId: Number(storeId),
+            paymentMethod: paymentLabel,
+            amountPaid,
+            items: itemsSnapshot.map((item) => ({
+              productId: Number(item.productId),
+              quantity: Number(item.qty),
+            })),
+          }),
+          signal: AbortSignal.timeout(10000), // give up after 10 seconds
+        });
+      } catch (networkError) {
+        // The server could not be reached, so keep the sale on this device
+        console.warn("Server unreachable, saving offline:", networkError);
+        await completeOffline();
+        return;
+      }
 
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Failed to record sale");
 
-      setCompletedSale({
-        saleId: data.saleId ?? data.id ?? "",
-        items: itemsSnapshot,
-        total,
-        payment: paymentLabel,
-        cashPaid: cashPaid / 100,
-        cardPaid: cardPaid / 100,
-        cashReceived: (cashPaid + cashChange) / 100,
-        change: cashChange / 100,
-        storeId: STAFF_STORE.id,
-        storeName: STAFF_STORE.name,
-        recordedAt: new Date(),
-      });
+      finishSale({ saleId: data.saleId ?? data.id ?? "", stockUpdated: true });
 
-      setCart([]);
-      resetTender();
-      setError("");
-
+      // Reload stock from the database so the numbers are correct
       fetchProducts();
     } catch (err) {
       setError(err.message);
@@ -292,7 +393,7 @@ const StaffSell = () => {
         <header className="staff-sell-header">
           <h1>New sale</h1>
           <div className="staff-sell-header-actions">
-            <span className="staff-sell-sync">Synced just now</span>
+            <span className="staff-sell-sync">{online ? "Live" : "Offline"}</span>
             <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
               name={userName}
@@ -345,29 +446,33 @@ const StaffSell = () => {
               />
             </div>
 
-            {visibleProducts.length === 1 && query.trim() && (
-              <div className="staff-sell-search-result">
-                <div>
-                  <strong>{visibleProducts[0].product}</strong>
-                  <span>
-                    Barcode {visibleProducts[0].barcode} ·{" "}
-                    {formatRand(visibleProducts[0].price)} ·{" "}
-                    {visibleProducts[0].onHand -
-                      quantityInCart(visibleProducts[0].id)}{" "}
-                    in stock
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="staff-sell-button staff-sell-add"
-                  disabled={
-                    quantityInCart(visibleProducts[0].id) >=
-                    visibleProducts[0].onHand
-                  }
-                  onClick={() => addProductToSale(visibleProducts[0])}
-                >
-                  Add to sale
-                </button>
+            {/* Every match is listed with its unit */}
+            {query.trim() && visibleProducts.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {visibleProducts.slice(0, MAX_RESULTS).map((result) => (
+                  <div className="staff-sell-search-result" key={result.id}>
+                    <div>
+                      <strong>{labelOf(result)}</strong>
+                      <span>
+                        Barcode {result.barcode} · {formatRand(result.price)} ·{" "}
+                        {result.onHand - quantityInCart(result.id)} in stock
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="staff-sell-button staff-sell-add"
+                      disabled={quantityInCart(result.id) >= result.onHand}
+                      onClick={() => addProductToSale(result)}
+                    >
+                      Add to sale
+                    </button>
+                  </div>
+                ))}
+                {visibleProducts.length > MAX_RESULTS && (
+                  <p style={{ margin: 0, fontSize: "0.85rem", opacity: 0.75 }}>
+                    Showing the first {MAX_RESULTS} of {visibleProducts.length} matches. Type more to narrow the search.
+                  </p>
+                )}
               </div>
             )}
 
@@ -394,14 +499,14 @@ const StaffSell = () => {
                     return (
                       <tr key={item.productId}>
                         <td>
-                          <strong>{product.product}</strong>
+                          <strong>{labelOf(product)}</strong>
                         </td>
                         <td>{product.barcode}</td>
                         <td>
                           <div className="staff-sell-quantity">
                             <button
                               type="button"
-                              aria-label={`Remove one ${product.product}`}
+                              aria-label={`Remove one ${labelOf(product)}`}
                               onClick={() => decreaseQuantity(product.id)}
                             >
                               −
@@ -409,7 +514,7 @@ const StaffSell = () => {
                             <span>{item.qty}</span>
                             <button
                               type="button"
-                              aria-label={`Add one ${product.product}`}
+                              aria-label={`Add one ${labelOf(product)}`}
                               disabled={item.qty >= product.onHand}
                               onClick={() => changeQuantity(product.id, 1)}
                             >
@@ -458,7 +563,7 @@ const StaffSell = () => {
                   return (
                     <li key={item.productId}>
                       <div className="staff-sell-cart-product">
-                        <strong>{product.product}</strong>
+                        <strong>{labelOf(product)}</strong>
                         <span>
                           {formatRand(item.price ?? product.price)} each
                         </span>
@@ -466,7 +571,7 @@ const StaffSell = () => {
                       <div className="staff-sell-quantity">
                         <button
                           type="button"
-                          aria-label={`Remove one ${product.product}`}
+                          aria-label={`Remove one ${labelOf(product)}`}
                           onClick={() => decreaseQuantity(product.id)}
                         >
                           −
@@ -474,7 +579,7 @@ const StaffSell = () => {
                         <span>{item.qty}</span>
                         <button
                           type="button"
-                          aria-label={`Add one ${product.product}`}
+                          aria-label={`Add one ${labelOf(product)}`}
                           disabled={item.qty >= product.onHand}
                           onClick={() => changeQuantity(product.id, 1)}
                         >
@@ -675,11 +780,9 @@ const StaffSell = () => {
             <>
               Are you sure you want to remove{" "}
               <strong>
-                {
-                  products.find(
-                    (product) => product.id === pendingRemovalId
-                  )?.product
-                }
+                {labelOf(
+                  products.find((product) => product.id === pendingRemovalId)
+                )}
               </strong>{" "}
               from this sale?
             </>
@@ -696,6 +799,12 @@ const StaffSell = () => {
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
           onUpdateSale={() => {
+            // An offline sale is not in the database yet, so it can't be edited
+            if (completedSale.offline) {
+              setCompletedSale(null);
+              setError("This sale can be edited after it has synced.");
+              return;
+            }
             setCart(
               completedSale.items.map((item) => ({
                 productId: item.productId,

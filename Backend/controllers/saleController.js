@@ -50,6 +50,8 @@ exports.recordSale = async (req, res) => {
   const role = String(req.user.role || "").trim().toUpperCase();
   const ownerId = role === "OWNER" ? req.user.id : null;
   const staffId = role === "STAFF" ? req.user.id : null;
+  // Sent by the till so the same sale can never be saved twice
+  const clientRequestID = req.body.clientRequestID || null;
 
   const conn = await db.getConnection();
   try {
@@ -112,9 +114,9 @@ exports.recordSale = async (req, res) => {
     }
 
     const [saleResult] = await conn.query(
-      `INSERT INTO Sales (StoreID, OwnerID, StaffID, TotalAmount, PaymentMethod, AmountPaid)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [storeId, ownerId, staffId, totalCents / 100, paymentMethod, amountPaidCents / 100]
+      `INSERT INTO Sales (StoreID, OwnerID, StaffID, TotalAmount, PaymentMethod, AmountPaid, ClientRequestID)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [storeId, ownerId, staffId, totalCents / 100, paymentMethod, amountPaidCents / 100, clientRequestID]
     );
     const saleId = saleResult.insertId;
 
@@ -173,6 +175,10 @@ exports.recordSale = async (req, res) => {
     await conn.rollback().catch(() => {});
     if (error instanceof SaleError) {
       return res.status(error.status).json({ message: error.message, errors: error.errors });
+    }
+    // This sale was already saved (for example, it was synced first)
+    if (error.code === "ER_DUP_ENTRY" && String(error.sqlMessage).includes("ClientRequestID")) {
+      return res.status(409).json({ message: "This sale was already recorded. Check the sales history." });
     }
     console.error("RECORD SALE ERROR:", error);
     res.status(500).json({ message: "Failed to record sale. Nothing was saved." });
@@ -358,20 +364,24 @@ exports.getSalesHistory = async (req, res) => {
     if (!store)
       return res.status(403).json({ message: "You do not have access to this store" });
 
+    // Staff see only their own sales. Owners see every sale in the store.
+    const isStaff = String(req.user.role).trim().toUpperCase() === "STAFF";
+
     const [sales] = await db.query(
       `SELECT s.SaleID AS id,
               DATE_FORMAT(s.SaleDate, '%Y-%m-%d') AS date,
               DATE_FORMAT(s.SaleDate, '%H:%i') AS time,
               s.PaymentMethod AS payment,
               s.TotalAmount AS total,
+              s.AmountPaid AS amountPaid,
               COALESCE(CONCAT(st.Name, ' ', st.Surname), CONCAT(o.Name, ' ', o.Surname)) AS cashier
        FROM Sales s
        LEFT JOIN Staff st ON st.StaffID = s.StaffID
        LEFT JOIN Owner o ON o.OwnerID = s.OwnerID
-       WHERE s.StoreID = ?
+       WHERE s.StoreID = ?${isStaff ? " AND s.StaffID = ?" : ""}
        ORDER BY s.SaleDate DESC, s.SaleID DESC
        LIMIT 500`,
-      [storeId]
+      isStaff ? [storeId, req.user.id] : [storeId]
     );
 
     if (sales.length === 0) return res.status(200).json([]);

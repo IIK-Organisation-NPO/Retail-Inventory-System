@@ -17,6 +17,23 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // A purchase order in one of these states takes no more stores
 const CLOSED_ORDER_STATUSES = ["Declined", "Dispatched", "Delivered"];
 
+// What the store owner sees for each purchaseorders.Status the supplier sets
+//   Pending    -> Ordered       (waiting for the supplier to confirm)
+//   Accepted   -> Confirmed     (supplier confirmed the order)
+//   Dispatched -> Dispatched
+//   Delivered  -> Delivered
+//   Declined   -> Can't supply
+const ORDER_STAGE_LABELS = {
+  Pending: "Ordered",
+  Accepted: "Confirmed",
+  Dispatched: "Dispatched",
+  Delivered: "Delivered",
+  Declined: "Can't supply",
+};
+
+// Falls back to "Ordered" when the purchase order row is missing or has an unknown status
+const orderStageLabel = (orderStatus) => ORDER_STAGE_LABELS[orderStatus] || "Ordered";
+
 class HttpError extends Error {
   constructor(status, message, extra = {}) {
     super(message);
@@ -141,10 +158,12 @@ const getOverview = handle(async (req, res) => {
 
   const [rows] = await db.query(
     `SELECT pr.RequestID, pr.RequestDate, pr.Status, pri.ProductID, pri.Quantity,
-            pri.AcceptedQuote_id, p.ProductName, ${DEMAND_ID_SQL} AS DemandID
+            pri.AcceptedQuote_id, p.ProductName, pu.UnitName AS UnitName,
+            ${DEMAND_ID_SQL} AS DemandID
        FROM purchaserequest pr
        JOIN purchaserequestitem pri ON pri.Request_id = pr.RequestID
        JOIN products p ON p.ProductID = pri.ProductID
+       LEFT JOIN productunits pu ON pu.Unit_id = pri.UnitOfMeasure
       WHERE pr.StoreID = ?
       ORDER BY pr.RequestDate DESC, pr.RequestID DESC`,
     [storeId]
@@ -176,12 +195,22 @@ const getOverview = handle(async (req, res) => {
       status = "Quoted";
     }
 
+    // Where the order is now (Ordered / Confirmed / Dispatched / Delivered / Can't supply),
+    // read from the purchase order of the quote this request accepted
+    let orderStage = null;
+    if (status === "Ordered") {
+      const accepted = quoteRows.find((quote) => quote.QuoteID === row.AcceptedQuote_id);
+      orderStage = orderStageLabel(accepted ? accepted.OrderStatus : null);
+    }
+
     return {
       id: row.RequestID,
       product: row.ProductName,
+      unit: row.UnitName || "",
       quantity: row.Quantity,
       closes: formatShort(closes),
       status,
+      orderStage,
     };
   });
 
@@ -193,7 +222,10 @@ const getOverview = handle(async (req, res) => {
       .forEach((quote) => {
         let status = "New";
         if (request.status === "Ordered") {
-          status = row.AcceptedQuote_id === quote.QuoteID ? "Ordered" : "Not selected";
+          // The accepted quote follows the supplier's order stage
+          status = row.AcceptedQuote_id === quote.QuoteID
+            ? orderStageLabel(quote.OrderStatus)
+            : "Not selected";
         } else if (isQuoteClosed(quote)) {
           status = "Unavailable";
         } else if (request.status === "Closed") {
@@ -207,6 +239,7 @@ const getOverview = handle(async (req, res) => {
           quoteId: quote.QuoteID,
           requestId: request.id,
           product: request.product,
+          unit: request.unit,
           supplier: quote.CompanyName,
           unitPrice: Number(quote.UnitPrice),
           delivery: quote.DeliveryDate ? `Delivery ${formatShort(quote.DeliveryDate)}` : "Delivery date to be confirmed",
@@ -343,6 +376,7 @@ const createRequest = handle(async (req, res) => {
         quantity: values.quantity,
         closes: formatShort(closesAt(new Date())),
         status: "Pending",
+        orderStage: null,
       },
     });
   } catch (err) {

@@ -11,12 +11,17 @@ import {
   StockInPopup,
   StockOutPopup,
 } from "../../components/Store Owner/StoreOwner_StockIn_popup";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import useOnlineStatus from "../../utils/useOnlineStatus";
 
 // Styles
 import "../../Style/Staff/StaffDashboard.css";
 
 const StaffDashboard = () => {
   const navigate = useNavigate();
+  const online = useOnlineStatus();
+  const [selectedSale, setSelectedSale] = useState(null);
+  const [storeName, setStoreName] = useState("");
 
   // State
   const [products, setProducts] = useState([]);
@@ -33,6 +38,28 @@ const StaffDashboard = () => {
 
   // Treat missing / placeholder tokens as "not logged in"
   const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+
+  // Store name for the receipt
+  useEffect(() => {
+    if (!hasToken) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok || cancelled) return;
+        const match = data.find((s) => String(s.StoreID) === String(storeId));
+        if (match) setStoreName(match.StoreName);
+      } catch (err) {
+        console.error("Load store name error:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, storeId, token]);
 
   // --- 1. FETCH DATA ON LOAD (and on refreshKey change) ---
   useEffect(() => {
@@ -60,7 +87,8 @@ const StaffDashboard = () => {
           if (p.OnHand <= p.ReorderLevel) lowCount++;
           return {
             id: p.ProductID,
-            product: p.Name,
+            // Show the unit, e.g. "Fanta Orange drink · 2l"
+            product: p.UnitName || p.Unit ? `${p.Name} · ${p.UnitName || p.Unit}` : p.Name,
             price: Number(p.SellingPrice),
             onHand: p.OnHand,
             reorder: p.ReorderLevel,
@@ -81,7 +109,8 @@ const StaffDashboard = () => {
 
         let todaySales = 0;
         let todayTransactions = 0;
-        const todayStr = new Date().toISOString().split("T")[0];
+        const now = new Date(); // this device's date, not UTC
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
         const formattedSales = salesData.map((s) => {
           if (s.date === todayStr) {
@@ -95,6 +124,7 @@ const StaffDashboard = () => {
             items: s.itemsText,
             payment: s.payment,
             total: `R${Number(s.total).toFixed(2)}`,
+            raw: s, // everything needed for the receipt
           };
         });
 
@@ -122,6 +152,30 @@ const StaffDashboard = () => {
   }, [hasToken, storeId, token, refreshKey]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
+
+  const openReceipt = (sale) => {
+    const total = Number(sale.total);
+    const amountPaid = Number(sale.amountPaid ?? total);
+    setSelectedSale({
+      saleId: sale.id,
+      items: sale.items.map((item) => ({
+        productId: item.productId,
+        product: item.name,
+        qty: item.quantity,
+        price: item.price,
+      })),
+      total,
+      payment: sale.payment,
+      cashPaid: sale.payment === "Cash" ? total : 0,
+      cardPaid: sale.payment === "Card" ? total : 0,
+      cashReceived: sale.payment === "Cash" ? amountPaid : 0,
+      change: sale.payment === "Cash" ? Math.max(amountPaid - total, 0) : 0,
+      cashier: sale.cashier,
+      storeName: storeName || "Store",
+      storeId: Number(storeId),
+      recordedAt: new Date(`${sale.date}T${sale.time}`),
+    });
+  };
 
   // --- 2. HANDLE RECORD SALE ---
   const handleRecordSale = async (sale) => {
@@ -156,9 +210,9 @@ const StaffDashboard = () => {
   };
 
   // --- 3. HANDLE STOCK MOVEMENTS ---
-  const handleSaveMovement = async (productId, quantityChange, type, details) => {
+  const handleSaveMovement = async (productId, quantityChange, type, details, newQuantity) => {
     try {
-      const payload = { storeId, productId, type, quantityChange, details };
+      const payload = { storeId, productId, type, quantityChange, details, newQuantity };
 
       const response = await fetch("http://localhost:5000/api/inventory/movement", {
         method: "POST",
@@ -198,7 +252,7 @@ const StaffDashboard = () => {
           </div>
 
           <div className="header-actions">
-            <span className="sync-status">Synced just now</span>
+            <span className="sync-status">{online ? "Live" : "Offline"}</span>
             <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
               name={userName}
@@ -335,9 +389,9 @@ const StaffDashboard = () => {
                       <button
                         type="button"
                         className="staff-recent-sale-id"
-                        onClick={() => navigate("/staff/sales-history")}
+                        onClick={() => openReceipt(sale.raw)}
                       >
-                        {sale.id}
+                        #{sale.id}
                       </button>
                     </td>
                     <td>{sale.payment}</td>
@@ -353,6 +407,17 @@ const StaffDashboard = () => {
       </main>
 
       {/* --- POPUPS --- */}
+      {selectedSale && (
+        <SaleReceiptPopup
+          sale={selectedSale}
+          onClose={() => setSelectedSale(null)}
+          onUpdateSale={() => {
+            const saleId = selectedSale.saleId;
+            setSelectedSale(null);
+            navigate(`/store-owner/sales-history/${encodeURIComponent(saleId)}/update`);
+          }}
+        />
+      )}
       {openPopup === "sale" && (
         <StoreOwner_RecordSale_popup
           products={products}
@@ -383,7 +448,7 @@ const StaffDashboard = () => {
           products={products}
           onSave={({ productId, quantityBefore, quantityAfter, reason }) => {
             const diff = quantityAfter - quantityBefore;
-            handleSaveMovement(productId, diff, "Adjustment", `${reason} (was ${quantityBefore})`);
+            handleSaveMovement(productId, diff, "Adjustment", reason, quantityAfter);
           }}
           onClose={() => setOpenPopup(null)}
         />

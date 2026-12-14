@@ -27,10 +27,13 @@ const API = "http://localhost:5000/api";
 //       salesData:  [{ day, amount }],
 //       topSelling: [{ product, sold }],
 //       lowStock:   [{ product, inStock, reorder, status }],
-//       staff:      [{ id, name, surname, role, status }],
+//       staff:      [{ id, name, surname, mobile, role, status }],
 //       procurement:[{ product, myRequest, combinedDemand, status }]
 //     }
 //   }
+//
+// Procurement statuses: Open, Quoted, Ordered, Confirmed, Dispatched,
+// Delivered, Can't supply, Closed (the same words as the Procurement page).
 // ---------------------------------------------------------------------------
 const DASHBOARD_PATH = "/owner/dashboard";
 
@@ -58,6 +61,13 @@ const getInitials = (name) =>
     .join("")
     .slice(0, 2)
     .toUpperCase();
+
+// "Can't supply" becomes the class "can-t-supply"
+const statusSlug = (status) =>
+  String(status)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -211,7 +221,7 @@ const Dashboard = () => {
   const storeLogo = readStoreLogo(String(storeId));
   const storeInitials = getInitials(storeName);
 
-  // Only compare mobile when present — dashboard staff payload may omit it.
+  // Only compare mobile when present.
   const isMobileTaken = (mobile) =>
     staff.some((member) => member.mobile && member.mobile === mobile);
 
@@ -546,11 +556,9 @@ const Dashboard = () => {
                       <td>{request.combinedDemand}</td>
                       <td>
                         <span
-                          className={`status-pill procurement-network-status status-${String(
+                          className={`status-pill procurement-network-status status-${statusSlug(
                             request.status
-                          )
-                            .toLowerCase()
-                            .replace(/\s+/g, "-")}`}
+                          )}`}
                         >
                           {request.status}
                         </span>

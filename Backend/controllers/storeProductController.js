@@ -37,6 +37,25 @@ const lookupErrors = async (conn, categoryId, unitId) => {
   return errors;
 };
 
+// Two products in the same store may share a name when their units differ
+// (for example "Fanta Orange drink" in 500ml and in 2l).
+// Only the same name with the same unit is a duplicate.
+// `exceptProductId` lets an edit ignore the product being edited.
+const findSameNameAndUnit = async (conn, storeId, name, unitId, exceptProductId = null) => {
+  const params = [storeId, String(name).trim(), Number(unitId)];
+  let sql = `SELECT p.ProductID FROM products p
+               JOIN inventory i ON i.ProductID = p.ProductID
+              WHERE i.StoreID = ?
+                AND LOWER(TRIM(p.ProductName)) = LOWER(?)
+                AND p.UnitOfMeasure = ?`;
+  if (exceptProductId) {
+    sql += " AND p.ProductID <> ?";
+    params.push(Number(exceptProductId));
+  }
+  const [rows] = await conn.query(sql, params);
+  return rows.length > 0;
+};
+
 // --- DROPDOWN DATA FOR THE ADD / EDIT PRODUCT PAGE ---
 exports.getCategories = async (req, res) => {
   try {
@@ -79,17 +98,19 @@ exports.getProducts = async (req, res) => {
         p.Barcode,
         p.UnitCost AS CostPrice,
         p.SellingPrice,
-        i.Quantity AS OnHand,         -- Stock now comes from Inventory table
-        i.ReorderLevel,               -- Reorder Level now comes from Inventory table
-        c.CategoryName as Category,
-        u.UnitName as Unit,
+        i.Quantity AS OnHand,         -- Stock comes from the Inventory table
+        i.ReorderLevel,               -- Reorder level comes from the Inventory table
+        c.CategoryName AS Category,
+        u.UnitName AS Unit,
+        u.UnitName AS UnitName,
         p.CategoryID,
-        p.UnitOfMeasure as UnitOfMeasureID
+        p.UnitOfMeasure AS UnitOfMeasureID
       FROM Products p
       INNER JOIN Inventory i ON p.ProductID = i.ProductID
       LEFT JOIN Category c ON p.CategoryID = c.CategoryID
       LEFT JOIN UnitOfMeasure u ON p.UnitOfMeasure = u.UnitOfMeasureID
       WHERE i.StoreID = ?
+      ORDER BY p.ProductName, u.UnitName
     `, [storeId]);
     
     res.status(200).json(products);
@@ -101,7 +122,7 @@ exports.getProducts = async (req, res) => {
 
 // --- HELPER: Convert Units Automatically ---
 const convertUnit = (unitString) => {
-  const cleanString = unitString.trim().toLowerCase();
+  const cleanString = String(unitString || "").trim().toLowerCase();
   const match = cleanString.match(/^([\d.]+)\s*([a-z]+)$/);
   
   if (match) {
@@ -135,7 +156,7 @@ const convertUnit = (unitString) => {
     return `${formattedValue}${unit}`;
   }
 
-  return unitString;
+  return String(unitString || "");
 };
 
 // --- HELPER: Get or Create Unit ID ---
@@ -153,7 +174,13 @@ const getOrCreateUnitId = async (conn, unitName) => {
   return result.insertId;
 };
 
+// The error shown under the Unit of measure field for a same name + same unit clash
+const sameNameUnitMessage = (name, unitName) =>
+  `"${String(name).trim()}" in ${convertUnit(unitName).trim()} already exists in this store. Use a different unit or name.`;
+
 // --- ADD A NEW PRODUCT ---
+// The connection is released once, in `finally`. Releasing it earlier as well
+// would hand the same connection out twice.
 exports.addProduct = async (req, res) => {
   const { storeId, name, categoryId, barcode, unitOfMeasureName, costPrice, sellingPrice, onHand, reorderLevel } = req.body;
 
@@ -162,6 +189,7 @@ exports.addProduct = async (req, res) => {
   }
 
   const conn = await db.getConnection();
+  let inTransaction = false;
 
   try {
     // 1. Get or create the unit
@@ -170,39 +198,48 @@ exports.addProduct = async (req, res) => {
     // 2. Check if category and unit are valid
     const lookups = await lookupErrors(conn, categoryId, unitId);
     if (Object.keys(lookups).length) {
-      conn.release(); 
       return res.status(400).json({ message: "Validation failed", errors: lookups });
     }
 
-    // 3. Check for duplicate barcode in THIS store's inventory
-    const [dupes] = await conn.query(
-      `SELECT p.ProductID FROM Products p
-       JOIN Inventory i ON p.ProductID = i.ProductID
-       WHERE i.StoreID = ? AND p.Barcode = ?`,
-      [storeId, barcode]
-    );
-    if (dupes.length) {
-      conn.release();
-      return res.status(409).json({ message: "A product with this barcode already exists in this store" });
+    // 3. Same name AND same unit already in this store?
+    if (await findSameNameAndUnit(conn, storeId, name, unitId)) {
+      return res.status(409).json({
+        message: "This product already exists in this store",
+        errors: { unitOfMeasure: sameNameUnitMessage(name, unitOfMeasureName) },
+      });
+    }
+
+    // 4. Duplicate barcode in THIS store's inventory
+    if (barcode) {
+      const [dupes] = await conn.query(
+        `SELECT p.ProductID FROM Products p
+         JOIN Inventory i ON p.ProductID = i.ProductID
+         WHERE i.StoreID = ? AND p.Barcode = ?`,
+        [storeId, barcode]
+      );
+      if (dupes.length) {
+        return res.status(409).json({ message: "A product with this barcode already exists in this store" });
+      }
     }
 
     await conn.beginTransaction();
+    inTransaction = true;
 
-    // 4. Insert Product (No StoreID, No OnHand, No ReorderLevel)
+    // 5. Insert Product (No StoreID, No OnHand, No ReorderLevel)
     const [result] = await conn.query(
       `INSERT INTO Products (ProductName, CategoryID, UnitCost, SellingPrice, Barcode, UnitOfMeasure)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [name, Number(categoryId), Number(costPrice), Number(sellingPrice), barcode, Number(unitId)]
+      [String(name).trim(), Number(categoryId), Number(costPrice), Number(sellingPrice), barcode || null, Number(unitId)]
     );
     const productId = result.insertId;
 
-    // 5. Insert Inventory (Links the product to the specific store with initial stock)
+    // 6. Insert Inventory (Links the product to the specific store with initial stock)
     await conn.query(
       "INSERT INTO Inventory (StoreID, ProductID, Quantity, ReorderLevel) VALUES (?, ?, ?, ?)",
       [storeId, productId, onHand || 0, reorderLevel || 15]
     );
 
-    // 6. Log Initial Stock Movement
+    // 7. Log Initial Stock Movement
     if (onHand > 0) {
       await conn.query(
         `INSERT INTO InventoryMovement (StoreID, ProductID, OwnerID, StaffID, MovementType, Quantity, Reason)
@@ -212,10 +249,11 @@ exports.addProduct = async (req, res) => {
     }
 
     await conn.commit();
+    inTransaction = false;
     res.status(201).json({ message: "Product added successfully", productId });
 
   } catch (error) {
-    await conn.rollback();
+    if (inTransaction) await conn.rollback();
     console.error("ADD PRODUCT ERROR:", error);
     if (error.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ message: "A product with this barcode already exists." });
@@ -231,7 +269,12 @@ exports.updateProduct = async (req, res) => {
   const { productId } = req.params;
   const { storeId, name, categoryId, barcode, unitOfMeasureName, costPrice, sellingPrice, reorderLevel } = req.body;
 
+  if (!storeId || !name || !categoryId || !unitOfMeasureName) {
+    return res.status(400).json({ message: "Missing required fields" });
+  }
+
   const conn = await db.getConnection();
+  let inTransaction = false;
 
   try {
     const unitId = await getOrCreateUnitId(conn, unitOfMeasureName);
@@ -242,36 +285,44 @@ exports.updateProduct = async (req, res) => {
       [storeId, productId]
     );
     if (stocked.length === 0) {
-      conn.release();
       return res.status(404).json({ message: "Product not found in this store" });
     }
 
     const lookups = await lookupErrors(conn, categoryId, unitId);
     if (Object.keys(lookups).length) {
-      conn.release();
       return res.status(400).json({ message: "Validation failed", errors: lookups });
     }
 
+    // Same name AND same unit as another product in this store?
+    if (await findSameNameAndUnit(conn, storeId, name, unitId, productId)) {
+      return res.status(409).json({
+        message: "This product already exists in this store",
+        errors: { unitOfMeasure: sameNameUnitMessage(name, unitOfMeasureName) },
+      });
+    }
+
     // Barcode must not clash with another product in this store
-    const [dupes] = await conn.query(
-      `SELECT p.ProductID FROM Products p
-       JOIN Inventory i ON i.ProductID = p.ProductID
-       WHERE i.StoreID = ? AND p.Barcode = ? AND p.ProductID <> ?`,
-      [storeId, barcode, productId]
-    );
-    if (dupes.length) {
-      conn.release();
-      return res.status(409).json({ message: "Another product in this store already uses this barcode" });
+    if (barcode) {
+      const [dupes] = await conn.query(
+        `SELECT p.ProductID FROM Products p
+         JOIN Inventory i ON i.ProductID = p.ProductID
+         WHERE i.StoreID = ? AND p.Barcode = ? AND p.ProductID <> ?`,
+        [storeId, barcode, productId]
+      );
+      if (dupes.length) {
+        return res.status(409).json({ message: "Another product in this store already uses this barcode" });
+      }
     }
 
     await conn.beginTransaction();
+    inTransaction = true;
     
     // 1. Update the generic Product info
     await conn.query(
       `UPDATE Products
        SET ProductName = ?, CategoryID = ?, Barcode = ?, UnitOfMeasure = ?, UnitCost = ?, SellingPrice = ?
        WHERE ProductID = ?`,
-      [name, categoryId, barcode || null, unitId, costPrice, sellingPrice, productId]
+      [String(name).trim(), categoryId, barcode || null, unitId, costPrice, sellingPrice, productId]
     );
 
     // 2. Update the Store-specific Inventory info (ReorderLevel)
@@ -283,9 +334,10 @@ exports.updateProduct = async (req, res) => {
     }
     
     await conn.commit();
+    inTransaction = false;
     res.status(200).json({ message: "Product updated successfully" });
   } catch (error) {
-    await conn.rollback();
+    if (inTransaction) await conn.rollback();
     console.error("UPDATE PRODUCT ERROR:", error);
     if (error.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ message: "A product with this barcode already exists." });

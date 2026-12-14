@@ -7,7 +7,16 @@ import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_Con
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
+import { saveSaleOffline, makeID } from "../../services/offlineDB";
+import useOnlineStatus from "../../utils/useOnlineStatus";
 import "../../Style/Staff/StaffSell.css";
+
+// How many matches the search shows at once
+const MAX_RESULTS = 6;
+
+// "Fanta Orange drink · 2l": the unit tells apart products that share a name
+const labelOf = (product) =>
+  product?.unit ? `${product.product} · ${product.unit}` : product?.product ?? "";
 
 const StoreOwner_Sell = () => {
   const confirm = useConfirmation();
@@ -36,6 +45,7 @@ const StoreOwner_Sell = () => {
   const [loading, setLoading] = useState(true);
   const [globalError, setGlobalError] = useState("");
   const [pendingRemovalId, setPendingRemovalId] = useState(null);
+  const online = useOnlineStatus();
 
   // --- 1. LOAD REAL PRODUCTS FROM DB ---
   const fetchProducts = useCallback(async () => {
@@ -48,20 +58,28 @@ const StoreOwner_Sell = () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to load products");
 
-      setProducts(
-        data.map((p) => ({
+      const list = data.map((p) => ({
           id: p.ProductID,
           product: p.Name,
+          unit: p.UnitName || p.Unit || "",
           price: Number(p.SellingPrice),
           onHand: Number(p.OnHand),
           barcode: p.Barcode,
           category: p.Category ?? "",
-        }))
-      );
+      }));
+      setProducts(list);
+      // Keep a copy so the till still works without internet
+      localStorage.setItem(`posProducts_${storeId}`, JSON.stringify(list));
       setGlobalError("");
     } catch (err) {
       console.error("Load products error:", err);
-      setGlobalError(err.message || "Failed to load products.");
+      const saved = localStorage.getItem(`posProducts_${storeId}`);
+      if (saved) {
+        setProducts(JSON.parse(saved));
+        setGlobalError("");
+      } else {
+        setGlobalError(err.message || "Failed to load products.");
+      }
     }
   }, [storeId, token]);
 
@@ -77,6 +95,13 @@ const StoreOwner_Sell = () => {
     };
   }, [hasToken, fetchProducts]);
 
+  // Reload stock once the server is reachable again
+  useEffect(() => {
+    if (!online) return;
+    const timer = setTimeout(fetchProducts, 5000); // give queued sales time to sync
+    return () => clearTimeout(timer);
+  }, [online, fetchProducts]);
+
   // Load the active store's name (shown on the receipt)
   useEffect(() => {
     if (!hasToken) return;
@@ -89,9 +114,13 @@ const StoreOwner_Sell = () => {
         const data = await res.json();
         if (!res.ok || cancelled) return;
         const match = data.find((s) => String(s.StoreID) === String(storeId));
-        if (match) setStoreName(match.StoreName);
+        if (match) {
+          setStoreName(match.StoreName);
+          localStorage.setItem(`posStoreName_${storeId}`, match.StoreName);
+        }
       } catch (err) {
         console.error("Load store name error:", err);
+        if (!cancelled) setStoreName(localStorage.getItem(`posStoreName_${storeId}`) || "");
       }
     })();
     return () => {
@@ -107,12 +136,14 @@ const StoreOwner_Sell = () => {
   }, [notice]);
 
   // --- UI HELPERS ---
+  // Matches the product name, the unit or the barcode
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
     if (!search) return products;
     return products.filter(
       (product) =>
         product.product.toLowerCase().includes(search) ||
+        (product.unit && product.unit.toLowerCase().includes(search)) ||
         (product.barcode && product.barcode.includes(search))
     );
   }, [products, query]);
@@ -185,7 +216,7 @@ const StoreOwner_Sell = () => {
 
   const addProductToSale = (product) => {
     if (quantityInCart(product.id) >= product.onHand) {
-      setError(`No more ${product.product} in stock.`);
+      setError(`No more ${labelOf(product)} in stock.`);
       return;
     }
 
@@ -199,7 +230,7 @@ const StoreOwner_Sell = () => {
         : [...current, { productId: product.id, qty: 1, price: product.price }];
     });
     setError("");
-    setNotice(`${product.product} added to current sale.`);
+    setNotice(`${labelOf(product)} added to current sale.`);
   };
 
   // --- 2. COMPLETE SALE → POST TO DB ---
@@ -236,63 +267,116 @@ const StoreOwner_Sell = () => {
     if (cashPaid > 0) paymentMethods.push("Cash");
     if (cardPaid > 0) paymentMethods.push("Card");
 
+    // The receipt shows each item with its unit, e.g. "Fanta Orange drink · 2l"
     const itemsSnapshot = cart.map((item) => {
       const product = products.find((entry) => entry.id === item.productId);
       return {
         productId: item.productId,
-        product: product?.product ?? "",
+        product: labelOf(product),
         qty: item.qty,
         price: item.price ?? product?.price ?? 0,
       };
     });
 
-    try {
-      const amountPaid = (cashPaid + cardPaid) / 100;
+    const amountPaid = (cashPaid + cardPaid) / 100;
+    // One ID per sale. The server uses it to never save the same sale twice.
+    const clientRequestID = makeID();
 
-      const payload = {
-        storeId: Number(storeId),
-        paymentMethod: paymentLabel,
-        amountPaid,
-        items: itemsSnapshot.map((item) => ({
-          productId: Number(item.productId),
-          quantity: Number(item.qty),
-        })),
-      };
+    const receipt = {
+      items: itemsSnapshot,
+      total,
+      payment: paymentMethods.join(" + ") || paymentLabel,
+      cashPaid: cashPaid / 100,
+      cardPaid: cardPaid / 100,
+      cashReceived: (cashPaid + cashChange) / 100,
+      change: cashChange / 100,
+      storeId: Number(storeId),
+      storeName: storeName || "Store",
+      recordedAt: new Date(),
+    };
 
-      const response = await fetch("http://localhost:5000/api/sales", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Failed to record sale");
-
-      setCompletedSale({
-        saleId: data.saleId ?? data.id ?? "",
-        items: itemsSnapshot,
-        total,
-        payment: paymentMethods.join(" + ") || paymentLabel,
-        cashPaid: cashPaid / 100,
-        cardPaid: cardPaid / 100,
-        cashReceived: (cashPaid + cashChange) / 100,
-        change: cashChange / 100,
-        storeId: Number(storeId),
-        storeName: storeName || "Store",
-        stockUpdated: true,
-        recordedAt: new Date(),
-      });
-
-      // Clear the screen behind the receipt straight away.
+    // Shows the receipt and clears the screen behind it
+    const finishSale = (details) => {
+      setCompletedSale({ ...receipt, ...details });
       setCart([]);
       setQuery("");
       setPayment("Cash");
       resetTender();
       setError("");
       setNotice("");
+    };
+
+    // Saves the sale in the browser. syncService sends it to MySQL later.
+    const completeOffline = async () => {
+      await saveSaleOffline(
+        {
+          ClientRequestID: clientRequestID,
+          StoreID: Number(storeId),
+          TotalAmount: total,
+          AmountPaid: amountPaid,
+          PaymentMethod: paymentLabel,
+          SaleDate: receipt.recordedAt.toISOString(),
+        },
+        itemsSnapshot.map((item) => ({
+          ProductID: Number(item.productId),
+          Quantity: Number(item.qty),
+          UnitPrice: item.price,
+          Subtotal: Math.round(item.price * item.qty * 100) / 100,
+        }))
+      );
+
+      // Reduce the stock on screen so we don't sell the same items twice
+      const updated = products.map((p) => {
+        const sold = itemsSnapshot.find((item) => item.productId === p.id);
+        return sold ? { ...p, onHand: Math.max(p.onHand - sold.qty, 0) } : p;
+      });
+      setProducts(updated);
+      localStorage.setItem(`posProducts_${storeId}`, JSON.stringify(updated));
+
+      finishSale({
+        saleId: `OFFLINE-${clientRequestID.slice(0, 8)}`,
+        offline: true,
+        stockUpdated: false,
+      });
+    };
+
+    try {
+      if (!navigator.onLine) {
+        await completeOffline();
+        return;
+      }
+
+      let response;
+      try {
+        response = await fetch("http://localhost:5000/api/sales", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            clientRequestID,
+            storeId: Number(storeId),
+            paymentMethod: paymentLabel,
+            amountPaid,
+            items: itemsSnapshot.map((item) => ({
+              productId: Number(item.productId),
+              quantity: Number(item.qty),
+            })),
+          }),
+          signal: AbortSignal.timeout(10000), // give up after 10 seconds
+        });
+      } catch (networkError) {
+        // The server could not be reached, so keep the sale on this device
+        console.warn("Server unreachable, saving offline:", networkError);
+        await completeOffline();
+        return;
+      }
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to record sale");
+
+      finishSale({ saleId: data.saleId ?? data.id ?? "", stockUpdated: true });
 
       // Reload stock from the database so the numbers are correct
       fetchProducts();
@@ -322,6 +406,8 @@ const StoreOwner_Sell = () => {
 
   if (loading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
 
+  const pendingRemovalProduct = products.find((product) => product.id === pendingRemovalId);
+
   return (
     <div className="staff-sell-layout">
       <StoreOwnerSidebar />
@@ -330,7 +416,7 @@ const StoreOwner_Sell = () => {
         <header className="staff-sell-header">
           <h1>New sale</h1>
           <div className="staff-sell-header-actions">
-            <span className="staff-sell-sync">Live</span>
+            <span className="staff-sell-sync">{online ? "Live" : "Offline"}</span>
             <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
               name={userName}
@@ -381,26 +467,33 @@ const StoreOwner_Sell = () => {
               />
             </div>
 
-            {visibleProducts.length === 1 && query.trim() && (
-              <div className="staff-sell-search-result">
-                <div>
-                  <strong>{visibleProducts[0].product}</strong>
-                  <span>
-                    Barcode {visibleProducts[0].barcode} ·{" "}
-                    {formatRand(visibleProducts[0].price)} ·{" "}
-                    {visibleProducts[0].onHand - quantityInCart(visibleProducts[0].id)} in stock
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="staff-sell-button staff-sell-add"
-                  disabled={
-                    quantityInCart(visibleProducts[0].id) >= visibleProducts[0].onHand
-                  }
-                  onClick={() => addProductToSale(visibleProducts[0])}
-                >
-                  Add to sale
-                </button>
+            {/* Every match is listed with its unit, so products that share a name can be told apart */}
+            {query.trim() && visibleProducts.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {visibleProducts.slice(0, MAX_RESULTS).map((result) => (
+                  <div className="staff-sell-search-result" key={result.id}>
+                    <div>
+                      <strong>{labelOf(result)}</strong>
+                      <span>
+                        Barcode {result.barcode} · {formatRand(result.price)} ·{" "}
+                        {result.onHand - quantityInCart(result.id)} in stock
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="staff-sell-button staff-sell-add"
+                      disabled={quantityInCart(result.id) >= result.onHand}
+                      onClick={() => addProductToSale(result)}
+                    >
+                      Add to sale
+                    </button>
+                  </div>
+                ))}
+                {visibleProducts.length > MAX_RESULTS && (
+                  <p style={{ margin: 0, fontSize: "0.85rem", opacity: 0.75 }}>
+                    Showing the first {MAX_RESULTS} of {visibleProducts.length} matches. Type more to narrow the search.
+                  </p>
+                )}
               </div>
             )}
 
@@ -423,13 +516,13 @@ const StoreOwner_Sell = () => {
                     const unitPrice = item.price ?? product.price;
                     return (
                       <tr key={item.productId}>
-                        <td><strong>{product.product}</strong></td>
+                        <td><strong>{labelOf(product)}</strong></td>
                         <td>{product.barcode}</td>
                         <td>
                           <div className="staff-sell-quantity">
                             <button
                               type="button"
-                              aria-label={`Remove one ${product.product}`}
+                              aria-label={`Remove one ${labelOf(product)}`}
                               onClick={() => decreaseQuantity(product.id)}
                             >
                               −
@@ -437,7 +530,7 @@ const StoreOwner_Sell = () => {
                             <span>{item.qty}</span>
                             <button
                               type="button"
-                              aria-label={`Add one ${product.product}`}
+                              aria-label={`Add one ${labelOf(product)}`}
                               disabled={item.qty >= product.onHand}
                               onClick={() => changeQuantity(product.id, 1)}
                             >
@@ -602,7 +695,7 @@ const StoreOwner_Sell = () => {
         <StoreOwner_ConfirmModal
           variant="danger"
           title="Remove product from sale?"
-          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          question={<>Are you sure you want to remove <strong>{labelOf(pendingRemovalProduct)}</strong> from this sale?</>}
           message="This is the last unit of the product in the current sale."
           confirmLabel="Yes, remove product"
           onConfirm={confirmProductRemoval}
@@ -615,6 +708,12 @@ const StoreOwner_Sell = () => {
           sale={completedSale}
           onClose={startNewSale}
           onUpdateSale={() => {
+            // An offline sale has no database ID yet, so it can't be edited
+            if (completedSale.offline) {
+              startNewSale();
+              setTimeout(() => setError("This sale can be edited after it has synced."), 0);
+              return;
+            }
             setCart(
               completedSale.items.map((item) => ({
                 productId: item.productId,
