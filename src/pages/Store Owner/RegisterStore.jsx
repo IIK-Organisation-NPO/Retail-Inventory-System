@@ -1,22 +1,61 @@
-import { useState } from "react";
+// src/pages/Store Owner/RegisterStore.jsx
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-
-// Shared Components
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
-
-// Styles
 import "../../Style/Store Owner/StoreOwnerRegisterStore.css";
 
 const RegisterStore = () => {
   const navigate = useNavigate();
   const [cipcNumber, setCipcNumber] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  // Handle form submit
-  const handleVerify = (e) => {
+  // Clear any old drafts when starting a new registration.
+  useEffect(() => {
+    localStorage.removeItem("draftCipc");
+    localStorage.removeItem("draftCompany");
+    localStorage.removeItem("draftStore");
+  }, []);
+
+  const handleVerify = async (e) => {
     e.preventDefault();
-    navigate("/store-owner/stores/register/company-information");
+    setError("");
+
+    const cleanedCipc = cipcNumber.trim();
+
+    if (!cleanedCipc) {
+      setError("Please enter a CIPC registration number.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      // Call the real backend endpoint we just created
+      const response = await fetch(
+        `http://localhost:5000/api/cipc/lookup?registrationNumber=${encodeURIComponent(cleanedCipc)}`
+      );
+
+      const data = await response.json();
+
+      // If the API says 400 (bad format) or 404 (not found), throw an error
+      if (!response.ok) {
+        throw new Error(data.message || "Could not verify that registration number.");
+      }
+
+      // Save the real CIPC number and the real company data to localStorage
+      localStorage.setItem("draftCipc", cleanedCipc);
+      localStorage.setItem("draftCompany", JSON.stringify(data));
+
+      // Move to Step 2
+      navigate("/store-owner/stores/register/company-information");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -24,15 +63,11 @@ const RegisterStore = () => {
       <StoreOwnerSidebar />
 
       <main className="main-content">
-        
-        {/* Page Header */}
         <header className="page-header">
           <div>
             <h1 className="page-title">Register a store</h1>
             <p className="page-subtitle">Verify your company before creating a store profile.</p>
           </div>
-          
-          {/* Header Actions (Using your imported components) */}
           <div className="header-actions">
             <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu />
@@ -42,64 +77,57 @@ const RegisterStore = () => {
         {/* Progress Stepper */}
         <div className="card stepper-card">
           <div className="stepper">
-            
-            {/* Step 1: Active */}
             <div className="step active">
               <div className="step-circle">1</div>
               <span className="step-label">Company check</span>
             </div>
-            
             <div className="step-divider"></div>
-            
-            {/* Step 2 */}
             <div className="step">
               <div className="step-circle">2</div>
               <span className="step-label">Company information</span>
             </div>
-            
             <div className="step-divider"></div>
-            
-            {/* Step 3 */}
             <div className="step">
               <div className="step-circle">3</div>
               <span className="step-label">Store profile</span>
             </div>
-            
             <div className="step-divider"></div>
-            
-            {/* Step 4 */}
             <div className="step">
               <div className="step-circle">4</div>
               <span className="step-label">Review</span>
             </div>
-            
           </div>
         </div>
 
-        {/* Main Content Grid */}
         <div className="register-layout-grid">
-          
-          {/* Left Side: Verification Form */}
           <div className="card verify-form-card">
             <h2 className="form-title">Verify your business</h2>
             <p className="form-desc">Enter the registration number of an existing company.</p>
-            
-            {/* Tag */}
             <div className="verification-tag">Store verification</div>
 
             <form className="verify-form" onSubmit={handleVerify}>
               <div className="input-group">
                 <label>CIPC registration number *</label>
-                <input 
-                  type="text" 
-                  className="form-input" 
+                <input
+                  type="text"
+                  className="form-input"
                   value={cipcNumber}
-                  onChange={(e) => setCipcNumber(e.target.value)}
-                  placeholder="2024/123456/07"
+                  onChange={(e) => {
+                    setCipcNumber(e.target.value);
+                    setError(""); // Clear error when user types
+                  }}
+                  placeholder="e.g. 2015/123456/07"
                   required
+                  disabled={loading}
                 />
-                <span className="input-hint">Format: YYYY/NNNNNNN/NN</span>
+                <span className="input-hint">Format: YYYY/NNNNNN/NN</span>
               </div>
+
+              {error && (
+                <div style={{ color: "#c62828", backgroundColor: "#ffebee", padding: "10px", borderRadius: "5px", marginBottom: "15px" }} role="alert">
+                  {error}
+                </div>
+              )}
 
               <p className="form-note">
                 We'll retrieve the company name, status and registered address.<br/>
@@ -107,20 +135,16 @@ const RegisterStore = () => {
               </p>
 
               <div className="form-actions-row">
-                {/* Navigate back to the stores list */}
-                <Link
-                  to="/store-owner/stores"
-                  className="btn-outline"
-                  style={{ textDecoration: "none" }}
-                >
+                <Link to="/store-owner/stores" className="btn-outline" style={{ textDecoration: "none" }}>
                   Back to stores
                 </Link>
-                <button type="submit" className="btn-primary">Verify business</button>
+                <button type="submit" className="btn-primary" disabled={loading}>
+                  {loading ? "Verifying..." : "Verify business"}
+                </button>
               </div>
             </form>
           </div>
 
-          {/* Right Side: Informational Sidebar */}
           <div className="card info-sidebar-card">
             <h3 className="info-title">Before you begin</h3>
             <ol className="info-list">
@@ -130,9 +154,7 @@ const RegisterStore = () => {
               <li>Review and submit</li>
             </ol>
           </div>
-
         </div>
-
       </main>
     </div>
   );

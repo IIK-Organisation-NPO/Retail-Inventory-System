@@ -1,3 +1,4 @@
+// src/components/Staff/StaffSaleRecordedPopup.jsx
 import { PopupShell } from "../Store Owner/StoreOwner_StockIn_popup";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSaleRecordedPopup.css";
@@ -70,6 +71,12 @@ const StaffSaleRecordedPopup = ({ sale, onClose, onNewSale, onUpdateSale }) => (
           <strong>{formatRecordedAt(sale.recordedAt)}</strong>
         </div>
       </div>
+
+      {sale.stockUpdated && sale.stockUpdated.length > 0 && (
+        <p className="staff-sale-recorded-stock">
+          Stock updated: {sale.stockUpdated.map(({ product, onHand }) => `${product} ${onHand}`).join(", ")}.
+        </p>
+      )}
       {sale.cashPaid > 0 && (
         <p className="staff-sale-recorded-note">Change shows only for cash sales.</p>
       )}

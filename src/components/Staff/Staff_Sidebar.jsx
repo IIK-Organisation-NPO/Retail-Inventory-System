@@ -12,6 +12,11 @@ const NAV_ITEMS = [
   { label: "Alerts", to: "/staff/alerts", showBadge: true },
 ];
 
+// Keys this role must clear on sign-out. Staff sessions also hold an
+// `activeStoreId`, which must NOT survive logout (otherwise the next
+// session on this device inherits the previous store).
+const LOGOUT_KEYS = ["token", "role", "userName", "userSurname", "activeStoreId"];
+
 const Staff_Sidebar = ({ alertCount = 0 }) => {
   return (
     <aside className="st-sidebar">
@@ -39,7 +44,11 @@ const Staff_Sidebar = ({ alertCount = 0 }) => {
           </NavLink>
         ))}
       </nav>
-      <SidebarActions signInPath="/login/store-owner-staff" />
+
+      <SidebarActions
+        signInPath="/login/store-owner-staff"
+        extraKeys={LOGOUT_KEYS}
+      />
     </aside>
   );
 };

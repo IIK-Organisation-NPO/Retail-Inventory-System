@@ -3,9 +3,10 @@ import { useState } from "react";
 import { useConfirmation } from "./ConfirmationContext";
 import InstallAppButton from "./InstallAppButton";
 import SupportFeedbackModal from "./SupportFeedbackModal";
+import { clearSession } from "../../data/session";
 import "../../Style/components/sidebarActions.css";
 
-const SidebarActions = ({ signInPath }) => {
+const SidebarActions = ({ signInPath, extraKeys = [] }) => {
   const confirm = useConfirmation();
   const navigate = useNavigate();
   const [supportOpen, setSupportOpen] = useState(false);
@@ -18,7 +19,11 @@ const SidebarActions = ({ signInPath }) => {
       confirmLabel: "Sign out",
     });
 
-    if (confirmed) navigate(signInPath, { replace: true });
+    if (!confirmed) return;
+
+    // Only after the user confirms: remove the saved login and the active store
+    clearSession(extraKeys);
+    navigate(signInPath, { replace: true });
   };
 
   return (

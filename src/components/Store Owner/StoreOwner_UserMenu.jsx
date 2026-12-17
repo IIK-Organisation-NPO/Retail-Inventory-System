@@ -7,7 +7,7 @@ import { PopupShell } from "./StoreOwner_StockIn_popup";
 import "../../Style/Store Owner/StoreOwner_HeaderMenus.css";
 
 // "Sipho Dlamini" -> "SD"
-const getInitials = (name) =>
+const getInitials = (name = "") =>
   name
     .split(/\s+/)
     .filter(Boolean)
@@ -15,9 +15,19 @@ const getInitials = (name) =>
     .map((word) => word[0].toUpperCase())
     .join("");
 
-// Mock user — replace with the signed-in user from the API
+// The name of whoever is signed in, saved at login (and updated when the profile is edited)
+const getSavedName = () => {
+  const first = localStorage.getItem("userName") || "";
+  const last = localStorage.getItem("userSurname") || "";
+  return `${first} ${last}`.trim();
+};
+
+// Everything saved about the signed-in person. The active store is included so
+// the next person who signs in never inherits this person's store ID.
+const SESSION_KEYS = ["token", "role", "userName", "userSurname", "activeStoreId"];
+
 const StoreOwner_UserMenu = ({
-  name = "Sipho Dlamini",
+  name, // optional: if a page passes a name it is used, otherwise the saved login name is shown
   role = "Store Owner",
   accountPath = "/store-owner/profile",
   accountLabel = "Profile",
@@ -27,12 +37,14 @@ const StoreOwner_UserMenu = ({
   const { ref, isOpen, toggle, close } = useDropdown();
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
 
+  const displayName = getSavedName() || (name && name.trim()) || "Account";
+
   const goTo = (path) => {
     close();
     navigate(path);
   };
 
-  // Ask first; the user signs out only after confirming in the popup
+  // Ask first; nothing is cleared until the user confirms in the popup
   const askToSignOut = () => {
     close();
     setConfirmingSignOut(true);
@@ -42,7 +54,8 @@ const StoreOwner_UserMenu = ({
 
   const handleSignOut = () => {
     setConfirmingSignOut(false);
-    // TODO: end the session with the API and clear any saved login token
+    // TODO: end the session with the API if you add a logout endpoint
+    SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     navigate("/login/store-owner-staff", { replace: true });
   };
 
@@ -54,17 +67,17 @@ const StoreOwner_UserMenu = ({
         className={`so-avatar hm-avatar-btn${isOpen ? " open" : ""}`}
         aria-haspopup="menu"
         aria-expanded={isOpen}
-        aria-label={`Account menu for ${name}`}
+        aria-label={`Account menu for ${displayName}`}
         onClick={toggle}
       >
-        {getInitials(name)}
+        {getInitials(displayName)}
       </button>
 
       {isOpen && (
         <div className="hm-menu hm-user-menu" role="menu" aria-label="Account">
           {/* User information */}
           <div className="hm-user-info">
-            <p className="hm-user-name">{name}</p>
+            <p className="hm-user-name">{displayName}</p>
             <p className="hm-user-role">{role}</p>
           </div>
 

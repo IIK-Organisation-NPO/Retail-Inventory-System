@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Cell } from "recharts";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -6,8 +6,24 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_PeriodPopup from "../../components/Store Owner/StoreOwner_PeriodPopup";
 import StoreOwner_ExportReportPopup from "../../components/Store Owner/StoreOwner_ExportReportPopup";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Store Owner/Reports.css";
 import exportToExcel from "../../utils/exportToExcel";
+
+const API = "http://localhost:5000/api";
+
+const pad = (n) => String(n).padStart(2, "0");
+
+// "2026-12-02" (local date)
+const toISODate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+// Default range for the custom date picker: the last 7 days, ending today
+const defaultCustomRange = () => {
+  const to = new Date();
+  const from = new Date();
+  from.setDate(from.getDate() - 6);
+  return { from: toISODate(from), to: toISODate(to) };
+};
 
 const formatDateRangeLabel = (from, to) => {
   const formatDate = (date) => {
@@ -21,35 +37,61 @@ const formatDateRangeLabel = (from, to) => {
   return `${formatDate(from)} - ${formatDate(to)}`;
 };
 
-const INVENTORY_LOW_STOCK = [
-  { name: "Clover Fresh Milk 1L", quantity: 9 },
-  { name: "Albany Superior White Bread", quantity: 11 },
-  { name: "Fanta Orange 500ml", quantity: 12 },
-  { name: "Sasko Premium Bread", quantity: 12 },
-  { name: "Ace Maize Meal 2.5kg", quantity: 13 },
-];
-
-const INVENTORY_TOTAL_PRODUCTS = 52;
-const INVENTORY_LOW_COUNT = INVENTORY_LOW_STOCK.length;
-const INVENTORY_IN_STOCK = INVENTORY_TOTAL_PRODUCTS - INVENTORY_LOW_COUNT;
-const INVENTORY_REORDER_LEVEL = 15;
-
-const PROCUREMENT_DEMAND = [
-  { product: "Apple Juice 1L", combined: 95, unit: "l", requested: 95, stores: 1, status: "Quoted" },
-  { product: "Cake Flour 1kg", combined: 60, unit: "kg", requested: 60, stores: 1, status: "Mixed status" },
-  { product: "Bread Flour 2.5kg", combined: 41, unit: "kg", requested: 41, stores: 1, status: "Quoted" },
-  { product: "Body Spray 150ml", combined: 30, unit: "unit", requested: 30, stores: 1, status: "Open" },
-  { product: "Blue Ballpoint Pen", combined: 20, unit: "unit", requested: 20, stores: 1, status: "Open" },
-];
-
-const PROCUREMENT_QUOTES = [
-  { product: "Apple Juice 1L", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R8,00", status: "Supplier confirmed" },
-  { product: "Air Freshener 300ml", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R32,00", status: "Supplier confirmed" },
-  { product: "Request list (3 products)", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R4 759,00 total", status: "Submitted" },
-  { product: "Request list (3 products)", supplier: "KwaZulu Fresh Supplies (Pty) Ltd", price: "R1 236,00 total", status: "Ordered" },
-];
-
 const REPORT_TABS = ["Sales", "Inventory", "Procurement"];
+
+// Safe starting values, so the page never crashes while data is loading or missing
+const EMPTY_SALES_REPORT = {
+  summary: { totalSales: 0, totalTransactions: 0, averageSale: 0 },
+  chartData: [],
+  payments: [],
+  topProducts: [],
+};
+
+const EMPTY_INVENTORY_REPORT = {
+  summary: { inventoryValue: 0, totalProducts: 0, lowStock: 0, outOfStock: 0 },
+  lowStockItems: [],
+};
+
+const EMPTY_PROCUREMENT_REPORT = {
+  summary: { openRequests: 0, quotesReceived: 0, topQuotedProduct: null },
+  focus: null,
+  products: [],
+  quotes: [],
+  performance: [],
+  trends: [],
+};
+
+const formatRandPrice = (value) =>
+  value === null || value === undefined
+    ? "—"
+    : `R ${Number(value).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// "2026-11-20" -> "20 Nov"
+const formatShortDate = (value) => {
+  if (!value) return "—";
+  const [year, month, day] = String(value).slice(0, 10).split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short" }).format(
+    new Date(year, month - 1, day)
+  );
+};
+
+// "2026-11" -> "Nov 2026"
+const formatMonth = (value) => {
+  const [year, month] = String(value).split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric" }).format(
+    new Date(year, month - 1, 1)
+  );
+};
+
+// Turns the chosen period into the query string the backend understands
+const buildPeriodQuery = (period) => {
+  const params = new URLSearchParams({ period: period.value });
+  if (period.value === "custom" && period.customRange) {
+    params.set("from", period.customRange.from);
+    params.set("to", period.customRange.to);
+  }
+  return params.toString();
+};
 
 const Reports = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -59,6 +101,22 @@ const Reports = () => {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [period, setPeriod] = useState({ value: "7", label: "Last 7 days" });
 
+  const [reportsLoaded, setReportsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [salesReport, setSalesReport] = useState(EMPTY_SALES_REPORT);
+  const [inventoryReport, setInventoryReport] = useState(EMPTY_INVENTORY_REPORT);
+  const [procurementReport, setProcurementReport] = useState(EMPTY_PROCUREMENT_REPORT);
+
+  const token = localStorage.getItem("token");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
+
+  const loading = storeLoading || (Boolean(token) && Boolean(storeId) && !reportsLoaded);
+
+  // Changes only when the period really changes, so the data is fetched again then
+  const periodQuery = buildPeriodQuery(period);
+
   const selectReportTab = (tab) => {
     const nextSearchParams = new URLSearchParams(searchParams);
     if (tab === "Sales") nextSearchParams.delete("tab");
@@ -66,31 +124,103 @@ const Reports = () => {
     setSearchParams(nextSearchParams, { replace: true });
   };
 
-  // Chart data
-  const salesData = [
-    { day: "Sat", amount: 1420 },
-    { day: "Sun", amount: 1690 },
-    { day: "Mon", amount: 1250 },
-    { day: "Tue", amount: 1980 },
-    { day: "Wed", amount: 2210 },
-    { day: "Thu", amount: 2640 },
-    { day: "Fri", amount: 1842.50 },
-  ];
+  // --- 1. FETCH REAL DATA FROM BACKEND (only once the store is verified) ---
+  useEffect(() => {
+    if (!token || !storeId) return undefined;
 
-  // Top products data
-  const topProducts = [
-    { name: "Coca-Cola 500ml", units: 168, percentage: 100 },
-    { name: "Simba Chips Original", units: 121, percentage: 72 },
-    { name: "NikNaks Cheese", units: 96, percentage: 57 },
-    { name: "Sprite 500ml", units: 74, percentage: 44 },
-    { name: "Fanta Orange 500ml", units: 59, percentage: 35 },
-  ];
+    let cancelled = false;
+    const headers = { Authorization: `Bearer ${token}` };
 
-  const handleReportExport = async ({ fileType, includeGraphs }) => {
+    const getReport = async (name, label) => {
+      const res = await fetch(`${API}/reports/${name}?storeId=${storeId}&${periodQuery}`, { headers });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(`${label} API Error ${res.status}: ${errData.message || res.statusText}`);
+      }
+      return res.json();
+    };
+
+    const fetchReports = async () => {
+      const [sales, inventory, procurement] = await Promise.allSettled([
+        getReport("sales", "Sales"),
+        getReport("inventory", "Inventory"),
+        getReport("procurement", "Procurement"),
+      ]);
+
+      if (cancelled) return;
+
+      if (sales.status === "fulfilled") {
+        setSalesReport({
+          ...EMPTY_SALES_REPORT,
+          ...sales.value,
+          summary: { ...EMPTY_SALES_REPORT.summary, ...(sales.value.summary || {}) },
+        });
+      }
+      if (inventory.status === "fulfilled") {
+        setInventoryReport({
+          ...EMPTY_INVENTORY_REPORT,
+          ...inventory.value,
+          summary: { ...EMPTY_INVENTORY_REPORT.summary, ...(inventory.value.summary || {}) },
+        });
+      }
+      if (procurement.status === "fulfilled") {
+        setProcurementReport({
+          ...EMPTY_PROCUREMENT_REPORT,
+          ...procurement.value,
+          summary: { ...EMPTY_PROCUREMENT_REPORT.summary, ...(procurement.value.summary || {}) },
+          products: procurement.value.products || [],
+          quotes: procurement.value.quotes || [],
+          performance: procurement.value.performance || [],
+          trends: procurement.value.trends || [],
+        });
+      }
+
+      const failed = [sales, inventory, procurement].find((result) => result.status === "rejected");
+      if (failed) {
+        console.error("Failed to load reports:", failed.reason?.message);
+        setLoadError(failed.reason?.message || "Failed to load reports.");
+      } else {
+        setLoadError("");
+      }
+      setReportsLoaded(true);
+    };
+
+    fetchReports();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storeId, token, periodQuery]);
+
+  // --- 2. MEMOIZED CALCULATIONS ---
+  const totalPayments = useMemo(() => {
+    return salesReport.payments.reduce((sum, p) => sum + Number(p.amount), 0);
+  }, [salesReport.payments]);
+
+  const bestDay = useMemo(() => {
+    return salesReport.chartData.length > 0
+      ? salesReport.chartData.reduce((prev, current) => (Number(prev.amount) > Number(current.amount) ? prev : current))
+      : { day: "N/A", amount: 0 };
+  }, [salesReport.chartData]);
+
+  // Numbers used by the Inventory tab
+  const invSummary = inventoryReport.summary;
+  const inStockCount = Math.max(Number(invSummary.totalProducts) - Number(invSummary.lowStock), 0);
+  const percentOfProducts = (count) =>
+    Number(invSummary.totalProducts) > 0 ? (count / Number(invSummary.totalProducts)) * 100 : 0;
+
+  // Numbers used by the Procurement tab
+  const procSummary = procurementReport.summary;
+  const procFocus = procurementReport.focus;
+  const deliveredSuppliers = procurementReport.performance.filter((row) => row.delivered > 0);
+  const largestCombined = Math.max(1, ...procurementReport.products.map((p) => Number(p.combinedUnits)));
+  const largestTrend = Math.max(1, ...procurementReport.trends.map((t) => Number(t.units)));
+
+  // --- 3. EXPORT LOGIC ---
+  const handleReportExport = async ({ fileType }) => {
     if (fileType === "pdf") {
       const { jsPDF } = await import("jspdf");
       const pdf = new jsPDF();
-      const pageWidth = pdf.internal.pageSize.getWidth();
       const left = 14;
       let y = 20;
 
@@ -107,113 +237,52 @@ const Reports = () => {
       pdf.text("Summary", left, y);
       y += 7;
       pdf.setFontSize(10);
-      const summaryRows = activeTab === "Inventory"
-        ? [
-            ["Inventory value", "R48,549"],
-            ["Products", String(INVENTORY_TOTAL_PRODUCTS)],
-            ["Low stock", String(INVENTORY_LOW_COUNT)],
-            ["Out of stock", "0"],
-          ]
-        : activeTab === "Procurement"
-          ? [
-              ["Open requests", "6"],
-              ["Quotes received", "4"],
-            ]
-        : [
-            ["Sales", "R13,032.50"],
-            ["Transactions", "253"],
-            ["Average sale", "R51.51"],
-            ["Best day", "Thursday - R2,640"],
-          ];
+
+      // No initial value — every branch assigns it
+      let summaryRows;
+      if (activeTab === "Inventory") {
+        summaryRows = [
+          ["Inventory value", `R${Number(invSummary.inventoryValue).toLocaleString()}`],
+          ["Products", String(invSummary.totalProducts)],
+          ["Low stock", String(invSummary.lowStock)],
+          ["Out of stock", String(invSummary.outOfStock)],
+        ];
+      } else if (activeTab === "Procurement") {
+        summaryRows = [
+          ["Open requests", String(procSummary.openRequests)],
+          ["Quotes received", String(procSummary.quotesReceived)],
+        ];
+      } else {
+        summaryRows = [
+          ["Sales", `R${Number(salesReport.summary.totalSales).toLocaleString()}`],
+          ["Transactions", String(salesReport.summary.totalTransactions)],
+          ["Average sale", `R${Number(salesReport.summary.averageSale).toFixed(2)}`],
+          ["Best day", `${bestDay.day} - R${bestDay.amount}`],
+        ];
+      }
+
       summaryRows.forEach(([label, value]) => {
         pdf.text(`${label}: ${value}`, left, y);
         y += 6;
       });
 
-      if (includeGraphs) {
-        y += 4;
+      // The procurement PDF also lists every product
+      if (activeTab === "Procurement" && procurementReport.products.length > 0) {
+        y += 6;
         pdf.setFontSize(12);
-        pdf.text(
-          activeTab === "Inventory"
-            ? "Stock status"
-            : activeTab === "Procurement"
-              ? "Combined demand by product"
-              : "Sales per day",
-          left,
-          y
-        );
+        pdf.text("Combined demand by product", left, y);
         y += 7;
-        if (activeTab === "Inventory") {
-          const chartWidth = pageWidth - left * 2;
-          const inStockWidth = (INVENTORY_IN_STOCK / INVENTORY_TOTAL_PRODUCTS) * chartWidth;
-          const lowStockWidth = (INVENTORY_LOW_COUNT / INVENTORY_TOTAL_PRODUCTS) * chartWidth;
-          pdf.setFillColor(17, 17, 17);
-          pdf.rect(left, y, inStockWidth, 6, "F");
-          pdf.setFillColor(200, 16, 46);
-          pdf.rect(left + inStockWidth, y, lowStockWidth, 6, "F");
-          y += 12;
-          pdf.setFontSize(9);
-          pdf.text(`In stock: ${INVENTORY_IN_STOCK} products`, left, y);
-          pdf.text(`Low: ${INVENTORY_LOW_COUNT} products`, left + 75, y);
-          y += 8;
-        } else if (activeTab === "Procurement") {
-          const chartWidth = pageWidth - left * 2;
-          PROCUREMENT_DEMAND.forEach(({ product, combined, requested }) => {
-            pdf.setFontSize(9);
-            pdf.text(`${product} - ${combined} requested`, left, y);
-            y += 5;
-            const requestedWidth = (requested / 100) * chartWidth;
-            const otherWidth = ((combined - requested) / 100) * chartWidth;
-            pdf.setFillColor(17, 17, 17);
-            pdf.rect(left, y, requestedWidth, 5, "F");
-            pdf.setFillColor(189, 189, 189);
-            pdf.rect(left + requestedWidth, y, otherWidth, 5, "F");
-            y += 10;
-          });
-        } else {
-          const chartWidth = pageWidth - left * 2 - 42;
-          const maximum = Math.max(...salesData.map((item) => item.amount));
-          salesData.forEach(({ day, amount }) => {
-            pdf.setFontSize(9);
-            pdf.text(day, left, y + 4);
-            pdf.setFillColor(209, 213, 219);
-            pdf.rect(left + 20, y, (amount / maximum) * chartWidth, 5, "F");
-            pdf.setTextColor(17, 17, 17);
-            pdf.text(`R${amount.toLocaleString()}`, pageWidth - left, y + 4, { align: "right" });
-            y += 8;
-          });
-          y += 4;
-        }
-      }
-
-      pdf.setFontSize(12);
-      pdf.text(
-        activeTab === "Inventory"
-          ? "Lowest stock"
-          : activeTab === "Procurement"
-            ? "Supplier quotes"
-            : "Top products",
-        left,
-        y
-      );
-      y += 7;
-      pdf.setFontSize(10);
-      if (activeTab === "Inventory") {
-        INVENTORY_LOW_STOCK.forEach((product) => {
-          pdf.text(product.name, left, y);
-          pdf.text(String(product.quantity), pageWidth - left, y, { align: "right" });
-          y += 6;
-        });
-      } else if (activeTab === "Procurement") {
-        PROCUREMENT_QUOTES.forEach((quote) => {
-          pdf.text(`${quote.product} - ${quote.supplier}`, left, y);
-          pdf.text(`${quote.price} - ${quote.status}`, pageWidth - left, y, { align: "right" });
-          y += 6;
-        });
-      } else {
-        topProducts.forEach((product) => {
-          pdf.text(product.name, left, y);
-          pdf.text(`${product.units} units`, pageWidth - left, y, { align: "right" });
+        pdf.setFontSize(10);
+        procurementReport.products.forEach((product) => {
+          if (y > 275) {
+            pdf.addPage();
+            y = 20;
+          }
+          pdf.text(
+            `${product.name}: you ${product.yourUnits}, combined ${product.combinedUnits}, quotes ${product.quotes} (${product.status})`,
+            left,
+            y
+          );
           y += 6;
         });
       }
@@ -222,6 +291,7 @@ const Reports = () => {
       return;
     }
 
+    // Excel Export
     await exportToExcel({
       fileBaseName: `${activeTab.toLowerCase()}-report`,
       sheetName: `${activeTab} report`,
@@ -231,83 +301,111 @@ const Reports = () => {
         { header: "Value", key: "value", width: 18 },
         { header: "Details", key: "details", width: 36 },
       ],
-      rows: activeTab === "Inventory"
-        ? [
-            { section: "Summary", item: "Inventory value", value: "R48,549", details: "At cost price" },
-            { section: "Summary", item: "Products", value: INVENTORY_TOTAL_PRODUCTS, details: "In this store" },
-            { section: "Summary", item: "Low stock", value: INVENTORY_LOW_COUNT, details: "Below reorder level" },
-            { section: "Summary", item: "Out of stock", value: 0, details: "Nothing at zero" },
-            { section: "Stock status", item: "In stock", value: INVENTORY_IN_STOCK, details: "Products" },
-            { section: "Stock status", item: "Low", value: INVENTORY_LOW_COUNT, details: "Products" },
-            ...INVENTORY_LOW_STOCK.map((product) => ({
-              section: "Lowest stock",
-              item: product.name,
-              value: product.quantity,
-              details: `Reorder level ${INVENTORY_REORDER_LEVEL}`,
-            })),
-          ]
-        : activeTab === "Procurement"
+      rows:
+        activeTab === "Inventory"
           ? [
-              { section: "Summary", item: "Open requests", value: 6, details: "Product requests awaiting fulfilment" },
-              { section: "Summary", item: "Quotes received", value: 4, details: "Supplier responses to your requests" },
-              ...PROCUREMENT_DEMAND.map((demand) => ({
-                section: "Combined demand",
-                item: demand.product,
-                value: `${demand.combined} ${demand.unit}`,
-                details: `Your request: ${demand.requested} ${demand.unit}; ${demand.stores} store(s); ${demand.status}`,
-              })),
-              ...PROCUREMENT_QUOTES.map((quote) => ({
-                section: "Supplier quotes",
-                item: quote.product,
-                value: quote.price,
-                details: `${quote.supplier}; ${quote.status}`,
+              { section: "Summary", item: "Inventory value", value: `R${Number(invSummary.inventoryValue).toLocaleString()}`, details: "At cost price" },
+              { section: "Summary", item: "Products", value: invSummary.totalProducts, details: "In this store" },
+              { section: "Summary", item: "Low stock", value: invSummary.lowStock, details: "Below reorder level" },
+              ...inventoryReport.lowStockItems.map((product) => ({
+                section: "Lowest stock",
+                item: product.name,
+                value: product.quantity,
+                details: "Needs reorder",
               })),
             ]
-        : [
-            { section: "Summary", item: "Sales", value: "R13,032.50", details: period.label },
-            { section: "Summary", item: "Transactions", value: 253, details: "About 36 a day" },
-            { section: "Summary", item: "Average sale", value: "R51.51", details: "Sales divided by transactions" },
-            { section: "Summary", item: "Best day", value: "Thursday", details: "R2,640" },
-            ...salesData.map((entry) => ({
-              section: "Sales per day",
-              item: entry.day,
-              value: entry.amount,
-              details: "",
-            })),
-            ...topProducts.map((product) => ({
-              section: "Top products",
-              item: product.name,
-              value: product.units,
-              details: `${product.percentage}% of top seller`,
-            })),
-          ],
+          : activeTab === "Procurement"
+          ? [
+              { section: "Summary", item: "Open requests", value: procSummary.openRequests, details: period.label },
+              {
+                section: "Summary",
+                item: "Quotes received",
+                value: procSummary.quotesReceived,
+                details: procSummary.topQuotedProduct ? `On ${procSummary.topQuotedProduct}` : "No quotes yet",
+              },
+              ...procurementReport.products.map((product) => ({
+                section: "Combined demand",
+                item: product.name,
+                value: product.combinedUnits,
+                details: `You requested ${product.yourUnits}; ${product.quotes} quote(s); ${product.status}`,
+              })),
+              ...procurementReport.quotes.map((quote) => ({
+                section: "Supplier quotes",
+                item: quote.supplier,
+                value: formatRandPrice(quote.unitPrice),
+                details: `Delivery ${formatShortDate(quote.deliveryDate)}`,
+              })),
+            ]
+          : [
+              { section: "Summary", item: "Sales", value: `R${Number(salesReport.summary.totalSales).toLocaleString()}`, details: period.label },
+              { section: "Summary", item: "Transactions", value: salesReport.summary.totalTransactions, details: "" },
+              { section: "Summary", item: "Average sale", value: `R${Number(salesReport.summary.averageSale).toFixed(2)}`, details: "Sales divided by transactions" },
+              ...salesReport.chartData.map((entry) => ({
+                section: "Sales per day",
+                item: entry.day,
+                value: entry.amount,
+                details: "",
+              })),
+              ...salesReport.topProducts.map((product) => ({
+                section: "Top products",
+                item: product.name,
+                value: product.units,
+                details: "Units sold",
+              })),
+            ],
     });
   };
+
+  // --- 4. STATES BEFORE THE PAGE CAN SHOW DATA ---
+  if (loading) return <div style={{ padding: "50px" }}>Loading reports...</div>;
+
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (blockedMessage) return <div style={{ padding: "50px" }}>{blockedMessage}</div>;
 
   return (
     <div className="app-layout">
       <StoreOwnerSidebar />
 
       <main className="main-content">
-        
-        {/* Page Header */}
         <header className="page-header">
           <div>
             <h1 className="page-title">Reports</h1>
           </div>
-          
+
           <div className="header-actions">
             <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu />
           </div>
         </header>
 
-        {/* Tabs and Filter Row */}
+        {loadError && (
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+            role="alert"
+          >
+            {loadError}
+          </div>
+        )}
+
         <div className={`reports-toolbar ${activeTab === "Procurement" ? "procurement-toolbar" : ""}`}>
           <div className="reports-tabs">
             {REPORT_TABS.map((tab) => (
               <button
                 key={tab}
+                type="button"
                 className={`report-tab-btn ${activeTab === tab ? "active" : ""}`}
                 onClick={() => selectReportTab(tab)}
               >
@@ -333,7 +431,7 @@ const Reports = () => {
                   value={period.value}
                   onClose={() => setIsPeriodOpen(false)}
                   customRange={period.customRange}
-                  defaultRange={{ from: "2026-11-07", to: "2026-11-13" }}
+                  defaultRange={defaultCustomRange()}
                   onApply={({ value, from, to }) => {
                     const labels = {
                       today: "Today",
@@ -373,28 +471,33 @@ const Reports = () => {
           </div>
         </div>
 
-        {activeTab === "Inventory" ? (
+        {/* --- INVENTORY TAB --- */}
+        {activeTab === "Inventory" && (
           <section className="inventory-report">
             <div className="report-stats-grid inventory-report-stats">
               <div className="stat-card">
                 <span className="stat-label">Inventory value</span>
-                <h3 className="stat-value">R48,549</h3>
+                <h3 className="stat-value">
+                  R{Number(invSummary.inventoryValue).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </h3>
                 <span className="stat-sub">At cost price</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Products</span>
-                <h3 className="stat-value">{INVENTORY_TOTAL_PRODUCTS}</h3>
+                <h3 className="stat-value">{invSummary.totalProducts}</h3>
                 <span className="stat-sub">In this store</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Low stock</span>
-                <h3 className="stat-value inventory-danger">{INVENTORY_LOW_COUNT}</h3>
+                <h3 className="stat-value inventory-danger">{invSummary.lowStock}</h3>
                 <span className="stat-sub">Below reorder level</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Out of stock</span>
-                <h3 className="stat-value">0</h3>
-                <span className="stat-sub">Nothing at zero</span>
+                <h3 className="stat-value">{invSummary.outOfStock}</h3>
+                <span className="stat-sub">
+                  {Number(invSummary.outOfStock) === 0 ? "Nothing at zero" : "At zero stock"}
+                </span>
               </div>
             </div>
 
@@ -404,31 +507,42 @@ const Reports = () => {
                 <div
                   className="inventory-status-bar"
                   role="img"
-                  aria-label={`${INVENTORY_IN_STOCK} in stock, ${INVENTORY_LOW_COUNT} low, 0 out of stock`}
+                  aria-label={`${inStockCount} in stock, ${invSummary.lowStock} low, ${invSummary.outOfStock} out`}
                 >
-                  <span className="inventory-status-in-stock" style={{ width: `${(INVENTORY_IN_STOCK / INVENTORY_TOTAL_PRODUCTS) * 100}%` }} />
-                  <span className="inventory-status-low" style={{ width: `${(INVENTORY_LOW_COUNT / INVENTORY_TOTAL_PRODUCTS) * 100}%` }} />
+                  <span
+                    className="inventory-status-in-stock"
+                    style={{ width: `${percentOfProducts(inStockCount)}%` }}
+                  />
+                  <span
+                    className="inventory-status-low"
+                    style={{ width: `${percentOfProducts(Number(invSummary.lowStock))}%` }}
+                  />
                 </div>
                 <div className="inventory-status-legend">
                   <div className="inventory-status-item">
                     <span><i className="inventory-status-dot in-stock" />In stock</span>
-                    <strong>{INVENTORY_IN_STOCK} products</strong>
+                    <strong>{inStockCount} products</strong>
                   </div>
                   <div className="inventory-status-item">
                     <span><i className="inventory-status-dot low-stock" />Low</span>
-                    <strong>{INVENTORY_LOW_COUNT} products</strong>
+                    <strong>{invSummary.lowStock} products</strong>
                   </div>
                   <div className="inventory-status-item">
                     <span><i className="inventory-status-dot out-stock" />Out of stock</span>
-                    <strong>0 products</strong>
+                    <strong>{invSummary.outOfStock} products</strong>
                   </div>
                 </div>
               </section>
 
               <section className="card inventory-insights-card">
                 <h2 className="inventory-card-title">What the numbers say</h2>
-                <p>{INVENTORY_LOW_COUNT} of {INVENTORY_TOTAL_PRODUCTS} products are below their reorder level.</p>
-                <p>Your stock is worth R48,549 at cost.</p>
+                <p>
+                  {invSummary.lowStock} of {invSummary.totalProducts} products are below their reorder level.
+                </p>
+                <p>
+                  Your stock is worth R
+                  {Number(invSummary.inventoryValue).toLocaleString(undefined, { maximumFractionDigits: 0 })} at cost.
+                </p>
                 <Link
                   to="/store-owner/inventory/movement-history"
                   state={{ returnTo: "/store-owner/reports?tab=Inventory" }}
@@ -439,225 +553,310 @@ const Reports = () => {
             </div>
 
             <section className="card inventory-low-stock-card">
-              <h2 className="inventory-card-title">Lowest stock (reorder level is {INVENTORY_REORDER_LEVEL})</h2>
+              <h2 className="inventory-card-title">Lowest stock</h2>
               <div className="inventory-low-stock-list">
-                {INVENTORY_LOW_STOCK.map((product) => (
-                  <div className="inventory-low-stock-item" key={product.name}>
-                    <div className="inventory-low-stock-heading">
-                      <span>{product.name}</span>
-                      <strong>{product.quantity}</strong>
+                {inventoryReport.lowStockItems.length > 0 ? (
+                  inventoryReport.lowStockItems.map((product) => (
+                    <div className="inventory-low-stock-item" key={product.name}>
+                      <div className="inventory-low-stock-heading">
+                        <span>{product.name}</span>
+                        <strong>{product.quantity}</strong>
+                      </div>
+                      <div className="inventory-low-stock-track" role="img">
+                        <span style={{ width: `${Math.min((product.quantity / 15) * 100, 100)}%` }} />
+                      </div>
                     </div>
-                    <div
-                      className="inventory-low-stock-track"
-                      role="img"
-                      aria-label={`${product.quantity} in stock, reorder level ${INVENTORY_REORDER_LEVEL}`}
-                    >
-                      <span style={{ width: `${(product.quantity / INVENTORY_REORDER_LEVEL) * 100}%` }} />
-                    </div>
-                  </div>
-                ))}
+                  ))
+                ) : (
+                  <p>All products are healthy!</p>
+                )}
               </div>
             </section>
           </section>
-        ) : activeTab === "Procurement" ? (
+        )}
+
+        {/* --- PROCUREMENT TAB --- */}
+        {activeTab === "Procurement" && (
           <section className="procurement-report">
-            <div className="report-stats-grid procurement-report-stats">
+            <div className="proc-stats-grid">
               <div className="stat-card">
                 <span className="stat-label">Open requests</span>
-                <h3 className="stat-value">6</h3>
-                <span className="stat-sub">Product requests awaiting fulfilment</span>
+                <h3 className="stat-value">{procSummary.openRequests}</h3>
+                <span className="stat-sub">Waiting for orders</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Quotes received</span>
-                <h3 className="stat-value">4</h3>
-                <span className="stat-sub">Supplier responses to your requests</span>
+                <h3 className="stat-value">{procSummary.quotesReceived}</h3>
+                <span className="stat-sub">
+                  {procSummary.topQuotedProduct ? `On ${procSummary.topQuotedProduct}` : "No quotes yet"}
+                </span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">
+                  {procFocus ? `${procFocus.name}, combined` : "Combined demand"}
+                </span>
+                <h3 className="stat-value">{procFocus ? procFocus.combinedUnits : 0}</h3>
+                <span className="stat-sub">
+                  {procFocus
+                    ? `${procFocus.storeUnits.join(" + ")} from ${procFocus.storeCount} ${
+                        procFocus.storeCount === 1 ? "store" : "stores"
+                      }`
+                    : "No requests yet"}
+                </span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Your share</span>
+                <h3 className="stat-value">{procFocus ? `${procFocus.share}%` : "—"}</h3>
+                <span className="stat-sub">
+                  {procFocus ? `${procFocus.yourUnits} of ${procFocus.combinedUnits}` : "No requests yet"}
+                </span>
               </div>
             </div>
 
-            <div className="procurement-report-main">
+            <div className="proc-main-grid">
               <section className="card procurement-demand-card">
                 <h2 className="procurement-card-title">Combined demand by product</h2>
-                <div className="procurement-demand-list">
-                  {PROCUREMENT_DEMAND.map((demand) => (
-                    <div className="procurement-demand-item" key={demand.product}>
-                      <div className="procurement-demand-heading">
-                        <span>{demand.product}</span>
-                        <strong>{demand.combined} {demand.unit} · {demand.stores} {demand.stores === 1 ? "store" : "stores"}</strong>
-                      </div>
-                      <div
-                        className="procurement-demand-bar"
-                        role="img"
-                        aria-label={`${demand.combined} combined: your request ${demand.requested}, other stores ${demand.combined - demand.requested}`}
-                      >
-                        <span className="procurement-demand-own" style={{ width: `${demand.requested}%` }} />
-                        <span className="procurement-demand-others" style={{ width: `${demand.combined - demand.requested}%` }} />
-                      </div>
-                      <p>Your store requested {demand.requested} {demand.unit} - {demand.status}</p>
+                {procurementReport.products.length > 0 ? (
+                  <>
+                    <div className="proc-demand-list">
+                      {procurementReport.products.map((product) => {
+                        const total = Number(product.combinedUnits);
+                        const mine = Number(product.yourUnits);
+                        return (
+                          <div className="proc-demand-item" key={product.name}>
+                            <div className="proc-demand-heading">
+                              <span>{product.name}</span>
+                              <strong>{total} combined</strong>
+                            </div>
+                            <div
+                              className="proc-demand-track"
+                              role="img"
+                              aria-label={`${product.name}: you ${mine}, other stores ${Math.max(total - mine, 0)}`}
+                            >
+                              <span
+                                className="proc-demand-total"
+                                style={{ width: `${(total / largestCombined) * 100}%` }}
+                              >
+                                <span
+                                  className="proc-demand-mine"
+                                  style={{ width: `${total > 0 ? (mine / total) * 100 : 0}%` }}
+                                />
+                              </span>
+                            </div>
+                            <span className="proc-demand-note">Your request: {mine}</span>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
-                <div className="procurement-demand-legend">
-                  <span><i className="procurement-demand-dot own" />Your request</span>
-                  <span><i className="procurement-demand-dot others" />Other stores</span>
-                </div>
+                    <div className="proc-demand-legend">
+                      <span><i className="proc-dot mine" />Your request</span>
+                      <span><i className="proc-dot others" />Other stores</span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="proc-empty">No procurement requests in this period.</p>
+                )}
               </section>
 
               <section className="card procurement-quotes-card">
-                <h2 className="procurement-card-title">Supplier quotes received</h2>
-                <div className="procurement-quotes-table-wrap">
-                  <table className="procurement-quotes-table">
-                    <thead>
-                      <tr>
-                        <th>Product / list</th>
-                        <th>Supplier</th>
-                        <th>Price</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {PROCUREMENT_QUOTES.map((quote, index) => (
-                        <tr key={`${quote.product}-${index}`}>
-                          <td>{quote.product}</td>
-                          <td>{quote.supplier}</td>
-                          <td>{quote.price}</td>
-                          <td>{quote.status}</td>
+                <h2 className="procurement-card-title">Supplier quotes</h2>
+                {procurementReport.quotes.length > 0 ? (
+                  <div className="proc-table-wrap">
+                    <table className="proc-table">
+                      <thead>
+                        <tr>
+                          <th>Supplier</th>
+                          <th>Unit price</th>
+                          <th>Delivery</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {procurementReport.quotes.map((quote, index) => (
+                          <tr key={`${quote.supplier}-${index}`}>
+                            <td>{quote.supplier}</td>
+                            <td>{formatRandPrice(quote.unitPrice)}</td>
+                            <td>{formatShortDate(quote.deliveryDate)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="proc-empty">No supplier quotes in this period.</p>
+                )}
+              </section>
+            </div>
+
+            <div className="proc-main-grid">
+              <section className="card procurement-performance-card">
+                <h2 className="procurement-card-title">Supplier performance</h2>
+                {deliveredSuppliers.length > 0 ? (
+                  <div className="proc-table-wrap">
+                    <table className="proc-table">
+                      <thead>
+                        <tr>
+                          <th>Supplier</th>
+                          <th>Orders</th>
+                          <th>Delivered</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {deliveredSuppliers.map((row) => (
+                          <tr key={row.supplier}>
+                            <td>{row.supplier}</td>
+                            <td>{row.orders}</td>
+                            <td>{row.delivered}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="proc-empty">This report fills in after your first delivery.</p>
+                )}
+              </section>
+
+              <section className="card procurement-trends-card">
+                <h2 className="procurement-card-title">Purchase trends</h2>
+                {procurementReport.trends.length > 0 ? (
+                  <div className="proc-trend-list">
+                    {procurementReport.trends.map((trend) => (
+                      <div className="proc-trend-item" key={trend.month}>
+                        <span className="proc-trend-month">{formatMonth(trend.month)}</span>
+                        <span className="proc-trend-track">
+                          <span style={{ width: `${(Number(trend.units) / largestTrend) * 100}%` }} />
+                        </span>
+                        <strong>{trend.units}</strong>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="proc-empty">Trends appear after a few orders.</p>
+                )}
               </section>
             </div>
           </section>
-        ) : (
+        )}
+
+        {/* --- SALES TAB --- */}
+        {activeTab === "Sales" && (
           <>
-        {/* Summary Stat Cards */}
-        <div className="report-stats-grid">
-          <div className="stat-card">
-            <span className="stat-label">Sales, last 7 days</span>
-            <h3 className="stat-value">R13,032.50</h3>
-            <span className="stat-sub">Up 12.0% on the week before</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">Transactions</span>
-            <h3 className="stat-value">253</h3>
-            <span className="stat-sub">About 36 a day</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">Average sale</span>
-            <h3 className="stat-value">R51.51</h3>
-            <span className="stat-sub">Sales divided by transactions</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">Best day</span>
-            <h3 className="stat-value">Thursday</h3>
-            <span className="stat-sub">R2,640</span>
-          </div>
-        </div>
-
-        {/* Middle Row: Chart & Payment Methods */}
-        <div className="reports-row-2-col">
-          
-          {/* Sales Chart */}
-          <div className="card chart-card">
-            <h3 className="card-title">Sales per day</h3>
-            <div className="chart-container">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={salesData} margin={{ top: 30, right: 0, left: 0, bottom: 0 }}>
-                  <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} dy={10} />
-                  <YAxis hide />
-                  <Bar dataKey="amount" radius={[4, 4, 0, 0]} barSize={60}>
-                    {salesData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={index === 5 ? "#000" : "#d1d5db"} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-              
-              {/* Custom Labels for bars to match screenshot */}
-              <div className="chart-labels-overlay">
-                {salesData.map((entry, index) => (
-                  <div key={index} className="chart-label">
-                    {index === 6 ? `R${entry.amount.toLocaleString()}` : `R${entry.amount.toLocaleString()}`}
-                  </div>
-                ))}
+            <div className="report-stats-grid">
+              <div className="stat-card">
+                <span className="stat-label">Sales</span>
+                <h3 className="stat-value">
+                  R{Number(salesReport.summary.totalSales).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </h3>
+                <span className="stat-sub">Live data</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Transactions</span>
+                <h3 className="stat-value">{salesReport.summary.totalTransactions}</h3>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Average sale</span>
+                <h3 className="stat-value">R{Number(salesReport.summary.averageSale).toFixed(2)}</h3>
+                <span className="stat-sub">Sales divided by transactions</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Best day</span>
+                <h3 className="stat-value">{bestDay.day}</h3>
+                <span className="stat-sub">R{Number(bestDay.amount).toLocaleString()}</span>
               </div>
             </div>
-          </div>
 
-          {/* Payment Methods */}
-          <div className="card payment-card">
-            <h3 className="card-title">Payment methods</h3>
-            
-            {/* Progress bar */}
-            <div className="payment-progress-bar">
-              <div className="progress-cash" style={{ width: "70%" }}></div>
-              <div className="progress-card" style={{ width: "30%" }}></div>
-            </div>
-            
-            {/* Legend */}
-            <div className="payment-legend">
-              <div className="legend-item">
-                <div className="legend-label">
-                  <span className="legend-dot dot-cash"></span> Cash
+            <div className="reports-row-2-col">
+              <div className="card chart-card">
+                <h3 className="card-title">Sales per day</h3>
+                <div className="chart-container">
+                  {salesReport.chartData.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={salesReport.chartData} margin={{ top: 30, right: 0, left: 0, bottom: 0 }}>
+                        <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: "#6b7280", fontSize: 12 }} dy={10} />
+                        <YAxis hide />
+                        <Bar dataKey="amount" radius={[4, 4, 0, 0]} barSize={60}>
+                          {salesReport.chartData.map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={index === salesReport.chartData.length - 1 ? "#000" : "#d1d5db"} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", color: "#666" }}>
+                      No sales data yet.
+                    </div>
+                  )}
                 </div>
-                <div className="legend-value">R9,122.75 (70.0%)</div>
               </div>
-              <div className="legend-item">
-                <div className="legend-label">
-                  <span className="legend-dot dot-card"></span> Card
+
+              <div className="card payment-card">
+                <h3 className="card-title">Payment methods</h3>
+                <div className="payment-legend" style={{ marginTop: "20px" }}>
+                  {salesReport.payments.length > 0 ? (
+                    salesReport.payments.map((p, i) => {
+                      const percent = totalPayments > 0 ? (p.amount / totalPayments) * 100 : 0;
+                      return (
+                        <div className="legend-item" key={i} style={{ marginBottom: "15px" }}>
+                          <div className="legend-label">
+                            <span className={`legend-dot dot-${String(p.method).toLowerCase()}`}></span> {p.method}
+                          </div>
+                          <div className="legend-value">
+                            R{Number(p.amount).toLocaleString()} ({percent.toFixed(1)}%)
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p>No payment data.</p>
+                  )}
                 </div>
-                <div className="legend-value">R3,909.75 (30.0%)</div>
               </div>
             </div>
-          </div>
 
-        </div>
-
-        {/* Bottom Row: Top Products & Insights */}
-        <div className="reports-row-2-col">
-          
-          {/* Top Products */}
-          <div className="card top-products-card">
-            <h3 className="card-title">Top products, units sold</h3>
-            
-            <div className="products-bar-list">
-              {topProducts.map((product, index) => (
-                <div key={index} className="product-bar-item">
-                  <div className="product-bar-header">
-                    <span className="product-name">{product.name}</span>
-                    <span className="product-units">{product.units}</span>
-                  </div>
-                  <div className="product-bar-bg">
-                    <div className="product-bar-fill" style={{ width: `${product.percentage}%` }}></div>
-                  </div>
+            <div className="reports-row-2-col">
+              <div className="card top-products-card">
+                <h3 className="card-title">Top products, units sold</h3>
+                <div className="products-bar-list">
+                  {salesReport.topProducts.length > 0 ? (
+                    salesReport.topProducts.map((product, index) => (
+                      <div key={index} className="product-bar-item" style={{ marginBottom: "15px" }}>
+                        <div className="product-bar-header" style={{ display: "flex", justifyContent: "space-between" }}>
+                          <span className="product-name">{product.name}</span>
+                          <span className="product-units">{product.units}</span>
+                        </div>
+                        <div className="product-bar-bg" style={{ backgroundColor: "#eee", height: "8px", borderRadius: "4px", marginTop: "5px" }}>
+                          <div
+                            className="product-bar-fill"
+                            style={{
+                              width: `${(product.units / salesReport.topProducts[0].units) * 100}%`,
+                              backgroundColor: "#000",
+                              height: "100%",
+                              borderRadius: "4px",
+                            }}
+                          ></div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p>No products sold yet.</p>
+                  )}
                 </div>
-              ))}
+              </div>
+
+              <div className="card insights-card">
+                <h3 className="card-title">What the numbers say</h3>
+                <div className="insights-list">
+                  <p className="insight-text">
+                    {salesReport.topProducts.length > 0
+                      ? `${salesReport.topProducts[0].name} is your best seller: ${salesReport.topProducts[0].units} sold.`
+                      : "Start selling to see insights."}
+                  </p>
+                  <p className="insight-text">
+                    Your average sale is R{Number(salesReport.summary.averageSale).toFixed(2)}.
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
-
-          {/* Insights */}
-          <div className="card insights-card">
-            <h3 className="card-title">What the numbers say</h3>
-            
-            <div className="insights-list">
-              <p className="insight-text">
-                Sales are up 12.0% on the week before (R13,032.50 against R11,640.00).
-              </p>
-              <p className="insight-text">
-                Thursday was your best day (R2,640). Monday was the slowest (R1,250).
-              </p>
-              <p className="insight-text">
-                70.0% of sales were paid in cash.
-              </p>
-              <p className="insight-text">
-                Coca-Cola 500ml is your best seller: 168 sold.
-              </p>
-            </div>
-          </div>
-
-        </div>
-
           </>
         )}
       </main>

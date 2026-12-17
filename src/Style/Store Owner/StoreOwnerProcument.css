@@ -159,6 +159,37 @@
   min-width: 980px;
 }
 
+/* Status filter buttons above the Supplier responses table */
+.procurement-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.procurement-filter-tab {
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid #dedee1;
+  border-radius: 999px;
+  background: #fff;
+  color: #333;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.procurement-filter-tab:hover {
+  background: #f4f4f5;
+}
+
+.procurement-filter-tab.active {
+  border-color: #111;
+  background: #111;
+  color: #fff;
+}
+
 .procurement-demand-pagination {
   display: flex;
   align-items: center;
@@ -230,14 +261,36 @@
   background: #f0f0f1;
 }
 
+/* Order stages, in the order they happen: Ordered -> Confirmed -> Dispatched -> Delivered */
 .procurement-status.ordered {
   background: #eef0f3;
   color: #4b5563;
 }
 
+.procurement-status.confirmed {
+  background: #e3edfd;
+  color: #1d4ed8;
+}
+
+.procurement-status.dispatched {
+  background: #efe7fb;
+  color: #6b21a8;
+}
+
+.procurement-status.delivered {
+  background: #e5f5ec;
+  color: #287348;
+}
+
+.procurement-status.can-t-supply {
+  background: #fde8e8;
+  color: #a12b2b;
+}
+
 .procurement-status.closed,
 .procurement-status.declined,
 .procurement-status.not-selected,
+.procurement-status.unavailable,
 .procurement-status.mixed-status {
   background: #f0f0f1;
   color: #5b5b5b;
@@ -748,6 +801,7 @@
 
 .procurement-quote-details > div {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 9px 0;

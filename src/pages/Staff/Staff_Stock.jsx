@@ -1,5 +1,6 @@
 // src/pages/Staff/Staff_Stock.jsx
-import { useCallback, useState } from "react";
+import { useCallback, useState, useEffect } from "react";
+import { Navigate } from "react-router-dom";
 import "../../Style/Staff/Staff_Layout.css";
 import "../../Style/Staff/Staff_Stock.css";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
@@ -9,35 +10,18 @@ import {
   Staff_StockOutPopup,
   Staff_StockAdjustmentPopup,
 } from "../../components/Staff/Staff_StockPopups";
-
-// Mock data — replace with API data once the backend is connected
-const STORE = { name: "Mseleku Tuckshop" };
-const LAST_SYNCED = "2 min ago";
-
-const SUMMARY = {
-  inventoryValue: "R48,549",
-  lowStockProducts: 5,
-  outOfStock: 0,
-  lastStockCount: "12 Nov",
-};
-
-const STOCK_ITEMS = [
-  { id: 1, product: "Simba Chips Original", onHand: 38, reorderLevel: 15, lastMovement: "Sale, 13 Nov" },
-  { id: 2, product: "Lay's Salt & Vinegar", onHand: 24, reorderLevel: 15, lastMovement: "Stock in, 11 Nov" },
-  { id: 3, product: "NikNaks Cheese", onHand: 66, reorderLevel: 15, lastMovement: "Sale, 13 Nov" },
-  { id: 4, product: "Coca-Cola 500ml", onHand: 89, reorderLevel: 15, lastMovement: "Adjustment, 12 Nov" },
-  { id: 5, product: "Fanta Orange 500ml", onHand: 12, reorderLevel: 15, lastMovement: "Stock out, 10 Nov" },
-  { id: 6, product: "Sprite 500ml", onHand: 55, reorderLevel: 15, lastMovement: "Sale, 12 Nov" },
-];
+import useActiveStore from "../../hooks/useActiveStore";
 
 // "Mseleku Tuckshop" -> "MT"
-const getInitials = (name) =>
-  name
+const getInitials = (name) => {
+  if (!name) return "ST";
+  return name
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((word) => word[0].toUpperCase())
     .join("");
+};
 
 // Work out the stock status of a product from its quantity
 const getStatus = (onHand, reorderLevel) => {
@@ -49,52 +33,212 @@ const getStatus = (onHand, reorderLevel) => {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // "2026-11-13" -> "13 Nov"
-const formatShortDate = (iso) => {
-  const [, month, day] = iso.split("-").map(Number);
-  return `${day} ${MONTHS[month - 1]}`;
+const formatShortDate = (isoString) => {
+  if (!isoString) return "N/A";
+  const d = new Date(isoString);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 };
 
+// "Fanta Orange drink · 2l": the unit tells apart products that share a name
+const labelOf = (name, unit) => (unit ? `${name} · ${unit}` : name);
+
 const Staff_Stock = () => {
-  const [stockItems, setStockItems] = useState(STOCK_ITEMS);
-  const [openPopup, setOpenPopup] = useState(null); // "in" | "out" | "adjust" | null
+  // The active store is checked against the stores this staff member is assigned to
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+
+  // Data State
+  const [stockItems, setStockItems] = useState([]);
+  const [summary, setSummary] = useState({
+    inventoryValue: 0,
+    lowStockProducts: 0,
+    outOfStock: 0,
+    lastStockCount: "N/A",
+  });
+  const [storeName, setStoreName] = useState("My Store");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // UI State
+  const [openPopup, setOpenPopup] = useState(null);
+
+  const token = localStorage.getItem("token");
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+  const userName = localStorage.getItem("userName") || "Staff Member";
+
+  // --- 1. FETCH REAL DATA ---
+  // The setState calls happen after awaits, not synchronously.
+  const fetchData = useCallback(async (isCancelled) => {
+    if (!storeId) return;
+    try {
+      const headers = { "Authorization": `Bearer ${token}` };
+
+      // Fetch Products
+      const prodRes = await fetch(`http://localhost:5000/api/products?storeId=${storeId}`, { headers });
+      const data = await prodRes.json();
+
+      if (!prodRes.ok) throw new Error(data.message);
+      if (isCancelled?.()) return;
+
+      // When each product's stock last changed
+      let lastMovements = {};
+      try {
+        const moveRes = await fetch(`http://localhost:5000/api/stock/last-movements?storeId=${storeId}`, { headers });
+        if (moveRes.ok) lastMovements = await moveRes.json();
+      } catch (err) {
+        console.error("Load last movements error:", err);
+      }
+      if (isCancelled?.()) return;
+
+      let totalValue = 0;
+      let lowCount = 0;
+      let outCount = 0;
+
+      const formattedItems = data.map((p) => {
+        const onHand = p.OnHand || 0;
+        const reorder = p.ReorderLevel || 15;
+        const cost = Number(p.CostPrice) || 0;
+
+        // Calculate summaries
+        totalValue += (onHand * cost);
+        if (onHand === 0) outCount++;
+        else if (onHand < reorder) lowCount++;
+
+        return {
+          id: p.ProductID,
+          product: labelOf(p.Name, p.UnitName || p.Unit),
+          onHand: onHand,
+          reorderLevel: reorder,
+          lastMovement: lastMovements[p.ProductID] ? `Updated, ${formatShortDate(lastMovements[p.ProductID])}` : "No recent movements",
+        };
+      });
+
+      setStockItems(formattedItems);
+      setSummary({
+        inventoryValue: totalValue,
+        lowStockProducts: lowCount,
+        outOfStock: outCount,
+        lastStockCount: formatShortDate(new Date()),
+      });
+      setError("");
+
+      // Fetch Store Name
+      const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
+      const storeData = await storeRes.json();
+      if (isCancelled?.()) return;
+      if (storeRes.ok && storeData.length > 0) {
+        const currentStore = storeData.find((s) => String(s.StoreID) === String(storeId));
+        if (currentStore) setStoreName(currentStore.StoreName);
+      }
+
+    } catch (err) {
+      if (isCancelled?.()) return;
+      setError(err.message);
+    } finally {
+      if (!isCancelled?.()) setLoading(false);
+    }
+  }, [storeId, token]);
+
+  // --- 2. LOAD ONCE A VERIFIED STORE IS KNOWN ---
+  // The effect body only starts the async call. All setState happens inside
+  // `fetchData`, after awaits, so nothing is set synchronously in the effect.
+  useEffect(() => {
+    if (!hasToken || storeLoading || !storeId) return undefined;
+
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    (async () => {
+      await fetchData(isCancelled);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, storeLoading, storeId, fetchData]);
 
   const closePopup = useCallback(() => setOpenPopup(null), []);
 
-  // Update one product's quantity and last movement after a popup is saved
-  const applyMovement = (productId, getNewOnHand, label, date) => {
-    setStockItems((items) =>
-      items.map((item) =>
-        item.id === productId
-          ? { ...item, onHand: getNewOnHand(item.onHand), lastMovement: `${label}, ${formatShortDate(date)}` }
-          : item
-      )
-    );
+  // --- 3. SAVE MOVEMENT TO BACKEND ---
+  const handleSaveMovement = async (productId, quantityChange, type, details) => {
+    if (!storeId) return;
+    try {
+      const payload = { storeId: Number(storeId), productId, type, quantityChange, details };
+      // For an adjustment the server expects the new total
+      if (type === "Adjustment") {
+        const item = stockItems.find((i) => i.id === productId);
+        payload.newQuantity = item.onHand + quantityChange;
+      }
+
+      const response = await fetch("http://localhost:5000/api/inventory/movement", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || "Failed to update stock");
+      }
+
+      closePopup();
+      fetchData(); // Refresh table and stats from DB
+    } catch (err) {
+      alert(err.message);
+    }
   };
+
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (pageLoading) return <div style={{ padding: '50px' }}>Loading stock...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="st-layout">
+        <Staff_Sidebar alertCount={0} />
+        <main className="st-main">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You are not assigned to an approved store yet. Ask the store owner to add you."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="st-layout">
-      {/* =========================================
-          SIDEBAR
-          ========================================= */}
-      <Staff_Sidebar alertCount={3} />
+      <Staff_Sidebar alertCount={summary.lowStockProducts} />
 
-      {/* =========================================
-          MAIN CONTENT
-          ========================================= */}
       <main className="st-main">
-        {/* Page header: title, sync status, store, actions, user avatar */}
         <header className="st-header">
           <h1 className="st-page-title">Stock</h1>
 
           <div className="st-header-actions">
-            <span className="st-sync">Synced {LAST_SYNCED}</span>
+            <span className="st-sync">Synced just now</span>
 
-            {/* Staff work in one store, so this is a label, not a switcher */}
             <div className="st-store-chip">
               <span className="st-avatar st-avatar-sm" aria-hidden="true">
-                {getInitials(STORE.name)}
+                {getInitials(storeName)}
               </span>
-              <span>{STORE.name}</span>
+              <span>{storeName}</span>
             </div>
 
             <button type="button" className="st-btn st-btn-primary" onClick={() => setOpenPopup("in")}>
@@ -108,7 +252,7 @@ const Staff_Stock = () => {
             </button>
 
             <StoreOwner_UserMenu
-              name="Lindiwe Ngcobo"
+              name={userName}
               role="Cashier"
               accountPath="/staff/account"
               accountLabel="My account"
@@ -117,23 +261,31 @@ const Staff_Stock = () => {
           </div>
         </header>
 
+        {error && (
+          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px' }}>
+            {error}
+          </div>
+        )}
+
         {/* Summary cards */}
         <section className="st-stats">
           <div className="st-stat-card">
             <p className="st-stat-label">Inventory value</p>
-            <p className="st-stat-value">{SUMMARY.inventoryValue}</p>
+            <p className="st-stat-value">
+              R{summary.inventoryValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </p>
           </div>
           <div className="st-stat-card">
             <p className="st-stat-label">Low stock products</p>
-            <p className="st-stat-value st-stat-value-danger">{SUMMARY.lowStockProducts}</p>
+            <p className="st-stat-value st-stat-value-danger">{summary.lowStockProducts}</p>
           </div>
           <div className="st-stat-card">
             <p className="st-stat-label">Out of stock</p>
-            <p className="st-stat-value">{SUMMARY.outOfStock}</p>
+            <p className="st-stat-value">{summary.outOfStock}</p>
           </div>
           <div className="st-stat-card">
-            <p className="st-stat-label">Last stock count</p>
-            <p className="st-stat-value">{SUMMARY.lastStockCount}</p>
+            <p className="st-stat-label">Today's Date</p>
+            <p className="st-stat-value">{summary.lastStockCount}</p>
           </div>
         </section>
 
@@ -153,37 +305,39 @@ const Staff_Stock = () => {
                 </tr>
               </thead>
               <tbody>
-                {stockItems.map((item) => {
-                  const status = getStatus(item.onHand, item.reorderLevel);
-                  return (
-                    <tr key={item.id}>
-                      <td>{item.product}</td>
-                      <td>{item.onHand}</td>
-                      <td>{item.reorderLevel}</td>
-                      <td>
-                        <span className={`st-status st-status-${status.className}`}>
-                          {status.label}
-                        </span>
-                      </td>
-                      <td>{item.lastMovement}</td>
-                    </tr>
-                  );
-                })}
+                {stockItems.length === 0 ? (
+                  <tr><td colSpan="5" style={{textAlign: "center", padding: "20px"}}>No products found.</td></tr>
+                ) : (
+                  stockItems.map((item) => {
+                    const status = getStatus(item.onHand, item.reorderLevel);
+                    return (
+                      <tr key={item.id}>
+                        <td>{item.product}</td>
+                        <td>{item.onHand}</td>
+                        <td>{item.reorderLevel}</td>
+                        <td>
+                          <span className={`st-status st-status-${status.className}`}>
+                            {status.label}
+                          </span>
+                        </td>
+                        <td>{item.lastMovement}</td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
         </section>
       </main>
 
-      {/* =========================================
-          POPUPS
-          ========================================= */}
+      {/* POPUPS */}
       {openPopup === "in" && (
         <Staff_StockInPopup
           products={stockItems}
           onClose={closePopup}
-          onSave={({ productId, quantity, date }) =>
-            applyMovement(productId, (onHand) => onHand + quantity, "Stock in", date)
+          onSave={({ productId, quantity }) =>
+            handleSaveMovement(productId, quantity, "Stock in", "Stock in by Staff")
           }
         />
       )}
@@ -192,8 +346,8 @@ const Staff_Stock = () => {
         <Staff_StockOutPopup
           products={stockItems}
           onClose={closePopup}
-          onSave={({ productId, quantity, date }) =>
-            applyMovement(productId, (onHand) => onHand - quantity, "Stock out", date)
+          onSave={({ productId, quantity }) =>
+            handleSaveMovement(productId, -quantity, "Stock out", "Stock out by Staff")
           }
         />
       )}
@@ -202,9 +356,11 @@ const Staff_Stock = () => {
         <Staff_StockAdjustmentPopup
           products={stockItems}
           onClose={closePopup}
-          onSave={({ productId, quantityAfter, date }) =>
-            applyMovement(productId, () => quantityAfter, "Adjustment", date)
-          }
+          onSave={({ productId, quantityAfter }) => {
+            const currentItem = stockItems.find(i => i.id === productId);
+            const diff = quantityAfter - currentItem.onHand;
+            handleSaveMovement(productId, diff, "Adjustment", "Adjustment by Staff");
+          }}
         />
       )}
     </div>

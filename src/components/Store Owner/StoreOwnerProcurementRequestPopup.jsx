@@ -1,22 +1,18 @@
-import { useCallback, useRef, useState } from "react";
+// src/components/Store Owner/StoreOwnerProcurementRequestPopup.jsx
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchProcurementProducts, getActiveStoreId } from "../../data/storeOwnerProcurement";
 import StoreOwner_ConfirmModal from "./StoreOwner_ConfirmModal";
 import StoreOwner_ScanBarcode_popup from "./StoreOwner_ScanBarcode_popup";
 
-const PRODUCTS = [
-  { id: "ace-maize-meal", product: "Ace Maize Meal 2.5kg", barcode: "6001234500066" },
-  { id: "coca-cola", product: "Coca-Cola 500ml", barcode: "5449000000996" },
-  { id: "sprite", product: "Sprite 500ml", barcode: "5449000014535" },
-  { id: "fanta", product: "Fanta Orange 500ml", barcode: "5449000050205" },
-  { id: "white-star", product: "White Star Maize Meal 2.5kg" },
-  { id: "sunflower-oil", product: "Sunflower oil 5L" },
-  { id: "rice", product: "Rice 5kg" },
-  { id: "sasko-bread", product: "Sasko Premium Bread" },
-];
+const ERROR_COLOR = "#d32f2f";
 
-const SCAN_PRODUCTS = PRODUCTS.map((product) => ({
-  ...product,
-  onHand: Number.MAX_SAFE_INTEGER,
-}));
+const fieldErrorStyle = {
+  color: ERROR_COLOR,
+  margin: "4px 0 0",
+  fontSize: "0.85rem",
+};
+
+const errorBorder = (hasError) => (hasError ? { borderColor: ERROR_COLOR } : undefined);
 
 const createEmptyItem = (key) => ({
   key,
@@ -25,17 +21,78 @@ const createEmptyItem = (key) => ({
   quantity: "",
 });
 
+// Normalise whatever shape the server sends into the field names the form uses.
+// `label` is the name with its unit ("Fanta Orange drink · 2l"), so products
+// that share a name can be told apart.
+const normaliseProduct = (p) => {
+  const product = p.name ?? p.product ?? p.ProductName ?? "";
+  const unit = p.unit ?? p.UnitName ?? "";
+  return {
+    id: String(p.id ?? p.productId ?? p.ProductID),
+    product,
+    unit,
+    label: unit ? `${product} · ${unit}` : product,
+    barcode: p.barcode ?? p.Barcode ?? "",
+  };
+};
+
 const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
+  const storeId = getActiveStoreId();
   const rowKey = useRef(2);
   const [items, setItems] = useState([createEmptyItem(0), createEmptyItem(1)]);
   const [note, setNote] = useState("");
-  const [error, setError] = useState("");
+  const [rowErrors, setRowErrors] = useState({}); // { [rowKey]: { search, product, quantity } }
+  const [error, setError] = useState(""); // form-level / save errors
   const [confirmation, setConfirmation] = useState(null);
   const [pendingRequest, setPendingRequest] = useState(null);
   const [showScanner, setShowScanner] = useState(false);
 
+  // Products come from the server only, and only the ones that exist in the active store.
+  // The old static demo list used fake ids ("coca-cola", "rice") that the backend
+  // cannot match to real products.
+  const [catalogue, setCatalogue] = useState([]);
+  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [productsError, setProductsError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchProcurementProducts(storeId)
+      .then((list) => {
+        if (cancelled) return;
+        setCatalogue(Array.isArray(list) ? list.map(normaliseProduct) : []);
+        setLoadingProducts(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setProductsError(err?.message || "Could not load products.");
+        setLoadingProducts(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [storeId]);
+
   const closeConfirmation = useCallback(() => setConfirmation(null), []);
   const requestClose = () => setConfirmation("cancel");
+
+  const clearRowError = (key, fields) => {
+    setRowErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current[key] };
+      fields.forEach((field) => delete next[field]);
+      const copy = { ...current };
+      if (Object.keys(next).length === 0) delete copy[key];
+      else copy[key] = next;
+      return copy;
+    });
+  };
+
+  const setRowError = (key, field, message) => {
+    setRowErrors((current) => ({
+      ...current,
+      [key]: { ...(current[key] || {}), [field]: message },
+    }));
+  };
 
   const updateItem = (key, updates) => {
     setItems((current) => current.map((item) => (
@@ -45,33 +102,48 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   };
 
   const selectProduct = (key, productId) => {
-    const product = PRODUCTS.find((entry) => entry.id === productId);
+    const product = catalogue.find((entry) => entry.id === productId);
     updateItem(key, {
       productId,
-      search: product?.product ?? "",
+      search: product?.label ?? "",
     });
+    clearRowError(key, ["search", "product"]);
   };
 
   const handleSearch = (item, value) => {
-    const barcodeMatch = PRODUCTS.find((product) => product.barcode && product.barcode === value.trim());
+    const barcodeMatch = catalogue.find(
+      (product) => product.barcode && product.barcode === value.trim()
+    );
     updateItem(item.key, {
       search: value,
       productId: barcodeMatch?.id ?? "",
     });
+    clearRowError(item.key, ["search", "product"]);
   };
 
   const handleSearchKeyDown = (event, item) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
-    const query = item.search.trim().toLowerCase();
-    const match = PRODUCTS.find((product) =>
-      product.barcode === item.search.trim() || product.product.toLowerCase() === query
+    const typed = item.search.trim();
+    const query = typed.toLowerCase();
+
+    // A barcode or the full "name · unit" label points at one product.
+    // A bare name can point at several products that only differ by unit.
+    const matches = catalogue.filter((product) =>
+      (product.barcode && product.barcode === typed)
+      || product.label.toLowerCase() === query
+      || product.product.toLowerCase() === query
     );
-    if (!match) {
-      setError("No product matches that name or barcode.");
+
+    if (matches.length === 0) {
+      setRowError(item.key, "search", "No product in this store matches that name or barcode.");
       return;
     }
-    selectProduct(item.key, match.id);
+    if (matches.length > 1) {
+      setRowError(item.key, "search", "More than one product has that name. Choose the unit from the list.");
+      return;
+    }
+    selectProduct(item.key, matches[0].id);
   };
 
   const addItem = () => {
@@ -85,6 +157,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       const remaining = current.filter((item) => item.key !== key);
       return remaining.length > 0 ? remaining : [replacement];
     });
+    clearRowError(key, ["search", "product", "quantity"]);
     setError("");
   };
 
@@ -102,12 +175,12 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
           return;
         }
 
-        const product = PRODUCTS.find((entry) => entry.id === productId);
+        const product = catalogue.find((entry) => entry.id === productId);
         if (!product) return;
         const emptyIndex = next.findIndex((item) => !item.productId && !item.quantity);
         const scannedItem = {
           key: `scan-${productId}`,
-          search: product.product,
+          search: product.label,
           productId,
           quantity: String(qty),
         };
@@ -117,29 +190,54 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       return next;
     });
     setShowScanner(false);
+    setRowErrors({});
     setError("");
   };
 
   const buildRequest = () => {
-    const selectedItems = items
-      .filter((item) => item.productId || item.search.trim() || item.quantity.trim())
-      .map((item) => {
-        const product = PRODUCTS.find((entry) => entry.id === item.productId);
-        return {
-          product: product?.product ?? "",
-          quantity: Number(item.quantity),
-        };
-      });
+    const filledRows = items.filter(
+      (item) => item.productId || item.search.trim() || String(item.quantity).trim()
+    );
 
-    if (selectedItems.length === 0) {
+    // 1. Nothing entered at all
+    if (filledRows.length === 0) {
+      const firstKey = items[0]?.key;
+      setRowErrors(
+        firstKey !== undefined ? { [firstKey]: { product: "Select a product." } } : {}
+      );
       setError("Add at least one product to your request.");
       return;
     }
 
-    if (selectedItems.some((item) => !item.product || !Number.isInteger(item.quantity) || item.quantity < 1)) {
-      setError("Choose a product and enter a whole-number quantity for each row.");
+    // 2. Per-row validation, with the message shown under the field
+    const nextErrors = {};
+    filledRows.forEach((item) => {
+      const rowProblems = {};
+      const product = catalogue.find((entry) => entry.id === item.productId);
+      const quantity = Number(item.quantity);
+
+      if (!product) rowProblems.product = "Choose a product from the list.";
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        rowProblems.quantity = "Enter a whole number of 1 or more.";
+      }
+      if (Object.keys(rowProblems).length > 0) nextErrors[item.key] = rowProblems;
+    });
+
+    if (Object.keys(nextErrors).length > 0) {
+      setRowErrors(nextErrors);
+      setError("");
       return;
     }
+
+    const selectedItems = filledRows.map((item) => {
+      const product = catalogue.find((entry) => entry.id === item.productId);
+      const numericId = Number(item.productId);
+      return {
+        productId: Number.isFinite(numericId) ? numericId : item.productId,
+        product: product.label,
+        quantity: Number(item.quantity),
+      };
+    });
 
     const isProductList = selectedItems.length > 1;
     const products = selectedItems.map((item) => item.product);
@@ -155,6 +253,11 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       status: "Pending",
       supplierResponses: 0,
       note: note.trim(),
+      // Raw line items so the backend can persist each product.
+      rawItems: selectedItems.map((item) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+      })),
     };
 
     if (isProductList) {
@@ -168,6 +271,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
       }));
     }
 
+    setRowErrors({});
     setError("");
     setPendingRequest(request);
     setConfirmation("save");
@@ -178,18 +282,60 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
     buildRequest();
   };
 
-  const confirmSave = useCallback(() => {
-    if (!pendingRequest) return;
-    const saved = onSave(pendingRequest);
-    if (!saved) {
-      setError("Could not save your request. Please try again.");
-      setConfirmation(null);
-      return;
-    }
+  // Show each backend rejection under its own row and drop rows that were saved,
+  // so submitting again never repeats a product that already went through.
+  const applySaveFailures = (err) => {
+    const savedIds = new Set((err.savedProductIds || []).map(String));
+    const failures = err.failures || [];
+    const nextErrors = {};
 
-    setConfirmation(null);
-    onClose();
-  }, [onClose, onSave, pendingRequest]);
+    items.forEach((item) => {
+      const failure = failures.find((f) => String(f.productId) === String(item.productId));
+      if (!failure) return;
+      const rowProblems = {};
+      if (failure.fields?.quantity) rowProblems.quantity = failure.fields.quantity;
+      if (failure.fields?.productId || !failure.fields?.quantity) {
+        rowProblems.product = failure.fields?.productId || failure.message;
+      }
+      nextErrors[item.key] = rowProblems;
+    });
+
+    if (savedIds.size > 0) {
+      const replacement = createEmptyItem(rowKey.current++);
+      setItems((current) => {
+        const remaining = current.filter((item) => !savedIds.has(String(item.productId)));
+        return remaining.length > 0 ? remaining : [replacement];
+      });
+    }
+    setRowErrors(nextErrors);
+    setError(failures.length > 0 && savedIds.size === 0 ? "" : err.message);
+  };
+
+  // onSave may be sync or async; handle both.
+  const confirmSave = useCallback(async () => {
+    if (!pendingRequest) return;
+    try {
+      const saved = await onSave(pendingRequest);
+      if (saved === false) {
+        setError("Could not save your request. Please try again.");
+        setConfirmation(null);
+        return;
+      }
+      setConfirmation(null);
+      onClose();
+    } catch (err) {
+      setConfirmation(null);
+      if (
+        (Array.isArray(err?.failures) && err.failures.length > 0)
+        || (Array.isArray(err?.savedProductIds) && err.savedProductIds.length > 0)
+      ) {
+        applySaveFailures(err);
+        return;
+      }
+      setError(err?.message || "Could not save your request. Please try again.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onClose, onSave, pendingRequest, items]);
 
   const confirmCancel = useCallback(() => {
     setConfirmation(null);
@@ -197,9 +343,15 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
   }, [onClose]);
 
   if (showScanner) {
+    // The scanner shows `product`, so give it the name with its unit
+    const scanProducts = catalogue.map((product) => ({
+      ...product,
+      product: product.label,
+      onHand: Number.MAX_SAFE_INTEGER,
+    }));
     return (
       <StoreOwner_ScanBarcode_popup
-        products={SCAN_PRODUCTS}
+        products={scanProducts}
         qtyInSale={() => 0}
         onDone={addScannedItems}
         onCancel={() => setShowScanner(false)}
@@ -211,7 +363,7 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
     <div
       className="procurement-modal-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose();
+        if (event.target === event.currentTarget && !confirmation) requestClose();
       }}
     >
       <section
@@ -232,16 +384,17 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
           <div className="procurement-request-items">
             {items.map((item) => {
               const search = item.search.trim().toLowerCase();
-              const matchingProducts = PRODUCTS.filter((product) =>
+              const matchingProducts = catalogue.filter((product) =>
                 !search
-                || product.product.toLowerCase().includes(search)
+                || product.label.toLowerCase().includes(search)
                 || product.barcode?.includes(search)
               );
+              const errors = rowErrors[item.key] || {};
 
               return (
                 <div className="procurement-request-line" key={item.key}>
                   <label className="procurement-request-search">
-                    <span>Search product name or barcode</span>
+                    <span>Search product name, unit or barcode</span>
                     <input
                       type="search"
                       value={item.search}
@@ -249,7 +402,13 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
                       onKeyDown={(event) => handleSearchKeyDown(event, item)}
                       placeholder="Type a product name or barcode"
                       autoComplete="off"
+                      style={errorBorder(Boolean(errors.search))}
                     />
+                    {errors.search && (
+                      <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
+                        {errors.search}
+                      </p>
+                    )}
                   </label>
                   <div className="procurement-request-line-fields">
                     <label className="procurement-request-product">
@@ -257,13 +416,21 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
                       <select
                         value={item.productId}
                         onChange={(event) => selectProduct(item.key, event.target.value)}
-                        required={Boolean(item.search.trim() || item.quantity)}
+                        disabled={loadingProducts}
+                        style={errorBorder(Boolean(errors.product))}
                       >
-                        <option value="">Select a product</option>
+                        <option value="">
+                          {loadingProducts ? "Loading products..." : "Select a product"}
+                        </option>
                         {matchingProducts.map((product) => (
-                          <option key={product.id} value={product.id}>{product.product}</option>
+                          <option key={product.id} value={product.id}>{product.label}</option>
                         ))}
                       </select>
+                      {errors.product && (
+                        <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
+                          {errors.product}
+                        </p>
+                      )}
                     </label>
                     <label className="procurement-request-quantity">
                       <span>Quantity</span>
@@ -272,8 +439,17 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
                         min="1"
                         step="1"
                         value={item.quantity}
-                        onChange={(event) => updateItem(item.key, { quantity: event.target.value })}
+                        onChange={(event) => {
+                          updateItem(item.key, { quantity: event.target.value });
+                          clearRowError(item.key, ["quantity"]);
+                        }}
+                        style={errorBorder(Boolean(errors.quantity))}
                       />
+                      {errors.quantity && (
+                        <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
+                          {errors.quantity}
+                        </p>
+                      )}
                     </label>
                     <button
                       type="button"
@@ -288,10 +464,21 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
             })}
           </div>
 
+          {!loadingProducts && !productsError && catalogue.length === 0 && (
+            <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
+              This store has no products yet. Add products to this store before creating a request.
+            </p>
+          )}
+
           <button type="button" className="procurement-request-add" onClick={addItem}>
             + Add another product
           </button>
-          <button type="button" className="procurement-request-scan" onClick={() => setShowScanner(true)}>
+          <button
+            type="button"
+            className="procurement-request-scan"
+            onClick={() => setShowScanner(true)}
+            disabled={loadingProducts || catalogue.length === 0}
+          >
             Scan barcodes
           </button>
 
@@ -300,9 +487,24 @@ const StoreOwnerProcurementRequestPopup = ({ onClose, onSave }) => {
             <textarea value={note} onChange={(event) => setNote(event.target.value)} rows="3" />
           </label>
 
-          {error && <p className="procurement-request-error" role="alert">{error}</p>}
+          {productsError && (
+            <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
+              {productsError}
+            </p>
+          )}
+          {error && (
+            <p className="procurement-field-error" role="alert" style={fieldErrorStyle}>
+              {error}
+            </p>
+          )}
           <div className="procurement-request-actions">
-            <button type="submit" className="so-btn so-btn-primary">Submit request</button>
+            <button
+              type="submit"
+              className="so-btn so-btn-primary"
+              disabled={loadingProducts}
+            >
+              Submit request
+            </button>
             <button type="button" className="so-btn so-btn-outline" onClick={requestClose}>Cancel</button>
           </div>
         </form>

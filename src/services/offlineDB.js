@@ -12,7 +12,6 @@ export const initDB = () => {
     };
 
     request.onsuccess = (event) => {
-      console.log("Database opened successfully");
       resolve(event.target.result);
     };
 
@@ -27,7 +26,7 @@ export const initDB = () => {
 
       // 2. Inventory Store (Local Stock)
       if (!db.objectStoreNames.contains('Inventory')) {
-        db.createObjectStore('Inventory', { keyPath: 'InventoryID' }); 
+        db.createObjectStore('Inventory', { keyPath: 'InventoryID' });
       }
 
       // 3. Offline Users (For offline login)
@@ -81,54 +80,58 @@ export const getAllRecords = async (storeName) => {
   });
 };
 
+// crypto.randomUUID() only exists on localhost or https, so keep a backup
+export const makeID = () =>
+  globalThis.crypto?.randomUUID?.() ??
+  `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+
 // SPECIAL FUNCTION: Save a Sale Offline
 // This saves the main sale, the items purchased, and adds it to the Sync Queue
 export const saveSaleOffline = async (saleData, saleDetailsArray) => {
   const db = await initDB();
-  
+
   return new Promise((resolve, reject) => {
     // We use one transaction so if one part fails, nothing is saved (Data Integrity)
     const transaction = db.transaction(['Sales', 'SaleDetails', 'SyncQueue'], 'readwrite');
-    
+
     const salesStore = transaction.objectStore('Sales');
     const detailsStore = transaction.objectStore('SaleDetails');
     const queueStore = transaction.objectStore('SyncQueue');
 
     // Generate a unique ID for this specific offline action
-    const clientRequestID = crypto.randomUUID(); 
-    saleData.ClientRequestID = clientRequestID;
+    const clientRequestID = saleData.ClientRequestID || makeID(); // reuse the till's ID
+
+    // Copy the data so we don't change the caller's objects
+    const sale = {
+      ...saleData,
+      ClientRequestID: clientRequestID,
+      SaleDate: saleData.SaleDate || new Date().toISOString(), // when the sale happened
+    };
+    const details = saleDetailsArray.map(d => ({ ...d, ClientRequestID: clientRequestID }));
 
     // 1. Save the main Sale
-    salesStore.put(saleData);
+    salesStore.put(sale);
 
     // 2. Save the individual items (Bread, Milk, etc.)
-    saleDetailsArray.forEach(detail => {
-      detail.ClientRequestID = clientRequestID; // Link details to the sale
-      detailsStore.add(detail);
-    });
+    details.forEach(detail => detailsStore.add({ ...detail }));
 
     // 3. Add to the Sync Queue so we know to send it to MySQL later
-    const syncPayload = {
+    queueStore.add({
       action: 'CREATE_SALE',
-      clientRequestID: clientRequestID,
-      data: {
-        sale: saleData,
-        details: saleDetailsArray
-      },
-      status: 'PENDING', // Can be PENDING, SYNCED, or FAILED
+      clientRequestID,
+      data: { sale, details },
+      status: 'PENDING', // Can be PENDING or FAILED (synced items are deleted)
       timestamp: new Date().toISOString()
-    };
-    
-    queueStore.add(syncPayload);
+    });
 
     transaction.oncomplete = () => {
       console.log("Sale saved offline and added to sync queue!");
       resolve(clientRequestID);
     };
 
-    transaction.onerror = (event) => {
-      console.error("Transaction failed: ", event.target.error);
-      reject(event.target.error);
+    transaction.onabort = () => {
+      console.error("Transaction failed: ", transaction.error);
+      reject(transaction.error);
     };
   });
 };

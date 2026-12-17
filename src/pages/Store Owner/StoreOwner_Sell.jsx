@@ -1,39 +1,43 @@
-import { useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Navigate, useNavigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
-import { STORES, readSavedStoreId } from "../../data/stores";
 import formatRand from "../../utils/formatRand";
+import { saveSaleOffline, makeID } from "../../services/offlineDB";
+import useOnlineStatus from "../../utils/useOnlineStatus";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Staff/StaffSell.css";
 
-const INITIAL_PRODUCTS = [
-  { id: 1, product: "Coca-Cola 500ml", price: 26.5, onHand: 89, barcode: "5449000000996" },
-  { id: 2, product: "Simba Chips Original", price: 14.63, onHand: 38, barcode: "6001234500028" },
-  { id: 3, product: "NikNaks Cheese", price: 15, onHand: 66, barcode: "6001234500042" },
-  { id: 4, product: "Lay's Salt & Vinegar", price: 20.39, onHand: 24, barcode: "6001234500073" },
-  { id: 5, product: "Fanta Orange 500ml", price: 20.55, onHand: 12, barcode: "6001234500059" },
-  { id: 6, product: "Sprite 500ml", price: 21.45, onHand: 55, barcode: "6001234500035" },
-];
+// How many matches the search shows at once
+const MAX_RESULTS = 6;
+
+// "Fanta Orange drink · 2l": the unit tells apart products that share a name
+const labelOf = (product) =>
+  product?.unit ? `${product.product} · ${product.unit}` : product?.product ?? "";
 
 const StoreOwner_Sell = () => {
   const confirm = useConfirmation();
   const navigate = useNavigate();
-  const location = useLocation();
-  const requestedStoreId = location.state?.storeId;
-  const initialStoreId = STORES.some((store) => String(store.id) === String(requestedStoreId))
-    ? String(requestedStoreId)
-    : readSavedStoreId(STORES);
-  const storeId = initialStoreId;
-  const selectedStore = STORES.find((store) => String(store.id) === String(storeId)) ?? STORES[0];
-  const [products, setProducts] = useState(INITIAL_PRODUCTS);
-  const [cart, setCart] = useState([
-    { productId: 1, qty: 2 },
-    { productId: 2, qty: 1 },
-  ]);
+  const searchInputRef = useRef(null);
+
+  // The active store is checked against the user's real stores before anything loads
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+  const token = localStorage.getItem("token");
+  const userName = localStorage.getItem("userName") || "Store Owner";
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+
+  const [storeName, setStoreName] = useState("");
+  const [products, setProducts] = useState([]);
+  const [cart, setCart] = useState([]);
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState("Cash");
   const [received, setReceived] = useState("");
@@ -44,24 +48,123 @@ const StoreOwner_Sell = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [completedSale, setCompletedSale] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [globalError, setGlobalError] = useState("");
   const [pendingRemovalId, setPendingRemovalId] = useState(null);
+  const online = useOnlineStatus();
 
+  // --- 1. LOAD REAL PRODUCTS FROM DB ---
+  const fetchProducts = useCallback(async () => {
+    if (!storeId) return;
+    try {
+      const headers = { Authorization: `Bearer ${token}` };
+      const res = await fetch(
+        `http://localhost:5000/api/products?storeId=${storeId}`,
+        { headers }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to load products");
+
+      const list = data.map((p) => ({
+          id: p.ProductID,
+          product: p.Name,
+          unit: p.UnitName || p.Unit || "",
+          price: Number(p.SellingPrice),
+          onHand: Number(p.OnHand),
+          barcode: p.Barcode,
+          category: p.Category ?? "",
+      }));
+      setProducts(list);
+      // Keep a copy so the till still works without internet
+      localStorage.setItem(`posProducts_${storeId}`, JSON.stringify(list));
+      setGlobalError("");
+    } catch (err) {
+      console.error("Load products error:", err);
+      const saved = localStorage.getItem(`posProducts_${storeId}`);
+      if (saved) {
+        setProducts(JSON.parse(saved));
+        setGlobalError("");
+      } else {
+        setGlobalError(err.message || "Failed to load products.");
+      }
+    }
+  }, [storeId, token]);
+
+  // Waits for a verified store ID. State is only set after the data arrives.
+  useEffect(() => {
+    if (!hasToken || storeLoading || !storeId) return undefined;
+
+    let cancelled = false;
+    (async () => {
+      await fetchProducts();
+      if (!cancelled) setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, storeLoading, storeId, fetchProducts]);
+
+  // Reload stock once the server is reachable again
+  useEffect(() => {
+    if (!online || !storeId) return undefined;
+    const timer = setTimeout(fetchProducts, 5000); // give queued sales time to sync
+    return () => clearTimeout(timer);
+  }, [online, storeId, fetchProducts]);
+
+  // Load the active store's name (shown on the receipt)
+  useEffect(() => {
+    if (!hasToken || !storeId) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("http://localhost:5000/api/stores/my-stores", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok || cancelled) return;
+        const match = data.find((s) => String(s.StoreID) === String(storeId));
+        if (match) {
+          setStoreName(match.StoreName);
+          localStorage.setItem(`posStoreName_${storeId}`, match.StoreName);
+        }
+      } catch (err) {
+        console.error("Load store name error:", err);
+        if (!cancelled) setStoreName(localStorage.getItem(`posStoreName_${storeId}`) || "");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, token, storeId]);
+
+  // Auto-hide the "added to sale" notice
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(""), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // --- UI HELPERS ---
+  // Matches the product name, the unit or the barcode
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
     if (!search) return products;
     return products.filter(
       (product) =>
         product.product.toLowerCase().includes(search) ||
-        product.barcode.includes(search)
+        (product.unit && product.unit.toLowerCase().includes(search)) ||
+        (product.barcode && product.barcode.includes(search))
     );
   }, [products, query]);
 
-  const total = Math.round(
-    cart.reduce((sum, item) => {
-      const product = products.find((entry) => entry.id === item.productId);
-      return sum + (product?.price ?? 0) * item.qty;
-    }, 0) * 100
-  ) / 100;
+  const total =
+    Math.round(
+      cart.reduce((sum, item) => {
+        const product = products.find((entry) => entry.id === item.productId);
+        const priceToUse = item.price ?? product?.price ?? 0;
+        return sum + priceToUse * item.qty;
+      }, 0) * 100
+    ) / 100;
   const totalCents = Math.round(total * 100);
   const remainingCents = Math.max(totalCents - cashPaid - cardPaid, 0);
   const remaining = remainingCents / 100;
@@ -70,24 +173,43 @@ const StoreOwner_Sell = () => {
   const quantityInCart = (productId) =>
     cart.find((item) => item.productId === productId)?.qty ?? 0;
 
-  const changeQuantity = (productId, changeBy) => {
+  const resetTender = () => {
     setCashPaid(0);
     setCardPaid(0);
     setCashChange(0);
     setReceived("");
     setCardAmount("");
+  };
+
+  // Puts the whole screen back to a blank, ready-for-the-next-customer state:
+  // no items, no search text, no payment amounts, payment method back to Cash,
+  // no messages, receipt closed, and the cursor back in the search box.
+  const startNewSale = () => {
+    setCompletedSale(null);
+    setCart([]);
+    setQuery("");
+    setPayment("Cash");
+    resetTender();
+    setError("");
+    setNotice("");
+    setPendingRemovalId(null);
+    // Wait for the receipt to close before moving the cursor.
+    setTimeout(() => searchInputRef.current?.focus(), 0);
+  };
+
+  const changeQuantity = (productId, changeBy) => {
+    resetTender();
     setCart((current) =>
       current
         .map((item) =>
-          item.productId === productId
-            ? { ...item, qty: item.qty + changeBy }
-            : item
+          item.productId === productId ? { ...item, qty: item.qty + changeBy } : item
         )
         .filter((item) => item.qty > 0)
     );
     setError("");
   };
 
+  // Removing the last unit asks for confirmation first
   const decreaseQuantity = (productId) => {
     if (quantityInCart(productId) === 1) {
       setPendingRemovalId(productId);
@@ -103,88 +225,177 @@ const StoreOwner_Sell = () => {
 
   const addProductToSale = (product) => {
     if (quantityInCart(product.id) >= product.onHand) {
-      setError(`No more ${product.product} in stock.`);
+      setError(`No more ${labelOf(product)} in stock.`);
       return;
     }
 
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
-    setReceived("");
-    setCardAmount("");
+    resetTender();
     setCart((current) => {
       const existing = current.find((item) => item.productId === product.id);
       return existing
         ? current.map((item) =>
             item.productId === product.id ? { ...item, qty: item.qty + 1 } : item
           )
-        : [...current, { productId: product.id, qty: 1 }];
+        : [...current, { productId: product.id, qty: 1, price: product.price }];
     });
     setError("");
-    setNotice(`${product.product} added to current sale.`);
+    setNotice(`${labelOf(product)} added to current sale.`);
   };
 
+  // --- 2. COMPLETE SALE → POST TO DB ---
   const handleCompleteSale = async (event) => {
     event.preventDefault();
+
+    if (!storeId) {
+      setError("No store selected. Reload the page and try again.");
+      return;
+    }
     if (!cart.length) {
       setError("Add at least one product to the sale.");
       return;
     }
     if (remainingCents > 0) {
-      setError(`Collect the remaining ${formatRand(remaining)} before completing the sale.`);
+      setError(
+        `Collect the remaining ${formatRand(remaining)} before completing the sale.`
+      );
       return;
     }
 
+    // CHANGED: confirm before completing (from origin/kgotso). Placed after
+    // validation so the user isn't asked to confirm an incomplete sale.
     const confirmed = await confirm({
       variant: "primary",
       title: "Complete sale?",
-      question: `Are you sure you want to complete this sale for ${formatRand(total)} at ${selectedStore.name}?`,
+      question: `Are you sure you want to complete this sale for ${formatRand(total)}${storeName ? ` at ${storeName}` : ""}?`,
       confirmLabel: "Complete sale",
     });
     if (!confirmed) return;
 
-    const paymentMethods = [
-      cashPaid > 0 ? "Cash" : null,
-      cardPaid > 0 ? "Card" : null,
-    ].filter(Boolean);
-    const stockUpdated = cart.map((item) => {
+    // The backend validator accepts one value:
+    // any cash tendered → record as "Cash"; otherwise "Card".
+    const paymentLabel = cashPaid > 0 ? "Cash" : "Card";
+
+    // The receipt can show a split payment, e.g. "Cash + Card"
+    const paymentMethods = [];
+    if (cashPaid > 0) paymentMethods.push("Cash");
+    if (cardPaid > 0) paymentMethods.push("Card");
+
+    // The receipt shows each item with its unit, e.g. "Fanta Orange drink · 2l"
+    const itemsSnapshot = cart.map((item) => {
       const product = products.find((entry) => entry.id === item.productId);
       return {
-        product: product.product,
-        onHand: product.onHand - item.qty,
+        productId: item.productId,
+        product: labelOf(product),
+        qty: item.qty,
+        price: item.price ?? product?.price ?? 0,
       };
     });
-    setProducts((current) =>
-      current.map((product) => {
-        const soldItem = cart.find((item) => item.productId === product.id);
-        return soldItem ? { ...product, onHand: product.onHand - soldItem.qty } : product;
-      })
-    );
-    setCompletedSale({
-      saleId: "SAL-001",
-      items: cart.map((item) => {
-        const product = products.find((entry) => entry.id === item.productId);
-        return { productId: item.productId, qty: item.qty, product: product.product, price: product.price };
-      }),
+
+    const amountPaid = (cashPaid + cardPaid) / 100;
+    // One ID per sale. The server uses it to never save the same sale twice.
+    const clientRequestID = makeID();
+
+    const receipt = {
+      items: itemsSnapshot,
       total,
-      payment: paymentMethods.join(" + "),
+      payment: paymentMethods.join(" + ") || paymentLabel,
       cashPaid: cashPaid / 100,
       cardPaid: cardPaid / 100,
       cashReceived: (cashPaid + cashChange) / 100,
       change: cashChange / 100,
-      storeId: selectedStore.id,
-      storeName: selectedStore.name,
-      stockUpdated,
+      storeId: Number(storeId),
+      storeName: storeName || "Store",
       recordedAt: new Date(),
-    });
-    setCart([]);
-    setReceived("");
-    setCardAmount("");
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
-    setError("");
-    setNotice("");
+    };
+
+    // Shows the receipt and clears the screen behind it
+    const finishSale = (details) => {
+      setCompletedSale({ ...receipt, ...details });
+      setCart([]);
+      setQuery("");
+      setPayment("Cash");
+      resetTender();
+      setError("");
+      setNotice("");
+    };
+
+    // Saves the sale in the browser. syncService sends it to MySQL later.
+    const completeOffline = async () => {
+      await saveSaleOffline(
+        {
+          ClientRequestID: clientRequestID,
+          StoreID: Number(storeId),
+          TotalAmount: total,
+          AmountPaid: amountPaid,
+          PaymentMethod: paymentLabel,
+          SaleDate: receipt.recordedAt.toISOString(),
+        },
+        itemsSnapshot.map((item) => ({
+          ProductID: Number(item.productId),
+          Quantity: Number(item.qty),
+          UnitPrice: item.price,
+          Subtotal: Math.round(item.price * item.qty * 100) / 100,
+        }))
+      );
+
+      // Reduce the stock on screen so we don't sell the same items twice
+      const updated = products.map((p) => {
+        const sold = itemsSnapshot.find((item) => item.productId === p.id);
+        return sold ? { ...p, onHand: Math.max(p.onHand - sold.qty, 0) } : p;
+      });
+      setProducts(updated);
+      localStorage.setItem(`posProducts_${storeId}`, JSON.stringify(updated));
+
+      finishSale({
+        saleId: `OFFLINE-${clientRequestID.slice(0, 8)}`,
+        offline: true,
+        stockUpdated: false,
+      });
+    };
+
+    try {
+      if (!navigator.onLine) {
+        await completeOffline();
+        return;
+      }
+
+      let response;
+      try {
+        response = await fetch("http://localhost:5000/api/sales", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            clientRequestID,
+            storeId: Number(storeId),
+            paymentMethod: paymentLabel,
+            amountPaid,
+            items: itemsSnapshot.map((item) => ({
+              productId: Number(item.productId),
+              quantity: Number(item.qty),
+            })),
+          }),
+          signal: AbortSignal.timeout(10000), // give up after 10 seconds
+        });
+      } catch (networkError) {
+        // The server could not be reached, so keep the sale on this device
+        console.warn("Server unreachable, saving offline:", networkError);
+        await completeOffline();
+        return;
+      }
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to record sale");
+
+      finishSale({ saleId: data.saleId ?? data.id ?? "", stockUpdated: true });
+
+      // Reload stock from the database so the numbers are correct
+      fetchProducts();
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
   const clearSale = async () => {
@@ -197,14 +408,40 @@ const StoreOwner_Sell = () => {
     if (!confirmed) return;
 
     setCart([]);
-    setReceived("");
-    setCardAmount("");
-    setCashPaid(0);
-    setCardPaid(0);
-    setCashChange(0);
+    resetTender();
     setError("");
     setNotice("");
   };
+
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="staff-sell-layout">
+        <StoreOwnerSidebar />
+        <main className="staff-sell-main">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You don't have a store yet. Register a store to start selling."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const pendingRemovalProduct = products.find((product) => product.id === pendingRemovalId);
 
   return (
     <div className="staff-sell-layout">
@@ -214,10 +451,10 @@ const StoreOwner_Sell = () => {
         <header className="staff-sell-header">
           <h1>New sale</h1>
           <div className="staff-sell-header-actions">
-            <span className="staff-sell-sync">Synced 2 min ago</span>
-            <StoreOwner_StoreSwitcher stores={[selectedStore]} readOnly />
+            <span className="staff-sell-sync">{online ? "Live" : "Offline"}</span>
+            <StoreOwner_StoreSwitcher readOnly />
             <StoreOwner_UserMenu
-              name="Sipho Dlamini"
+              name={userName}
               role="Store owner"
               accountPath="/store-owner/profile"
               accountLabel="My account"
@@ -225,6 +462,20 @@ const StoreOwner_Sell = () => {
             />
           </div>
         </header>
+
+        {globalError && (
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+          >
+            {globalError}
+          </div>
+        )}
 
         <div className="staff-sell-grid">
           <section className="staff-sell-card staff-sell-products">
@@ -236,10 +487,13 @@ const StoreOwner_Sell = () => {
               <span aria-hidden="true"></span>
               Search for products by name or barcode to add them to the sale.
             </div>
-            <label className="staff-sell-search-label" htmlFor="staff-sell-search">Search by product name, or type the barcode</label>
+            <label className="staff-sell-search-label" htmlFor="staff-sell-search">
+              Search by product name, or type the barcode
+            </label>
             <div className="staff-sell-search-row">
               <input
                 id="staff-sell-search"
+                ref={searchInputRef}
                 type="search"
                 aria-label="Search products by name or barcode"
                 placeholder=""
@@ -248,20 +502,33 @@ const StoreOwner_Sell = () => {
               />
             </div>
 
-            {visibleProducts.length === 1 && query.trim() && (
-              <div className="staff-sell-search-result">
-                <div>
-                  <strong>{visibleProducts[0].product}</strong>
-                  <span>Barcode {visibleProducts[0].barcode} · {formatRand(visibleProducts[0].price)} · {visibleProducts[0].onHand - quantityInCart(visibleProducts[0].id)} in stock</span>
-                </div>
-                <button
-                  type="button"
-                  className="staff-sell-button staff-sell-add"
-                  disabled={quantityInCart(visibleProducts[0].id) >= visibleProducts[0].onHand}
-                  onClick={() => addProductToSale(visibleProducts[0])}
-                >
-                  Add to sale
-                </button>
+            {/* Every match is listed with its unit, so products that share a name can be told apart */}
+            {query.trim() && visibleProducts.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {visibleProducts.slice(0, MAX_RESULTS).map((result) => (
+                  <div className="staff-sell-search-result" key={result.id}>
+                    <div>
+                      <strong>{labelOf(result)}</strong>
+                      <span>
+                        Barcode {result.barcode} · {formatRand(result.price)} ·{" "}
+                        {result.onHand - quantityInCart(result.id)} in stock
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="staff-sell-button staff-sell-add"
+                      disabled={quantityInCart(result.id) >= result.onHand}
+                      onClick={() => addProductToSale(result)}
+                    >
+                      Add to sale
+                    </button>
+                  </div>
+                ))}
+                {visibleProducts.length > MAX_RESULTS && (
+                  <p style={{ margin: 0, fontSize: "0.85rem", opacity: 0.75 }}>
+                    Showing the first {MAX_RESULTS} of {visibleProducts.length} matches. Type more to narrow the search.
+                  </p>
+                )}
               </div>
             )}
 
@@ -281,29 +548,43 @@ const StoreOwner_Sell = () => {
                   {cart.map((item) => {
                     const product = products.find((entry) => entry.id === item.productId);
                     if (!product) return null;
+                    const unitPrice = item.price ?? product.price;
                     return (
-                    <tr key={item.productId}>
-                      <td><strong>{product.product}</strong></td>
-                      <td>{product.barcode}</td>
-                      <td>
-                        <div className="staff-sell-quantity">
-                          <button type="button" aria-label={`Remove one ${product.product}`} onClick={() => decreaseQuantity(product.id)}>−</button>
-                          <span>{item.qty}</span>
-                          <button type="button" aria-label={`Add one ${product.product}`} disabled={item.qty >= product.onHand} onClick={() => changeQuantity(product.id, 1)}>+</button>
-                        </div>
-                      </td>
-                      <td>{formatRand(product.price)}</td>
-                      <td><strong>{formatRand(product.price * item.qty)}</strong></td>
-                      <td>
-                        <button
-                          type="button"
-                          className="staff-sell-remove"
-                          onClick={() => changeQuantity(product.id, -item.qty)}
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
+                      <tr key={item.productId}>
+                        <td><strong>{labelOf(product)}</strong></td>
+                        <td>{product.barcode}</td>
+                        <td>
+                          <div className="staff-sell-quantity">
+                            <button
+                              type="button"
+                              aria-label={`Remove one ${labelOf(product)}`}
+                              onClick={() => decreaseQuantity(product.id)}
+                            >
+                              −
+                            </button>
+                            <span>{item.qty}</span>
+                            <button
+                              type="button"
+                              aria-label={`Add one ${labelOf(product)}`}
+                              disabled={item.qty >= product.onHand}
+                              onClick={() => changeQuantity(product.id, 1)}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </td>
+                        <td>{formatRand(unitPrice)}</td>
+                        <td><strong>{formatRand(unitPrice * item.qty)}</strong></td>
+                        <td>
+                          <button
+                            type="button"
+                            className="staff-sell-remove"
+                            onClick={() => changeQuantity(product.id, -item.qty)}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -399,7 +680,11 @@ const StoreOwner_Sell = () => {
                   disabled={!cardAmount || Number(cardAmount) <= 0 || remainingCents === 0}
                   onClick={() => {
                     const amountCents = centsFromInput(cardAmount);
-                    if (!Number.isFinite(amountCents) || amountCents <= 0 || amountCents > remainingCents) {
+                    if (
+                      !Number.isFinite(amountCents) ||
+                      amountCents <= 0 ||
+                      amountCents > remainingCents
+                    ) {
                       setError(`Enter a card payment up to ${formatRand(remaining)}.`);
                       return;
                     }
@@ -427,7 +712,11 @@ const StoreOwner_Sell = () => {
             {error && <p className="staff-sell-error" role="alert">{error}</p>}
             {notice && <p className="staff-sell-success" role="status">{notice}</p>}
 
-            <button type="submit" className="staff-sell-button staff-sell-complete" disabled={!cart.length || remainingCents > 0}>
+            <button
+              type="submit"
+              className="staff-sell-button staff-sell-complete"
+              disabled={!cart.length || remainingCents > 0}
+            >
               Complete sale
             </button>
             <button type="button" className="staff-sell-button staff-sell-clear" onClick={clearSale}>
@@ -441,7 +730,7 @@ const StoreOwner_Sell = () => {
         <StoreOwner_ConfirmModal
           variant="danger"
           title="Remove product from sale?"
-          question={<>Are you sure you want to remove <strong>{products.find((product) => product.id === pendingRemovalId)?.product}</strong> from this sale?</>}
+          question={<>Are you sure you want to remove <strong>{labelOf(pendingRemovalProduct)}</strong> from this sale?</>}
           message="This is the last unit of the product in the current sale."
           confirmLabel="Yes, remove product"
           onConfirm={confirmProductRemoval}
@@ -452,17 +741,29 @@ const StoreOwner_Sell = () => {
       {completedSale && (
         <SaleReceiptPopup
           sale={completedSale}
-          onClose={() => setCompletedSale(null)}
+          onClose={startNewSale}
           onUpdateSale={() => {
-            setProducts((current) =>
-              current.map((product) => {
-                const soldItem = completedSale.items.find((item) => item.productId === product.id);
-                return soldItem ? { ...product, onHand: product.onHand + soldItem.qty } : product;
-              })
+            // An offline sale has no database ID yet, so it can't be edited
+            if (completedSale.offline) {
+              startNewSale();
+              setTimeout(() => setError("This sale can be edited after it has synced."), 0);
+              return;
+            }
+            setCart(
+              completedSale.items.map((item) => ({
+                productId: item.productId,
+                qty: item.qty,
+                price: item.price,
+              }))
             );
+            resetTender();
+            setPayment("Cash");
             setCompletedSale(null);
-            navigate(`/store-owner/sales-history/${encodeURIComponent(completedSale.saleId)}/update`);
+            navigate(
+              `/store-owner/sales-history/${encodeURIComponent(completedSale.saleId)}/update`
+            );
           }}
+          onNewSale={startNewSale}
         />
       )}
     </div>

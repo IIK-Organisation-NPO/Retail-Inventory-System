@@ -1,202 +1,105 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
+import useActiveStore from "../../hooks/useActiveStore";
 import {
-  readStoreOwnerProcurementRequests,
+  acceptProcurementQuote,
+  fetchProcurement,
   saveStoreOwnerProcurementRequest,
 } from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwnerProcument.css";
 
-const INITIAL_REQUESTS = [
-  {
-    id: "RL-3",
-    product: "Product list (3)",
-    products: ["Apple Juice 1L", "Bread Flour 2.5kg", "Cake Flour 1kg"],
-    items: [
-      { product: "Apple Juice 1L", category: "Beverages", quantity: "95 l", responses: 0, status: "Quoted" },
-      { product: "Bread Flour 2.5kg", category: "Groceries", quantity: "41 kg", responses: 0, status: "Quoted" },
-      { product: "Cake Flour 1kg", category: "Groceries", quantity: "40 kg", responses: 0, status: "Quoted" },
-    ],
-    quantity: 3,
-    quantityLabel: "3 line items",
-    closes: "14 Dec 2026",
-    status: "Quoted",
-    supplierResponses: 0,
-  },
-  {
-    id: "RL-2",
-    product: "Product list (3)",
-    products: ["AA Batteries 2 Pack", "Toothpaste 100ml", "Washing Powder 2kg"],
-    items: [
-      { product: "AA Batteries 2 Pack", category: "Other", quantity: "20 unit", responses: 0, status: "Supplier confirmed" },
-      { product: "Toothpaste 100ml", category: "Personal Care", quantity: "12 ml", responses: 0, status: "Supplier confirmed" },
-      { product: "Washing Powder 2kg", category: "Household", quantity: "30 unit", responses: 0, status: "Supplier declined" },
-    ],
-    quantity: 3,
-    quantityLabel: "3 line items",
-    closes: "14 Dec 2026",
-    status: "Mixed status",
-    supplierResponses: 0,
-  },
-  {
-    id: "RL-1",
-    product: "Product list (3)",
-    products: ["Blue Ballpoint Pen", "Body Spray 150ml", "Cake Flour 1kg"],
-    items: [
-      { product: "Blue Ballpoint Pen", category: "Stationery", quantity: "20 unit", responses: 0, status: "Open" },
-      { product: "Body Spray 150ml", category: "Personal Care", quantity: "30 unit", responses: 0, status: "Open" },
-      { product: "Cake Flour 1kg", category: "Groceries", quantity: "20 kg", responses: 0, status: "Open" },
-    ],
-    quantity: 3,
-    quantityLabel: "3 line items",
-    closes: "14 Dec 2026",
-    status: "Open",
-    supplierResponses: 0,
-  },
-  { id: 4, product: "Apricot Jam 900g", quantity: 70, unit: "kg", category: "Groceries", closes: "14 Dec 2026", status: "Cancelled", supplierResponses: 0 },
-  { id: 3, product: "Apple Juice 1L", quantity: 10, unit: "l", category: "Beverages", closes: "14 Dec 2026", status: "Supplier confirmed", supplierResponses: 0 },
-  { id: 2, product: "Air Freshener 300ml", quantity: 100, unit: "unit", category: "Household", closes: "11 Dec 2026", status: "Supplier confirmed", supplierResponses: 0 },
-  { id: 1, product: "Bath Soap 175g", quantity: 100, unit: "kg", category: "Personal Care", closes: "11 Dec 2026", status: "Cancelled", supplierResponses: 0 },
-];
-
-const INITIAL_QUOTES = [
-  {
-    id: "quote-apple-juice",
-    requestId: 3,
-    product: "Apple Juice 1L",
-    supplier: "KwaZulu Fresh Supplies (Pty) Ltd",
-    quantity: 10,
-    quantityLabel: "10",
-    unitPrice: 8,
-    delivery: "07 Dec 2026",
-    deliveryDate: "07 Dec 2026",
-    collectionDate: "07 Dec 2026",
-    depot: "durban depot",
-    minimumOrder: 1,
-    status: "Supplier confirmed",
-  },
-  {
-    id: "quote-air-freshener",
-    requestId: 2,
-    product: "Air Freshener 300ml",
-    supplier: "KwaZulu Fresh Supplies (Pty) Ltd",
-    quantity: 100,
-    quantityLabel: "100",
-    unitPrice: 32,
-    delivery: "07 Dec 2026",
-    deliveryDate: "07 Dec 2026",
-    collectionDate: "07 Dec 2026",
-    depot: "Pietermaritzburg depot, 1 Depot Road, Pietermaritzburg, 3201",
-    status: "Supplier confirmed",
-  },
-  {
-    id: "quote-list-submitted",
-    requestId: "RL-3",
-    product: "Product list (3)",
-    products: ["Apple Juice 1L", "Bread Flour 2.5kg", "Cake Flour 1kg"],
-    quantity: 3,
-    quantityLabel: "3 products",
-    supplier: "KwaZulu Fresh Supplies (Pty) Ltd",
-    unitPrice: 4759,
-    delivery: "16 Dec 2026",
-    deliveryDate: "16 Dec 2026",
-    collectionDate: "16 Dec 2026",
-    depot: "Pietermaritzburg depot, 1 Depot Road, Pietermaritzburg, 3201",
-    status: "Submitted",
-  },
-  {
-    id: "quote-list-ordered",
-    requestId: "RL-2",
-    product: "Product list (3)",
-    products: ["AA Batteries 2 Pack", "Toothpaste 100ml", "Washing Powder 2kg"],
-    quantity: 3,
-    quantityLabel: "3 products",
-    supplier: "KwaZulu Fresh Supplies (Pty) Ltd",
-    unitPrice: 1236,
-    delivery: "10 Dec 2026",
-    deliveryDate: "10 Dec 2026",
-    collectionDate: "10 Dec 2026",
-    depot: "Pietermaritzburg depot, 1 Depot Road, Pietermaritzburg, 3201",
-    status: "Ordered",
-  },
-];
+const PAGE_SIZE = 7;
 
 const formatRand = (amount) =>
   `R${Number(amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const isActiveProcurementRequest = (request) =>
-  !["Cancelled", "Closed", "Ordered", "Supplier confirmed"].includes(request.status);
+const errorStyle = { color: "#b00020", fontSize: "0.875rem" };
 
-const getCombinedDemand = (requests, quotes) => {
-  const activeRequests = requests.filter(isActiveProcurementRequest);
-  const activeRequestIds = new Set(activeRequests.map((request) => String(request.id)));
-  const demandByProduct = new Map();
-  const responsesByProduct = new Map();
+// Labels shown on screen (the server's own status words are kept for the logic)
+const requestLabel = (status) => (status === "Pending" ? "Open" : status);
+const quoteLabel = (status) => (status === "New" ? "Submitted" : status);
 
-  quotes.forEach((quote) => {
-    if (!activeRequestIds.has(String(quote.requestId))) return;
-    const products = quote.products ?? [quote.product];
-    [...new Set(products.filter(Boolean).map((product) => product.trim().toLowerCase()))]
-      .forEach((product) => responsesByProduct.set(
-        product,
-        (responsesByProduct.get(product) ?? 0) + 1
-      ));
+// For an ordered request the label follows the supplier's order stage
+// (Ordered, Confirmed, Dispatched, Delivered or Can't supply)
+const requestStageLabel = (request) =>
+  request.status === "Ordered" && request.orderStage
+    ? request.orderStage
+    : requestLabel(request.status);
+
+// "Can't supply" becomes the class "can-t-supply"
+const statusClass = (label) =>
+  `procurement-status ${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+
+// Filter buttons above the Supplier responses table (labels match what the table shows)
+const QUOTE_FILTERS = ["All", "Submitted", "Ordered", "Confirmed", "Dispatched", "Delivered", "Can't supply"];
+
+// The order the stages are listed in when a product's requests are at different stages
+const STAGE_ORDER = ["Open", "Quoted", "Ordered", "Closed"];
+
+// "1 Ordered, 2 Quoted" from a Map of label -> number of requests
+const describeStages = (counts) =>
+  [...counts.entries()]
+    .sort((a, b) => {
+      const first = STAGE_ORDER.indexOf(a[0]);
+      const second = STAGE_ORDER.indexOf(b[0]);
+      return (first === -1 ? STAGE_ORDER.length : first) - (second === -1 ? STAGE_ORDER.length : second);
+    })
+    .map(([label, count]) => `${count} ${label}`)
+    .join(", ");
+
+// The server sends the closing date as "14 Dec". Add the year that puts it closest to today.
+const closesWithYear = (short) => {
+  const match = /^(\d{1,2}) (\w{3})$/.exec(String(short || "").trim());
+  if (!match) return short || "";
+  const now = new Date();
+  let best = null;
+  [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].forEach((year) => {
+    const date = new Date(`${match[1]} ${match[2]} ${year}`);
+    if (Number.isNaN(date.getTime())) return;
+    if (!best || Math.abs(date - now) < Math.abs(best - now)) best = date;
   });
-
-  activeRequests.forEach((request) => {
-    const requestItems = request.items?.length ? request.items : [request];
-
-    requestItems.forEach((item) => {
-      if (!item.product) return;
-
-      const quantityValue = item.quantity ?? request.quantity;
-      const quantityText = typeof quantityValue === "number"
-        ? `${quantityValue} ${item.unit ?? request.unit ?? "unit"}`
-        : String(quantityValue ?? "");
-      const quantityMatch = quantityText.match(/^([\d,.]+)\s*(.*)$/);
-      const quantity = quantityMatch
-        ? Number(quantityMatch[1].replace(/,/g, ""))
-        : 0;
-      const unit = quantityMatch?.[2] || item.unit || request.unit || "unit";
-      const productKey = `${item.product.trim().toLowerCase()}|${unit.toLowerCase()}`;
-      const existing = demandByProduct.get(productKey) ?? {
-        product: item.product.trim(),
-        quantity: 0,
-        unit,
-        stores: new Set(),
-        statuses: new Set(),
-      };
-      const status = (item.status ?? request.status ?? "Open") === "Pending"
-        ? "Open"
-        : item.status ?? request.status ?? "Open";
-
-      existing.quantity += quantity;
-      existing.stores.add(request.storeId ?? request.storeName ?? "current-store");
-      existing.statuses.add(status);
-      demandByProduct.set(productKey, existing);
-    });
-  });
-
-  return [...demandByProduct.values()]
-    .map((demand) => ({
-      ...demand,
-      stores: demand.stores.size,
-      status: demand.statuses.size === 1 ? [...demand.statuses][0] : "Mixed status",
-      supplierResponses: responsesByProduct.get(demand.product.toLowerCase()) ?? 0,
-    }))
-    .sort((first, second) => first.product.localeCompare(second.product));
+  return best
+    ? best.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
+    : short;
 };
 
-const ProcurementModal = ({ children, labelledBy, onClose, className = "", backdropClassName = "" }) => (
-  <div
-    className={["procurement-modal-backdrop", backdropClassName].filter(Boolean).join(" ")}
-    onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}
-  >
+const paginate = (items, page) => {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), pages);
+  const start = (safePage - 1) * PAGE_SIZE;
+  return { rows: items.slice(start, start + PAGE_SIZE), page: safePage, pages, start };
+};
+
+const Pager = ({ total, view, onPage }) => {
+  if (total === 0) return null;
+  const first = view.start + 1;
+  const last = Math.min(view.start + PAGE_SIZE, total);
+  return (
+    <div className="procurement-demand-pagination">
+      <span>Showing {first}-{last} of {total}</span>
+      {view.pages > 1 && (
+        <div>
+          <button type="button" disabled={view.page <= 1} onClick={() => onPage(view.page - 1)}>
+            Previous
+          </button>
+          <span>{view.page} / {view.pages}</span>
+          <button type="button" disabled={view.page >= view.pages} onClick={() => onPage(view.page + 1)}>
+            Next
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => (
+  <div className="procurement-modal-backdrop" onMouseDown={(event) => {
+    if (event.target === event.currentTarget) onClose();
+  }}>
     <section
       className={`procurement-modal ${className}`}
       role="dialog"
@@ -210,105 +113,182 @@ const ProcurementModal = ({ children, labelledBy, onClose, className = "", backd
 
 const StoreOwnerProcument = () => {
   const confirm = useConfirmation();
-  const [demandPage, setDemandPage] = useState(0);
-  const [requests, setRequests] = useState(() => [
-    ...readStoreOwnerProcurementRequests(),
-    ...INITIAL_REQUESTS,
-  ]);
-  const [quotes, setQuotes] = useState(INITIAL_QUOTES);
+  const token = localStorage.getItem("token");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
+
+  const [requests, setRequests] = useState([]);
+  const [quotes, setQuotes] = useState([]);
+  // The store the data on screen belongs to. Loading is true until it matches storeId.
+  const [loadedFor, setLoadedFor] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [demandPage, setDemandPage] = useState(1);
+  const [requestPage, setRequestPage] = useState(1);
+  const [quotePage, setQuotePage] = useState(1);
+  const [quoteFilter, setQuoteFilter] = useState("All");
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestDetails, setRequestDetails] = useState(null);
-  const [quoteDetails, setQuoteDetails] = useState(null);
   const [selectedQuote, setSelectedQuote] = useState(null);
   const [confirmedQuote, setConfirmedQuote] = useState(null);
-  const [deliveryMethod, setDeliveryMethod] = useState("delivery");
+  const [deliveryMethod, setDeliveryMethod] = useState("Delivery");
   const [confirmationChecked, setConfirmationChecked] = useState(false);
+  const [confirmErrors, setConfirmErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  // Declined quotes are hidden for this visit only (the database has nowhere to save a decline yet)
+  const [declinedIds, setDeclinedIds] = useState([]);
+
+  const loading = Boolean(token) && Boolean(storeId) && loadedFor !== storeId;
+
+  // First load, once the store is verified: state is only set inside the callbacks,
+  // never directly in the effect body
+  useEffect(() => {
+    if (!token || !storeId) return undefined;
+    let cancelled = false;
+    fetchProcurement(storeId)
+      .then((body) => {
+        if (cancelled) return;
+        setRequests(body.requests);
+        setQuotes(body.quotes);
+        setLoadError("");
+      })
+      .catch((err) => { if (!cancelled) setLoadError(err.message); })
+      .finally(() => { if (!cancelled) setLoadedFor(storeId); });
+    return () => { cancelled = true; };
+  }, [storeId, token]);
+
+  // Used after saving a request or confirming an order, and by the Refresh button
+  const reload = async () => {
+    if (!storeId) return;
+    setLoadError("");
+    try {
+      const body = await fetchProcurement(storeId);
+      setRequests(body.requests);
+      setQuotes(body.quotes);
+    } catch (err) {
+      setLoadError(err.message);
+    }
+  };
+
+  // The unit comes with each request and quote from the server, so two products
+  // with the same name but different units are never mixed up
+  const unitTag = (unit) => (
+    unit ? <span style={{ marginLeft: 6, opacity: 0.7 }}>{unit}</span> : null
+  );
+
+  const activeQuotes = useMemo(
+    () => quotes.filter((quote) => !declinedIds.includes(quote.id)),
+    [quotes, declinedIds]
+  );
+
+  // The Supplier responses table after the status filter is applied
+  const filteredQuotes = useMemo(
+    () => (quoteFilter === "All"
+      ? activeQuotes
+      : activeQuotes.filter((quote) => quoteLabel(quote.status) === quoteFilter)),
+    [activeQuotes, quoteFilter]
+  );
+
+  // Combined demand: this store's requests grouped by product.
+  // When a product's requests are at different stages the status reads "Mixed status",
+  // and `breakdown` says how many requests are at each stage (for example "1 Ordered, 1 Quoted").
+  const demandGroups = useMemo(() => {
+    const map = new Map();
+    requests.forEach((request) => {
+      // Same name with a different unit is a different product, so it gets its own row
+      const key = `${request.product}|${request.unit || ""}`;
+      const group = map.get(key) || {
+        key,
+        product: request.product,
+        unit: request.unit || "",
+        total: 0,
+        stages: new Map(),
+        requestIds: [],
+      };
+      const label = requestLabel(request.status);
+      group.total += Number(request.quantity) || 0;
+      group.stages.set(label, (group.stages.get(label) || 0) + 1);
+      group.requestIds.push(request.id);
+      map.set(key, group);
+    });
+    return [...map.values()]
+      .map((group) => {
+        const mixed = group.stages.size > 1;
+        return {
+          key: group.key,
+          product: group.product,
+          unit: group.unit,
+          total: group.total,
+          stores: 1,
+          status: mixed ? "Mixed status" : [...group.stages.keys()][0],
+          breakdown: mixed ? describeStages(group.stages) : "",
+          requestIds: group.requestIds,
+          responses: activeQuotes.filter((quote) => group.requestIds.includes(quote.requestId)).length,
+        };
+      })
+      .sort((a, b) => a.product.localeCompare(b.product));
+  }, [requests, activeQuotes]);
+
+  const pendingCount = requests.filter(
+    (request) => request.status === "Pending" || request.status === "Quoted"
+  ).length;
+
+  const demandView = paginate(demandGroups, demandPage);
+  const requestView = paginate(requests, requestPage);
+  const quoteView = paginate(filteredQuotes, quotePage);
 
   const selectedRequest = selectedQuote
     ? requests.find((request) => request.id === selectedQuote.requestId)
     : null;
-  const quoteDetailsRequest = quoteDetails
-    ? requests.find((request) => request.id === quoteDetails.requestId)
-    : null;
   const quoteTotal = selectedQuote && selectedRequest
-    ? selectedQuote.products
-      ? selectedQuote.unitPrice
-      : selectedQuote.unitPrice * selectedRequest.quantity
+    ? selectedQuote.unitPrice * selectedRequest.quantity
     : 0;
-  const requestDetailItems = requestDetails
-    ? requestDetails.items ?? [{
-        product: requestDetails.product,
-        category: requestDetails.category ?? "Other",
-        quantity: `${requestDetails.quantity} ${requestDetails.unit ?? "units"}`,
-        responses: requestDetails.supplierResponses ?? 0,
-        status: requestDetails.status,
-      }]
-    : [];
-  const requestDetailStatus = requestDetails?.status === "Pending" ? "Open" : requestDetails?.status;
-  const combinedDemand = getCombinedDemand(requests, quotes);
-  const demandPageSize = 7;
-  const demandPageCount = Math.max(1, Math.ceil(combinedDemand.length / demandPageSize));
-  const currentDemandPage = Math.min(demandPage, demandPageCount - 1);
-  const visibleDemand = combinedDemand.slice(
-    currentDemandPage * demandPageSize,
-    (currentDemandPage + 1) * demandPageSize
-  );
-  const firstDemandRow = combinedDemand.length === 0
-    ? 0
-    : currentDemandPage * demandPageSize + 1;
-  const lastDemandRow = Math.min((currentDemandPage + 1) * demandPageSize, combinedDemand.length);
-  const pendingRequestCount = requests.filter(isActiveProcurementRequest).length;
 
   const openNewRequest = () => setRequestModalOpen(true);
 
-  const submitRequest = (nextRequest) => {
-    if (!saveStoreOwnerProcurementRequest(nextRequest)) return false;
-    setRequests((current) => [nextRequest, ...current]);
-    return true;
-  };
-
-  const refreshRequests = () => {
-    setRequests([...readStoreOwnerProcurementRequests(), ...INITIAL_REQUESTS]);
-    setQuotes(INITIAL_QUOTES);
-  };
-
-  const cancelRequest = async (request) => {
-    const confirmed = await confirm({
-      variant: "danger",
-      title: "Cancel request?",
-      question: `Are you sure you want to cancel ${request.product}?`,
-      confirmLabel: "Cancel request",
-    });
-    if (!confirmed) return;
-    setRequests((current) => current.map((item) => (
-      item.id === request.id ? { ...item, status: "Cancelled" } : item
-    )));
+  // Throws when the server rejects the request, so the popup can show the errors under its fields.
+  // The list is reloaded either way, because a multi-product request can be partly saved.
+  const submitRequest = async (nextRequest) => {
+    try {
+      await saveStoreOwnerProcurementRequest(nextRequest, storeId);
+    } finally {
+      setRequestPage(1);
+      await reload();
+    }
   };
 
   const openQuote = (quote) => {
-    setQuoteDetails(quote);
-  };
-
-  const continueToOrder = () => {
-    if (!quoteDetails) return;
-    setSelectedQuote(quoteDetails);
-    setQuoteDetails(null);
-    setDeliveryMethod("delivery");
+    setSelectedQuote(quote);
+    setDeliveryMethod("Delivery");
     setConfirmationChecked(false);
+    setConfirmErrors({});
   };
 
-  const confirmOrder = () => {
-    if (!selectedQuote || !selectedRequest || !confirmationChecked) return;
-    setRequests((current) => current.map((request) => (
-      request.id === selectedRequest.id ? { ...request, status: "Ordered" } : request
-    )));
-    setQuotes((current) => current.map((quote) => (
-      quote.requestId === selectedQuote.requestId
-        ? { ...quote, status: quote.id === selectedQuote.id ? "Ordered" : "Not selected" }
-        : quote
-    )));
-    setConfirmedQuote({ quote: selectedQuote, request: selectedRequest });
-    setSelectedQuote(null);
+  const confirmOrder = async () => {
+    if (!selectedQuote || !selectedRequest || saving) return;
+    if (!confirmationChecked) {
+      setConfirmErrors({ confirmed: "Tick the box to confirm your order." });
+      return;
+    }
+    setSaving(true);
+    setConfirmErrors({});
+    try {
+      await acceptProcurementQuote({
+        storeId,
+        requestId: selectedRequest.id,
+        quoteId: selectedQuote.quoteId,
+        fulfillmentMethod: deliveryMethod,
+        confirmed: true,
+      });
+      setConfirmedQuote({ quote: selectedQuote, request: selectedRequest, method: deliveryMethod });
+      setSelectedQuote(null);
+      await reload();
+    } catch (err) {
+      const fields = err.fields || {};
+      setConfirmErrors(Object.keys(fields).length > 0 ? fields : { general: err.message });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const declineQuote = async () => {
@@ -321,13 +301,40 @@ const StoreOwnerProcument = () => {
     });
     if (!confirmed) return;
 
-    setQuotes((current) => current.map((quote) => (
-      quote.id === selectedQuote.id ? { ...quote, status: "Declined" } : quote
-    )));
+    setDeclinedIds((current) => [...current, selectedQuote.id]);
     setSelectedQuote(null);
   };
 
-  const openRequestDetails = (request) => setRequestDetails(request);
+  const requestResponses = (requestId) =>
+    activeQuotes.filter((quote) => quote.requestId === requestId).length;
+
+  const detailQuotes = requestDetails
+    ? activeQuotes.filter((quote) => quote.requestId === requestDetails.id && quote.status === "New")
+    : [];
+
+  // --- STATES BEFORE THE PAGE CAN SHOW DATA ---
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (storeLoading || blockedMessage) {
+    return (
+      <div className="so-layout procurement-layout">
+        <StoreOwnerSidebar />
+        <main className="so-main procurement-main">
+          {storeLoading ? (
+            <p role="status">Loading procurement…</p>
+          ) : (
+            <p role="alert">{blockedMessage}</p>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="so-layout procurement-layout">
@@ -349,31 +356,39 @@ const StoreOwnerProcument = () => {
             <h2>Buy together, source locally</h2>
             <p>Create a product request. Eligible suppliers can quote, and you can accept a quote for your store.</p>
           </div>
-          <button type="button" className="so-btn so-btn-outline" onClick={refreshRequests}>Refresh</button>
+          <button type="button" className="so-btn so-btn-outline" onClick={reload}>Refresh</button>
         </section>
 
-        <div className="procurement-demand-summary" aria-label="Procurement demand summary">
-          <article className="procurement-demand-summary-card">
+        {loading && <p role="status">Loading procurement…</p>}
+        {loadError && (
+          <div role="alert" style={{ color: "#b00020" }}>
+            <p>{loadError}</p>
+            <button type="button" className="procurement-link" onClick={reload}>Reload</button>
+          </div>
+        )}
+
+        <section className="procurement-demand-summary">
+          <div className="procurement-demand-summary-card">
             <span>Pending requests</span>
-            <strong>{pendingRequestCount}</strong>
+            <strong>{pendingCount}</strong>
             <small>Open or quoted requests from this store</small>
-          </article>
-          <article className="procurement-demand-summary-card">
+          </div>
+          <div className="procurement-demand-summary-card">
             <span>Aggregated demand</span>
-            <strong>{combinedDemand.length}</strong>
-            <small>Open product groups across requests, including list items</small>
-          </article>
-          <article className="procurement-demand-summary-card">
+            <strong>{demandGroups.length}</strong>
+            <small>Open product groups across requests</small>
+          </div>
+          <div className="procurement-demand-summary-card">
             <span>Supplier responses</span>
-            <strong>{quotes.length}</strong>
+            <strong>{activeQuotes.length}</strong>
             <small>Quotes received for this store&apos;s requests</small>
-          </article>
-        </div>
+          </div>
+        </section>
 
         <section className="procurement-panel procurement-demand-panel" aria-labelledby="procurement-demand-heading">
           <div className="procurement-panel-heading">
             <h2 id="procurement-demand-heading">Combined demand by product</h2>
-            <p>Requests are grouped by product. Multi-product lists remain itemized for supplier quotes.</p>
+            <p>Requests are grouped by product, so suppliers can quote on the total demand.</p>
           </div>
           <div className="procurement-table-scroll">
             <table className="procurement-table procurement-demand-table">
@@ -387,45 +402,37 @@ const StoreOwnerProcument = () => {
                 </tr>
               </thead>
               <tbody>
-                {visibleDemand.map((demand) => (
-                  <tr key={`${demand.product}-${demand.unit}`}>
-                    <td>{demand.product}</td>
-                    <td>{demand.quantity} {demand.unit}</td>
-                    <td>{demand.stores}</td>
+                {demandView.rows.map((group) => (
+                  <tr key={group.key}>
                     <td>
-                      <span className={`procurement-status ${demand.status.toLowerCase().replace(/\s+/g, "-")}`}>
-                        {demand.status}
-                      </span>
+                      {group.product}
+                      {unitTag(group.unit)}
                     </td>
-                    <td>{demand.supplierResponses}</td>
+                    <td>{group.total}</td>
+                    <td>{group.stores}</td>
+                    <td>
+                      <span
+                        className={statusClass(group.status)}
+                        title={group.breakdown
+                          ? `Requests #${group.requestIds.join(", #")}: ${group.breakdown}`
+                          : undefined}
+                      >
+                        {group.status}
+                      </span>
+                      {group.breakdown && (
+                        <small style={{ display: "block", marginTop: 4 }}>{group.breakdown}</small>
+                      )}
+                    </td>
+                    <td>{group.responses}</td>
                   </tr>
                 ))}
-                {visibleDemand.length === 0 && (
-                  <tr><td className="procurement-empty" colSpan="5">No open product demand yet.</td></tr>
+                {demandGroups.length === 0 && (
+                  <tr><td className="procurement-empty" colSpan="5">No requests yet.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
-          <div className="procurement-demand-pagination">
-            <span>Showing {firstDemandRow}-{lastDemandRow} of {combinedDemand.length}</span>
-            <div aria-label="Combined demand pages">
-              <button
-                type="button"
-                onClick={() => setDemandPage((page) => Math.max(0, page - 1))}
-                disabled={currentDemandPage === 0}
-              >
-                Previous
-              </button>
-              <span>{currentDemandPage + 1} / {demandPageCount}</span>
-              <button
-                type="button"
-                onClick={() => setDemandPage((page) => Math.min(demandPageCount - 1, page + 1))}
-                disabled={currentDemandPage >= demandPageCount - 1}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <Pager total={demandGroups.length} view={demandView} onPage={setDemandPage} />
         </section>
 
         <section className="procurement-panel" aria-labelledby="procurement-requests-heading">
@@ -447,45 +454,59 @@ const StoreOwnerProcument = () => {
                 </tr>
               </thead>
               <tbody>
-                {requests.map((request) => {
-                  const status = request.status === "Pending" ? "Open" : request.status;
-                  const requestCode = typeof request.id === "string" && request.id.startsWith("RL-")
-                    ? request.id
-                    : `#${String(request.id).length > 4 ? "NEW" : request.id}`;
-                  const quantityLabel = request.quantityLabel ??
-                    `${request.quantity} ${request.unit ?? "units"}`;
-
+                {requestView.rows.map((request) => {
+                  const label = requestStageLabel(request);
                   return (
                     <tr key={request.id}>
                       <td>
-                        <button type="button" className="procurement-request-id" onClick={() => openRequestDetails(request)}>
-                          {requestCode}
+                        <button type="button" className="procurement-request-id" onClick={() => setRequestDetails(request)}>
+                          #{request.id}
                         </button>
                       </td>
-                      <td>{request.product}</td>
-                      <td>{quantityLabel}</td>
-                      <td>{request.closes}</td>
-                      <td>{request.supplierResponses ?? 0}</td>
-                      <td><span className={`procurement-status ${status.toLowerCase().replace(/\s+/g, "-")}`}>{status}</span></td>
+                      <td>{request.product}{unitTag(request.unit)}</td>
+                      <td>{request.quantity} {request.unit || "unit"}</td>
+                      <td>{closesWithYear(request.closes)}</td>
+                      <td>{requestResponses(request.id)}</td>
+                      <td><span className={statusClass(label)}>{label}</span></td>
                       <td>
-                        {status === "Open" && (
-                          <button type="button" className="procurement-cancel-link" onClick={() => cancelRequest(request)}>
-                            Cancel
+                        {request.status === "Quoted" && (
+                          <button type="button" className="procurement-cancel-link" onClick={() => setRequestDetails(request)}>
+                            Review quote
                           </button>
                         )}
                       </td>
                     </tr>
                   );
                 })}
+                {requests.length === 0 && (
+                  <tr><td className="procurement-empty" colSpan="7">No requests yet.</td></tr>
+                )}
               </tbody>
             </table>
           </div>
+          <Pager total={requests.length} view={requestView} onPage={setRequestPage} />
         </section>
 
         <section className="procurement-panel" aria-labelledby="procurement-responses-heading">
           <div className="procurement-panel-heading">
             <h2 id="procurement-responses-heading">Supplier responses</h2>
             <p>Review prices and fulfilment options, then choose a quote for your request.</p>
+          </div>
+          <div className="procurement-filter-tabs" role="group" aria-label="Filter supplier responses by status">
+            {QUOTE_FILTERS.map((filter) => (
+              <button
+                type="button"
+                key={filter}
+                className={`procurement-filter-tab${quoteFilter === filter ? " active" : ""}`}
+                aria-pressed={quoteFilter === filter}
+                onClick={() => {
+                  setQuoteFilter(filter);
+                  setQuotePage(1);
+                }}
+              >
+                {filter}
+              </button>
+            ))}
           </div>
           <div className="procurement-table-scroll">
             <table className="procurement-table procurement-response-table">
@@ -501,35 +522,44 @@ const StoreOwnerProcument = () => {
                 </tr>
               </thead>
               <tbody>
-                {quotes.map((quote) => (
-                  <tr key={quote.id}>
-                    <td>
-                      {quote.products ? (
-                        <ul className="procurement-response-products">
-                          {quote.products.map((product) => <li key={product}>{product}</li>)}
-                        </ul>
-                      ) : quote.product}
-                    </td>
-                    <td>{quote.supplier}</td>
-                    <td>{quote.quantityLabel ?? `${quote.quantity} units`}</td>
-                    <td>{formatRand(quote.unitPrice)}</td>
-                    <td>{quote.deliveryDate}</td>
-                    <td><span className={`procurement-status ${quote.status.toLowerCase().replace(/\s+/g, "-")}`}>{quote.status}</span></td>
-                    <td>
-                      <button type="button" className="procurement-link" onClick={() => openQuote(quote)}>
-                        Review
-                      </button>
+                {quoteView.rows.map((quote) => {
+                  const request = requests.find((item) => item.id === quote.requestId);
+                  const label = quoteLabel(quote.status);
+                  return (
+                    <tr key={quote.id}>
+                      <td>{quote.product}{unitTag(quote.unit)}</td>
+                      <td>{quote.supplier}</td>
+                      <td>{request ? request.quantity : ""}</td>
+                      <td>{formatRand(quote.unitPrice)}</td>
+                      <td>{quote.deliveryDate}</td>
+                      <td><span className={statusClass(label)}>{label}</span></td>
+                      <td>
+                        <button type="button" className="procurement-link" onClick={() => openQuote(quote)}>
+                          Review
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredQuotes.length === 0 && (
+                  <tr>
+                    <td className="procurement-empty" colSpan="7">
+                      {activeQuotes.length === 0
+                        ? "No supplier responses yet."
+                        : "No supplier responses with this status."}
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
+          <Pager total={filteredQuotes.length} view={quoteView} onPage={setQuotePage} />
         </section>
       </main>
 
       {requestModalOpen && (
         <StoreOwnerProcurementRequestPopup
+          storeId={storeId}
           onClose={() => setRequestModalOpen(false)}
           onSave={submitRequest}
         />
@@ -542,121 +572,63 @@ const StoreOwnerProcument = () => {
           className="procurement-request-detail-modal"
         >
           <div className="procurement-modal-heading">
-            <h2 id="request-details-title">
-              {requestDetails.products ? `Request list ${requestDetails.id}` : `Request ${typeof requestDetails.id === "number" ? `#${requestDetails.id}` : requestDetails.id}`}
-            </h2>
+            <h2 id="request-details-title">Request #{requestDetails.id}</h2>
             <button type="button" className="procurement-close" aria-label="Close" onClick={() => setRequestDetails(null)}>×</button>
           </div>
           <p className="procurement-modal-description">
-            {requestDetails.products
-              ? `${requestDetails.products.length} products · Closes ${requestDetails.closes}`
-              : `${requestDetails.product} · ${requestDetails.quantity} ${requestDetails.unit ?? "units"} · Closes ${requestDetails.closes}`}
+            Product details and supplier responses for this request.
           </p>
           <div className="procurement-request-summary">
+            <div><span>Closes</span><strong>{closesWithYear(requestDetails.closes)}</strong></div>
             <div>
               <span>Status</span>
-              <span className={`procurement-status ${requestDetailStatus.toLowerCase().replace(/\s+/g, "-")}`}>
-                {requestDetailStatus}
+              <span className={statusClass(requestStageLabel(requestDetails))}>
+                {requestStageLabel(requestDetails)}
               </span>
             </div>
-            <div><span>Supplier responses</span><strong>{requestDetails.supplierResponses ?? 0}</strong></div>
           </div>
           <div className="procurement-table-scroll">
             <table className="procurement-table procurement-request-items-table">
               <thead>
                 <tr>
                   <th scope="col">Product</th>
-                  <th scope="col">Category</th>
                   <th scope="col">Quantity</th>
                   <th scope="col">Responses</th>
-                  <th scope="col">Status</th>
                 </tr>
               </thead>
               <tbody>
-                {requestDetailItems.map((item) => (
-                  <tr key={item.product}>
-                    <td>{item.product}</td>
-                    <td>{item.category}</td>
-                    <td>{item.quantity}</td>
-                    <td>{item.responses || ""}</td>
-                    <td>
-                      <span className={`procurement-status ${item.status.toLowerCase().replace(/\s+/g, "-")}`}>
-                        {item.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                <tr>
+                  <td>{requestDetails.product}{unitTag(requestDetails.unit)}</td>
+                  <td>{requestDetails.quantity} {requestDetails.unit || "unit"}</td>
+                  <td>{requestResponses(requestDetails.id)}</td>
+                </tr>
               </tbody>
             </table>
           </div>
-          {requestDetails.note && <p className="procurement-modal-note">{requestDetails.note}</p>}
-          <button type="button" className="so-btn so-btn-primary procurement-request-close" onClick={() => setRequestDetails(null)}>
+          {detailQuotes.length > 0 ? (
+            <div className="procurement-modal-actions">
+              {detailQuotes.map((quote) => (
+                <button
+                  type="button"
+                  className="so-btn so-btn-primary"
+                  key={quote.id}
+                  onClick={() => {
+                    setRequestDetails(null);
+                    openQuote(quote);
+                  }}
+                >
+                  View {quote.supplier} quote
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="procurement-modal-note">No new supplier quotes are available for this request yet.</p>
+          )}
+          <button type="button" className="so-btn so-btn-outline procurement-request-close" onClick={() => setRequestDetails(null)}>
             Close
           </button>
         </ProcurementModal>
       )}
-
-      {quoteDetails && quoteDetailsRequest && (() => {
-        const quoteUnit = quoteDetails.unit ?? quoteDetailsRequest.unit ?? "unit";
-        const quotedQuantity = quoteDetails.products
-          ? quoteDetails.quantityLabel ?? `${quoteDetails.products.length} products`
-          : `${quoteDetails.quantityLabel ?? quoteDetails.quantity ?? quoteDetailsRequest.quantity} ${quoteUnit}`;
-        const requestedQuantity = quoteDetailsRequest.quantityLabel
-          ?? `${quoteDetailsRequest.quantity} ${quoteDetailsRequest.unit ?? "unit"}`;
-        const minimumOrder = quoteDetails.minimumOrderLabel
-          ?? (quoteDetails.products
-            ? `${quoteDetails.products.length} products`
-            : `${quoteDetails.minimumOrder ?? 1} ${quoteUnit}`);
-        const canAcceptQuote = quoteDetails.status === "Submitted"
-          && !["Cancelled", "Closed", "Ordered", "Supplier confirmed"].includes(quoteDetailsRequest.status);
-        const quotationPrice = `R${Number(quoteDetails.unitPrice).toLocaleString("en-ZA", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`;
-
-        return (
-          <ProcurementModal
-            labelledBy="quotation-preview-title"
-            onClose={() => setQuoteDetails(null)}
-            className="procurement-quote-summary-modal"
-            backdropClassName="procurement-quote-summary-backdrop"
-          >
-            <div className="procurement-modal-heading">
-              <h2 id="quotation-preview-title">Quotation from {quoteDetails.supplier}</h2>
-              <button type="button" className="procurement-close" aria-label="Close" onClick={() => setQuoteDetails(null)}>×</button>
-            </div>
-            <dl className="procurement-quotation-grid">
-              <div>
-                <dt>Product</dt>
-                <dd>{quoteDetails.products ? quoteDetails.products.join(", ") : quoteDetails.product}</dd>
-              </div>
-              <div><dt>Requested</dt><dd>{requestedQuantity}</dd></div>
-              <div><dt>Quoted quantity</dt><dd>{quotedQuantity}</dd></div>
-              <div>
-                <dt>Your price</dt>
-                <dd>{quoteDetails.products ? `${quotationPrice} total` : `${quotationPrice} / ${quoteUnit}`}</dd>
-              </div>
-              <div><dt>Minimum order</dt><dd>{minimumOrder}</dd></div>
-              <div><dt>Delivery date</dt><dd>{quoteDetails.deliveryDate}</dd></div>
-              <div><dt>Collection depot</dt><dd>{quoteDetails.depot ?? "Not specified"}</dd></div>
-              <div><dt>Ready for collection</dt><dd>{quoteDetails.collectionDate ?? quoteDetails.deliveryDate}</dd></div>
-            </dl>
-            <p className="procurement-quotation-status">
-              {canAcceptQuote
-                ? "This quotation is available for acceptance."
-                : "This quotation can no longer be accepted."}
-            </p>
-            {canAcceptQuote && (
-              <button type="button" className="so-btn so-btn-primary procurement-quotation-continue" onClick={continueToOrder}>
-                Continue to order
-              </button>
-            )}
-            <button type="button" className="so-btn so-btn-outline procurement-quotation-close" onClick={() => setQuoteDetails(null)}>
-              Close
-            </button>
-          </ProcurementModal>
-        );
-      })()}
 
       {selectedQuote && selectedRequest && (
         <ProcurementModal labelledBy="quote-received-title" onClose={() => setSelectedQuote(null)} className="procurement-quote-modal">
@@ -665,38 +637,104 @@ const StoreOwnerProcument = () => {
             <button type="button" className="procurement-close" aria-label="Close" onClick={() => setSelectedQuote(null)}>×</button>
           </div>
           <p className="procurement-modal-description">
-            {selectedQuote.supplier} quoted for the group order of {selectedQuote.product}. Check the details, then confirm your order.
+            {selectedQuote.supplier} quoted for the group order of {selectedQuote.product}.
+            {selectedQuote.status === "New" ? " Check the details, then confirm your order." : ""}
           </p>
           <dl className="procurement-quote-details">
             <div><dt>Supplier</dt><dd>{selectedQuote.supplier}</dd></div>
-            <div><dt>Product</dt><dd>{selectedQuote.product}</dd></div>
-            <div><dt>Your units</dt><dd>{selectedQuote.quantityLabel ?? selectedRequest.quantity}</dd></div>
-            <div><dt>{selectedQuote.products ? "Total for list" : "Price per unit"}</dt><dd>{formatRand(selectedQuote.unitPrice)}</dd></div>
+            <div><dt>Product</dt><dd>{selectedQuote.product}{selectedQuote.unit ? ` · ${selectedQuote.unit}` : ""}</dd></div>
+            <div><dt>Your units</dt><dd>{selectedRequest.quantity}</dd></div>
+            <div><dt>Price per unit</dt><dd>{formatRand(selectedQuote.unitPrice)}</dd></div>
             <div><dt>Your total</dt><dd>{formatRand(quoteTotal)}</dd></div>
+            {selectedQuote.status !== "New" && (
+              <div>
+                <dt>Order status</dt>
+                <dd>
+                  <span className={statusClass(quoteLabel(selectedQuote.status))}>
+                    {quoteLabel(selectedQuote.status)}
+                  </span>
+                </dd>
+              </div>
+            )}
           </dl>
-          <fieldset className="procurement-delivery-options">
-            <legend>How do you want to get your order?</legend>
-            <label className={deliveryMethod === "delivery" ? "selected" : ""}>
-              <input type="radio" name="delivery-method" value="delivery" checked={deliveryMethod === "delivery"} onChange={() => setDeliveryMethod("delivery")} />
-              <span><strong>Delivery to my store</strong><small>Mseleku Tuckshop, Pietermaritzburg, Msunduzi. Delivery by {selectedQuote.deliveryDate}.</small></span>
-            </label>
-            <label className={deliveryMethod === "collection" ? "selected" : ""}>
-              <input type="radio" name="delivery-method" value="collection" checked={deliveryMethod === "collection"} onChange={() => setDeliveryMethod("collection")} />
-              <span><strong>I will collect it</strong><small>{selectedQuote.depot}. Ready from {selectedQuote.collectionDate}.</small></span>
-            </label>
-          </fieldset>
-          <label className="procurement-confirm-checkbox">
-            <input type="checkbox" checked={confirmationChecked} onChange={(event) => setConfirmationChecked(event.target.checked)} />
-            <span>
-              {selectedQuote.products
-                ? `I confirm I want to order this itemized list for ${formatRand(quoteTotal)} in total.`
-                : `I confirm I want to order ${selectedRequest.quantity} units at ${formatRand(selectedQuote.unitPrice)} each (${formatRand(quoteTotal)} in total).`}
-            </span>
-          </label>
-          <div className="procurement-modal-actions">
-            <button type="button" className="so-btn so-btn-primary" disabled={!confirmationChecked} onClick={confirmOrder}>Confirm order</button>
-            <button type="button" className="so-btn so-btn-outline" onClick={declineQuote}>Decline</button>
-          </div>
+
+          {selectedQuote.status === "New" ? (
+            <>
+              <fieldset className="procurement-delivery-options">
+                <legend>How do you want to get your order?</legend>
+                <label className={deliveryMethod === "Delivery" ? "selected" : ""}>
+                  <input
+                    type="radio"
+                    name="delivery-method"
+                    value="Delivery"
+                    checked={deliveryMethod === "Delivery"}
+                    onChange={() => {
+                      setDeliveryMethod("Delivery");
+                      setConfirmErrors((current) => ({ ...current, fulfillmentMethod: undefined }));
+                    }}
+                  />
+                  <span>
+                    <strong>Delivery to my store</strong>
+                    <small>Delivery by {selectedQuote.deliveryDate}.</small>
+                  </span>
+                </label>
+                <label className={deliveryMethod === "Collection" ? "selected" : ""}>
+                  <input
+                    type="radio"
+                    name="delivery-method"
+                    value="Collection"
+                    checked={deliveryMethod === "Collection"}
+                    disabled={!selectedQuote.collectionAvailable}
+                    onChange={() => {
+                      setDeliveryMethod("Collection");
+                      setConfirmErrors((current) => ({ ...current, fulfillmentMethod: undefined }));
+                    }}
+                  />
+                  <span>
+                    <strong>I will collect it</strong>
+                    <small>
+                      {selectedQuote.collectionAvailable
+                        ? `${selectedQuote.collectionDepot}${selectedQuote.collectionDate ? `. Ready from ${selectedQuote.collectionDate}` : ""}.`
+                        : "This supplier does not offer collection."}
+                    </small>
+                  </span>
+                </label>
+              </fieldset>
+              {confirmErrors.fulfillmentMethod && (
+                <span role="alert" style={errorStyle}>{confirmErrors.fulfillmentMethod}</span>
+              )}
+
+              <label className="procurement-confirm-checkbox">
+                <input
+                  type="checkbox"
+                  checked={confirmationChecked}
+                  aria-invalid={Boolean(confirmErrors.confirmed)}
+                  onChange={(event) => {
+                    setConfirmationChecked(event.target.checked);
+                    setConfirmErrors((current) => ({ ...current, confirmed: undefined }));
+                  }}
+                />
+                <span>I confirm I want to order {selectedRequest.quantity} units at {formatRand(selectedQuote.unitPrice)} each ({formatRand(quoteTotal)} in total).</span>
+              </label>
+              {confirmErrors.confirmed && (
+                <span role="alert" style={errorStyle}>{confirmErrors.confirmed}</span>
+              )}
+              {confirmErrors.general && (
+                <span role="alert" style={errorStyle}>{confirmErrors.general}</span>
+              )}
+
+              <div className="procurement-modal-actions">
+                <button type="button" className="so-btn so-btn-primary" disabled={saving} onClick={confirmOrder}>
+                  {saving ? "Confirming..." : "Confirm order"}
+                </button>
+                <button type="button" className="so-btn so-btn-outline" onClick={declineQuote}>Decline</button>
+              </div>
+            </>
+          ) : (
+            <div className="procurement-modal-actions">
+              <button type="button" className="so-btn so-btn-outline" onClick={() => setSelectedQuote(null)}>Close</button>
+            </div>
+          )}
         </ProcurementModal>
       )}
 
@@ -707,12 +745,11 @@ const StoreOwnerProcument = () => {
             <button type="button" className="procurement-close" aria-label="Close" onClick={() => setConfirmedQuote(null)}>×</button>
           </div>
           <p className="procurement-modal-description">
-            {confirmedQuote.quote.products
-              ? `You confirmed the itemized request list from ${confirmedQuote.quote.supplier} for ${formatRand(confirmedQuote.quote.unitPrice)}.`
-              : `You confirmed ${confirmedQuote.request.quantity} units from ${confirmedQuote.quote.supplier} for ${formatRand(confirmedQuote.request.quantity * confirmedQuote.quote.unitPrice)}.`}
+            You confirmed {confirmedQuote.request.quantity} units from {confirmedQuote.quote.supplier} for {formatRand(confirmedQuote.request.quantity * confirmedQuote.quote.unitPrice)}
           </p>
           <p className="procurement-modal-note">
-            {confirmedQuote.quote.supplier} can now see your store name and{deliveryMethod === "delivery" ? " address." : " collection choice."}
+            {confirmedQuote.quote.supplier} can now see your contact details and your
+            {confirmedQuote.method === "Delivery" ? " delivery choice." : " collection choice."}
           </p>
           <button type="button" className="so-btn so-btn-primary procurement-success-button" onClick={() => setConfirmedQuote(null)}>
             Back to procurement

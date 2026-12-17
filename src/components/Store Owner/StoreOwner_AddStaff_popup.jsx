@@ -1,12 +1,11 @@
 // src/components/Store Owner/StoreOwner_AddStaff_popup.jsx
-// "Add staff member" popup — also used to edit an existing staff member
 import { useState } from "react";
 import { PopupShell } from "./StoreOwner_StockIn_popup";
 import { useConfirmation, useConfirmedClose } from "../common/ConfirmationContext";
 import "../../Style/Store Owner/StoreOwner_StockIn_popup.css";
 import "../../Style/Store Owner/StoreOwner_AddStaff_popup.css";
 
-const STAFF_ROLES =["Cashier", "Stock clerk", "Manager"];
+const STAFF_ROLES = ["Cashier", "Stock clerk", "Manager"];
 const GENDERS = [
   { value: "male", label: "Male" },
   { value: "female", label: "Female" },
@@ -16,13 +15,14 @@ const CODE_LENGTH = 6;
 
 const digitsOnly = (value) => value.replace(/\D/g, "");
 
-/**
- * stores:        [{ id, name }]
- * defaultStoreId the store selected in the header
- * staffMember:   pass an existing staff member to edit them (optional)
- * isMobileTaken: (mobileDigits, staffId) => true if another staff member uses it
- * onSave:        called with the staff member's details
- */
+// Helper for 6-digit code validation
+const isSequentialOrRepeating = (code) => {
+  if (/^(\d)\1{5}$/.test(code)) return true; // 111111
+  if ("0123456789".includes(code)) return true; // 012345, 123456
+  if ("9876543210".includes(code)) return true; // 987654, 876543
+  return false;
+};
+
 const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobileTaken, onSave, onClose }) => {
   const isEdit = Boolean(staffMember);
   const confirm = useConfirmation();
@@ -42,55 +42,107 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     hasDisability: staffMember?.hasDisability ?? false,
     disabilityType: staffMember?.disabilityType ?? "",
     role: staffMember?.role ?? STAFF_ROLES[0],
-    storeId: staffMember?.storeId ?? defaultStoreId ?? stores[0]?.id ?? "",
+    // REMOVED stores[0]?.id so it forces the user to select a store
+    storeId: staffMember?.storeId ?? defaultStoreId ?? "",
     code: "",
     confirmCode: "",
   }));
-  const [error, setError] = useState("");
+
+  // State for validation errors
+  const [validationErrors, setValidationErrors] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const update = (field) => (e) => {
     const value = field === "code" || field === "confirmCode"
       ? digitsOnly(e.target.value).slice(0, CODE_LENGTH)
       : e.target.value;
     setForm((current) => ({ ...current, [field]: value }));
-    setError("");
+
+    // Clear the specific error as the user types
+    if (validationErrors[field]) {
+      setValidationErrors((prev) => ({ ...prev, [field]: "" }));
+    }
   };
 
   const setDisability = (hasDisability) => {
     setForm((current) => ({ ...current, hasDisability }));
-    setError("");
+    if (validationErrors.disabilityType) {
+      setValidationErrors((prev) => ({ ...prev, disabilityType: "" }));
+    }
   };
 
   const validate = () => {
-    if (!form.name.trim()) return "Enter the staff member's name.";
-    if (!form.surname.trim()) return "Enter the staff member's surname.";
-    if (!isEdit && !form.email.trim()) return "Enter the staff member's email address.";
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      return "Enter a valid email address.";
+    const errors = {};
+
+    if (!form.name.trim()) {
+      errors.name = "Please enter a name";
     }
+
+    if (!form.surname.trim()) {
+      errors.surname = "Please enter a surname";
+    }
+
+    if (!form.email.trim() && !isEdit) {
+      errors.email = "Please enter an email";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      if (form.email.trim()) {
+        errors.email = "Enter a valid email address.";
+      }
+    }
+
     const mobile = digitsOnly(form.mobile);
-    if (!/^0\d{9}$/.test(mobile)) return "Enter a valid 10-digit mobile number, e.g. 082 000 0000.";
-    if (isMobileTaken?.(mobile, staffMember?.id)) return "Another staff member already uses this mobile number.";
-    if (!form.gender) return "Select a gender.";
-    if (form.hasDisability && !form.disabilityType.trim()) return "Enter the type of disability.";
+    if (!mobile) {
+      errors.mobile = "Please enter a mobile number";
+    } else if (!/^(?:\+27|0)[6-8][0-9]{8}$/.test(mobile)) {
+      errors.mobile = "Please enter a valid South African phone number (e.g., 0821234567 or +27821234567)";
+    } else if (isMobileTaken?.(mobile, staffMember?.id)) {
+      errors.mobile = "Another staff member already uses this mobile number.";
+    }
+
+    if (!form.gender) {
+      errors.gender = "Enter a gender";
+    }
+
+    if (form.hasDisability && !form.disabilityType.trim()) {
+      errors.disabilityType = "Enter type of disability";
+    }
+
+    // NEW: Validate that a store is selected
+    if (!form.storeId) {
+      errors.storeId = "Select a store";
+    }
 
     // When editing, the user code only changes if a new one is entered
     const codeRequired = !isEdit || form.code || form.confirmCode;
     if (codeRequired) {
-      if (form.code.length !== CODE_LENGTH) return "The user code must be exactly 6 digits.";
-      if (form.code !== form.confirmCode) return "The user codes do not match.";
+      if (form.code.length !== CODE_LENGTH) {
+        errors.code = "The user code must be exactly 6 digits.";
+      } else if (isSequentialOrRepeating(form.code)) {
+        errors.code = "Can not proceed ascending/descending order or (e.g. 6 same number (111111)";
+      }
+
+      if (!form.confirmCode) {
+        errors.confirmCode = "Please confirm a user code";
+      } else if (form.code !== form.confirmCode) {
+        errors.confirmCode = "The user codes do not match.";
+      }
     }
-    return "";
+
+    return errors;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const problem = validate();
-    if (problem) {
-      setError(problem);
+
+    const errors = validate();
+    if (Object.keys(errors).length > 0) {
+      setValidationErrors(errors);
       return;
     }
 
+    setValidationErrors({});
+
+    // CHANGED: confirm before hitting the API (from origin/kgotso).
     const confirmed = await confirm({
       variant: "primary",
       title: isEdit ? "Save staff changes?" : "Create staff account?",
@@ -101,35 +153,67 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
     });
     if (!confirmed) return;
 
-    // TODO: save with the API. Never keep the user code in the browser —
-    // send it to the server, which stores it securely (hashed).
-    onSave({
-      ...(staffMember ?? {}),
-      name: form.name.trim(),
-      surname: form.surname.trim(),
-      email: form.email.trim(),
-      mobile: digitsOnly(form.mobile),
-      gender: form.gender,
-      hasDisability: form.hasDisability,
-      disabilityType: form.hasDisability ? form.disabilityType.trim() : "",
-      role: form.role,
-      storeId: form.storeId,
-    });
-    onClose();
+    setIsSubmitting(true);
+
+    try {
+      // Wait for the parent component to finish the API call.
+      // NOTE: the user code is sent to the server, which stores it securely
+      // (hashed). It is never persisted in the browser.
+      await onSave({
+        ...(staffMember ?? {}),
+        name: form.name.trim(),
+        surname: form.surname.trim(),
+        email: form.email.trim(),
+        mobile: digitsOnly(form.mobile),
+        gender: form.gender,
+        hasDisability: form.hasDisability,
+        disabilityType: form.hasDisability ? form.disabilityType.trim() : "",
+        role: form.role,
+        storeId: form.storeId,
+        code: form.code,
+      });
+
+      onClose(); // Close the modal only if the API call was successful
+    } catch (err) {
+      // Catch backend errors and place them under the correct field
+      if (err.field === "email") {
+        setValidationErrors({ email: err.message });
+      } else if (err.field === "mobile") {
+        setValidationErrors({ mobile: err.message });
+      } else if (err.field === "code") {
+        setValidationErrors({ code: err.message });
+      } else if (err.field === "storeId") {
+        setValidationErrors({ storeId: err.message });
+      } else {
+        setValidationErrors({ general: err.message });
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <PopupShell title={isEdit ? "Edit staff member" : "Add staff member"} onClose={requestClose}>
       <form onSubmit={handleSubmit} noValidate>
+
+        {/* General Error Banner */}
+        {validationErrors.general && (
+          <div style={{ color: 'red', backgroundColor: '#ffebee', padding: '10px', borderRadius: '5px', marginBottom: '15px', fontSize: '14px' }}>
+            {validationErrors.general}
+          </div>
+        )}
+
         {/* Name & Surname */}
         <div className="sp-row">
           <div className="sp-field">
             <label htmlFor="staff-name">Name</label>
             <input id="staff-name" type="text" className="sp-input" value={form.name} onChange={update("name")} autoComplete="off" autoFocus />
+            {validationErrors.name && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.name}</span>}
           </div>
           <div className="sp-field">
             <label htmlFor="staff-surname">Surname</label>
             <input id="staff-surname" type="text" className="sp-input" value={form.surname} onChange={update("surname")} autoComplete="off" />
+            {validationErrors.surname && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.surname}</span>}
           </div>
         </div>
 
@@ -145,6 +229,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
             autoComplete="email"
             required={!isEdit}
           />
+          {validationErrors.email && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.email}</span>}
         </div>
 
         {/* Mobile */}
@@ -160,6 +245,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
             onChange={update("mobile")}
             autoComplete="off"
           />
+          {validationErrors.mobile && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.mobile}</span>}
         </div>
 
         {/* Gender & Disability */}
@@ -177,6 +263,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
                 <option key={g.value} value={g.value}>{g.label}</option>
               ))}
             </select>
+            {validationErrors.gender && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.gender}</span>}
           </div>
           <fieldset className="sp-field as-fieldset">
             <legend>Disability</legend>
@@ -197,6 +284,7 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
           <div className="sp-field">
             <label htmlFor="staff-disability-type">What type of disability?</label>
             <input id="staff-disability-type" type="text" className="sp-input" value={form.disabilityType} onChange={update("disabilityType")} />
+            {validationErrors.disabilityType && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.disabilityType}</span>}
           </div>
         )}
 
@@ -213,10 +301,13 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
           <div className="sp-field">
             <label htmlFor="staff-store">Store</label>
             <select id="staff-store" className="sp-input sp-select" value={form.storeId} onChange={update("storeId")}>
+              {/* ADDED A DISABLED PLACEHOLDER OPTION */}
+              <option value="" disabled>Select a store</option>
               {stores.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
+            {validationErrors.storeId && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.storeId}</span>}
           </div>
         </div>
 
@@ -233,7 +324,9 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
             onChange={update("code")}
             autoComplete="new-password"
           />
+          {validationErrors.code && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.code}</span>}
         </div>
+
         <div className="sp-field">
           <label htmlFor="staff-confirm-code">Confirm user code</label>
           <input
@@ -246,15 +339,16 @@ const StoreOwner_AddStaff_popup = ({ stores, defaultStoreId, staffMember, isMobi
             onChange={update("confirmCode")}
             autoComplete="new-password"
           />
+          {validationErrors.confirmCode && <span className="field-error" style={{ color: 'red', fontSize: '12px', marginTop: '5px', display: 'block' }}>{validationErrors.confirmCode}</span>}
         </div>
 
-        {error && <p className="sp-error" role="alert">{error}</p>}
-
         <div className="sp-actions">
-          <button type="submit" className="sp-btn sp-btn-primary">
-            {isEdit ? "Save changes" : "Create account"}
+          <button type="submit" className="sp-btn sp-btn-primary" disabled={isSubmitting}>
+            {isSubmitting ? "Saving..." : isEdit ? "Save changes" : "Create account"}
           </button>
-          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose}>Cancel</button>
+          <button type="button" className="sp-btn sp-btn-outline" onClick={requestClose} disabled={isSubmitting}>
+            Cancel
+          </button>
         </div>
       </form>
     </PopupShell>

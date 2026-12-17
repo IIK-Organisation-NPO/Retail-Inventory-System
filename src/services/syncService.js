@@ -1,4 +1,4 @@
-import { getAllRecords, deleteRecord } from './offlineDB';
+import { getAllRecords, saveRecord, deleteRecord } from './offlineDB';
 
 // Update this if your backend runs on a different port or URL
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
@@ -13,50 +13,52 @@ export const syncOfflineData = async () => {
     return;
   }
 
-  // 2. Prevent double-syncing
+  // 2. Nothing can be sent until someone is logged in
+  if (!localStorage.getItem('token')) return;
+
+  // 3. Prevent double-syncing
   if (isSyncing) return;
   isSyncing = true;
 
   try {
-    // Get the auth token (Adjust this based on how your app stores tokens)
-    const token = localStorage.getItem('token'); 
-    
-    // 3. Get all items in the sync queue
+    // 4. Get all items in the sync queue
     const queue = await getAllRecords('SyncQueue');
     const pendingItems = queue.filter(item => item.status === 'PENDING');
 
-    if (pendingItems.length === 0) {
-      console.log("✅ Nothing to sync. Queue is empty.");
-      isSyncing = false;
-      return;
-    }
+    if (pendingItems.length === 0) return;
 
     console.log(`🔄 Found ${pendingItems.length} pending records. Syncing to MySQL...`);
 
-    // 4. Send items to the backend one by one
+    // 5. Send items to the backend one by one
     for (const item of pendingItems) {
       try {
         const response = await fetch(`${API_BASE_URL}/sync`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` // Send token so backend knows who is syncing
+            'Authorization': `Bearer ${localStorage.getItem('token')}` // so the backend knows who is syncing
           },
           body: JSON.stringify(item) // Contains action, clientRequestID, and data
         });
 
         if (response.ok) {
-          // SUCCESS: Backend saved it to MySQL. Delete it from the offline queue.
+          // SUCCESS: saved to MySQL, so delete it from the offline queue
           await deleteRecord('SyncQueue', item.QueueID);
           console.log(`✅ Successfully synced record: ${item.clientRequestID}`);
-        } else {
-          // FAILED: Backend rejected it (e.g., validation error)
-          console.error(`❌ Server rejected record: ${item.clientRequestID}`, await response.text());
-          
-          // Optional: Mark it as FAILED so it doesn't block the queue, or keep it PENDING to retry later
-          // item.status = 'FAILED'; 
-          // await saveRecord('SyncQueue', item); 
+          continue;
         }
+
+        const message = await response.text();
+        console.error(`❌ Server rejected record: ${item.clientRequestID}`, message);
+
+        // Login expired or server problem: stop and try again later
+        if (response.status === 401 || response.status >= 500) break;
+
+        // Not allowed or route missing: keep it PENDING and try again later
+        if (response.status === 403 || response.status === 404) continue;
+
+        // Bad data: mark it FAILED so it is not sent over and over
+        await saveRecord('SyncQueue', { ...item, status: 'FAILED', error: message });
       } catch (error) {
         // NETWORK FAILURE during the fetch (internet dropped again)
         console.error("❌ Network error during sync:", error);
@@ -70,8 +72,9 @@ export const syncOfflineData = async () => {
   }
 };
 
-// Automatically trigger sync when internet connection is restored
-window.addEventListener('online', () => {
-  console.log("🌐 Internet restored! Triggering automatic sync...");
-  syncOfflineData();
-});
+// Call this once when the app starts (main.jsx does this)
+export const startAutoSync = () => {
+  window.addEventListener('online', syncOfflineData); // internet came back
+  setInterval(syncOfflineData, 60000);                // retry every minute
+  syncOfflineData();                                  // and try right now
+};

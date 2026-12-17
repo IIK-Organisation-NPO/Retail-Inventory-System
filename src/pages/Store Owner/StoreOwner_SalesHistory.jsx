@@ -1,123 +1,260 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+// src/pages/Store Owner/StoreOwner_SalesHistory.jsx
+import { useMemo, useState, useEffect, useCallback } from "react";
+import { useNavigate, Navigate } from "react-router-dom";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
+import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
-import { STORES, readSavedStoreId } from "../../data/stores";
-import SaleReceiptPopup from "../../components/SaleReceiptPopup";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
 import "../../Style/Staff/Staff_Sidebar.css";
 
-const TRANSACTIONS = [
-  { id: "SAL-016", date: "13 Nov 2026", time: "16:42", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 67.63 },
-  { id: "SAL-013", date: "13 Nov 2026", time: "15:10", staffId: "BS-002", storeId: "ST-001", payment: "Card", total: 64.03 },
-  { id: "SAL-009", date: "13 Nov 2026", time: "13:55", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 64.35 },
-  { id: "SAL-008", date: "13 Nov 2026", time: "11:20", staffId: "BS-002", storeId: "ST-001", payment: "Card", total: 60.00 },
-  { id: "SAL-005", date: "13 Nov 2026", time: "09:05", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 41.10 },
-  { id: "SAL-001", date: "13 Nov 2026", time: "09:05", staffId: "LN-001", storeId: "ST-001", payment: "Cash", total: 41.10 },
-];
-
-for (let index = 17; index <= 47; index += 1) {
-  TRANSACTIONS.push({
-    id: `SAL-${String(index).padStart(3, "0")}`,
-    date: "13 Nov 2026",
-    time: `${String(8 + (index % 8)).padStart(2, "0")}:${index % 2 === 0 ? "30" : "15"}`,
-    staffId: index % 2 === 0 ? "BS-002" : "LN-001",
-    storeId: "ST-001",
-    payment: index % 3 === 0 ? "Card" : "Cash",
-    total: 47.88,
-  });
-}
-
-TRANSACTIONS.find((sale) => sale.id === "SAL-017").total = 47.89;
-
-const MOCK_TODAY = "2026-11-13";
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const saleDateISO = (date) => {
-  const [day, month, year] = date.split(" ");
-  const monthNumber = MONTHS.indexOf(month) + 1;
-  return `${year}-${String(monthNumber).padStart(2, "0")}-${day.padStart(2, "0")}`;
+const todayISO = () => {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
 const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const navigate = useNavigate();
   const isStaff = variant === "staff";
+
+  // The active store is checked against the user's real stores before anything loads
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+  const token = localStorage.getItem("token");
+  const userName =
+    localStorage.getItem("userName") || (isStaff ? "Staff Member" : "Store Owner");
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+
+  const [sales, setSales] = useState([]);
+  const [loading, setLoading] = useState(hasToken);
+  const [globalError, setGlobalError] = useState("");
   const [saleQuery, setSaleQuery] = useState("");
   const [staffQuery, setStaffQuery] = useState("");
-  const [storeFilter, setStoreFilter] = useState("all");
   const [period, setPeriod] = useState(() => ({
     type: "today",
-    ...getPresetRange("today", MOCK_TODAY),
+    ...getPresetRange("today", todayISO()),
   }));
   const [showPeriodPopup, setShowPeriodPopup] = useState(false);
   const [methodFilter, setMethodFilter] = useState("All methods");
   const [selectedSale, setSelectedSale] = useState(null);
-  const [selectedStore, setSelectedStore] = useState(() => {
-    const savedStoreId = readSavedStoreId(STORES);
-    return STORES.find((store) => String(store.id) === savedStoreId) || STORES[0];
-  });
 
-  const transactions = useMemo(
-    () =>
-      TRANSACTIONS.filter((sale) => {
-        const matchesSale = sale.id.toLowerCase().includes(saleQuery.trim().toLowerCase());
-        const matchesStaff = sale.staffId.toLowerCase().includes(staffQuery.trim().toLowerCase());
-        const matchesStore = storeFilter === "all" || sale.storeId === storeFilter;
-        const saleDate = saleDateISO(sale.date);
-        const matchesPeriod = saleDate >= period.from && saleDate <= period.to;
-        const matchesMethod =
-          methodFilter === "All methods" || sale.payment === methodFilter;
-        const isVisibleToStaff = !isStaff || sale.staffId === "LN-001";
-        return matchesSale && matchesStaff && matchesStore && matchesPeriod && matchesMethod && isVisibleToStaff;
-      }),
-    [saleQuery, staffQuery, storeFilter, period, methodFilter, isStaff]
+  const [storeName, setStoreName] = useState(
+    () => localStorage.getItem("activeStoreName") || localStorage.getItem("storeName") || ""
   );
+
+  // Plain URL — the backend now sends Cache-Control: no-store for the logo,
+  // so the browser always re-fetches the current image. No timestamp needed,
+  // which keeps this value pure and stable across renders.
+  const storeLogoUrl = useMemo(
+    () => (storeId ? `http://localhost:5000/api/stores/${storeId}/logo` : ""),
+    [storeId]
+  );
+
+  // --- 1. LOAD REAL SALES FROM DB ---
+  const fetchSales = useCallback(async () => {
+    if (!storeId) return;
+    try {
+      const res = await fetch(
+        `http://localhost:5000/api/sales/history?storeId=${storeId}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to load sales");
+
+      setSales(
+        data.map((s) => {
+          const items = (s.items || []).map((it) => ({
+            productId: it.productId,
+            product: it.name,
+            qty: it.quantity,
+            price: Number(it.price ?? it.UnitPrice ?? 0),
+          }));
+
+          const total = Number(s.total) || 0;
+          const amountPaid = Number(s.amountPaid ?? s.AmountPaid ?? total);
+          const payment = String(s.payment || "Cash");
+
+          let cashPaid = 0;
+          let cardPaid = 0;
+          if (payment === "Card") {
+            cardPaid = total;
+          } else if (payment === "Cash + Card") {
+            const cashAmount = Number(s.cashAmount ?? s.CashAmount ?? 0);
+            const cardAmount = Number(s.cardAmount ?? s.CardAmount ?? 0);
+            if (cashAmount || cardAmount) {
+              cashPaid = cashAmount;
+              cardPaid = cardAmount;
+            } else {
+              cashPaid = total;
+            }
+          } else {
+            cashPaid = total;
+          }
+
+          return {
+            id: String(s.id),
+            date: s.date,
+            time: s.time,
+            payment,
+            total,
+            amountPaid,
+            cashPaid,
+            cardPaid,
+            cashReceived: cashPaid,
+            change: payment === "Cash" ? Math.max(amountPaid - total, 0) : 0,
+            cashier: s.cashier || "",
+            items,
+            itemsText: s.itemsText || "",
+          };
+        })
+      );
+      setGlobalError("");
+    } catch (err) {
+      console.error("Load sales error:", err);
+      setGlobalError(err.message || "Failed to load sales.");
+    }
+  }, [storeId, token]);
+
+  // --- 2. LOAD REAL STORE NAME (from the dashboard endpoint) ---
+  const fetchStoreInfo = useCallback(async () => {
+    if (!storeId) return;
+    try {
+      const res = await fetch(
+        `http://localhost:5000/api/owner/dashboard?storeId=${storeId}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+
+      const realName =
+        data?.dashboardData?.storeName || data?.profile?.storeName || "";
+      if (realName) {
+        setStoreName(realName);
+        localStorage.setItem("activeStoreName", realName);
+      }
+    } catch {
+      // Non-fatal: fall back to whatever was saved in localStorage.
+    }
+  }, [storeId, token]);
+
+  // Waits for a verified store ID. State is only set after the data arrives.
+  useEffect(() => {
+    if (!hasToken || storeLoading || !storeId) return undefined;
+
+    let cancelled = false;
+
+    (async () => {
+      await Promise.all([fetchSales(), fetchStoreInfo()]);
+      if (!cancelled) setLoading(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, storeLoading, storeId, fetchSales, fetchStoreInfo]);
+
+  // --- 3. FILTERS ---
+  const transactions = useMemo(() => {
+    const q = saleQuery.trim().toLowerCase();
+    const staffQ = staffQuery.trim().toLowerCase();
+    return sales.filter((sale) => {
+      const matchesSale = !q || sale.id.toLowerCase().includes(q);
+      const matchesStaff = !staffQ || sale.cashier.toLowerCase().includes(staffQ);
+      const matchesPeriod = sale.date >= period.from && sale.date <= period.to;
+      const matchesMethod =
+        methodFilter === "All methods" || sale.payment === methodFilter;
+      const visibleToStaff = !isStaff || sale.cashier === userName;
+      return matchesSale && matchesStaff && matchesPeriod && matchesMethod && visibleToStaff;
+    });
+  }, [sales, saleQuery, staffQuery, period, methodFilter, isStaff, userName]);
 
   const totalSales = transactions.reduce((sum, sale) => sum + sale.total, 0);
   const averageSale = transactions.length ? totalSales / transactions.length : 0;
 
+  // --- 4. EXPORT ---
   const handleExport = () => {
-    const header = ["Date", "Time", "Sale ID", "Staff ID", "Store ID", "Payment", "Total"];
+    const header = ["Date", "Time", "Sale ID", "Cashier", "Payment", "Items", "Total"];
     const rows = transactions.map((sale) => [
       sale.date,
       sale.time,
       sale.id,
-      sale.staffId,
-      sale.storeId,
+      sale.cashier,
       sale.payment,
+      sale.itemsText,
       sale.total.toFixed(2),
     ]);
     const csv = [header, ...rows]
-      .map((row) => row.map((value) => `"${value}"`).join(","))
+      .map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(","))
       .join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "owner-sales-history.csv";
+    link.download = isStaff ? "my-sales-history.csv" : "owner-sales-history.csv";
     link.click();
     URL.revokeObjectURL(url);
   };
 
+  // --- 5. OPEN REAL RECEIPT ---
   const openReceipt = (sale) => {
+    const recordedAt = new Date(`${sale.date}T${sale.time || "00:00"}:00`);
+
     setSelectedSale({
       saleId: sale.id,
+      storeId,
+      storeName: storeName || "",
+      storeLogoUrl,
+      items: sale.items,
       total: sale.total,
       payment: sale.payment,
-      cashPaid: sale.payment === "Cash" ? sale.total : 0,
-      cardPaid: sale.payment === "Card" ? sale.total : 0,
-      cashReceived: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 100 : sale.total + 5) : 0,
-      change: sale.payment === "Cash" ? (sale.id === "SAL-016" ? 32.37 : 5) : 0,
-      cashier: sale.staffId,
-      storeName: selectedStore.name,
-      storeId: sale.storeId,
-      recordedAt: new Date(2026, 10, 13, Number(sale.time.slice(0, 2)), Number(sale.time.slice(3))),
+      cashPaid: sale.cashPaid,
+      cardPaid: sale.cardPaid,
+      cashReceived: sale.cashReceived,
+      change: sale.change,
+      cashier: sale.cashier,
+      recordedAt,
     });
   };
+
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading sales...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="so-layout">
+        {isStaff ? <Staff_Sidebar alertCount={3} /> : <StoreOwnerSidebar />}
+        <main className="so-main sales-history-page">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? isStaff
+                ? "You are not assigned to an approved store yet."
+                : "You don't have a store yet. Register a store to see sales."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="so-layout">
@@ -125,12 +262,12 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
 
       <main className="so-main sales-history-page">
         <header className="so-header">
-          <h1 className="so-page-title">My sales history</h1>
+          <h1 className="so-page-title">{isStaff ? "My sales history" : "Sales history"}</h1>
           <div className="so-header-actions">
-            <span className="sales-history-sync">Synced 2 min ago</span>
-            <StoreOwner_StoreSwitcher onChange={setSelectedStore} />
+            <span className="sales-history-sync">Live</span>
+            <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu
-              name={isStaff ? "Lindiwe Ngcobo" : "Sipho Dlamini"}
+              name={userName}
               role={isStaff ? "Cashier" : "Store Owner"}
               accountPath={isStaff ? "/staff/account" : "/store-owner/profile"}
               accountLabel="My account"
@@ -138,6 +275,20 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
             />
           </div>
         </header>
+
+        {globalError && (
+          <div
+            style={{
+              color: "red",
+              backgroundColor: "#ffebee",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+          >
+            {globalError}
+          </div>
+        )}
 
         <div className="sales-history-filters">
           <input
@@ -149,19 +300,11 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
           />
           <input
             type="search"
-            aria-label="Search by staff ID"
-            placeholder="search by staff ID"
+            aria-label="Search by cashier"
+            placeholder="search by cashier"
             value={staffQuery}
             onChange={(event) => setStaffQuery(event.target.value)}
           />
-          <select
-            aria-label="Filter by store"
-            value={storeFilter}
-            onChange={(event) => setStoreFilter(event.target.value)}
-          >
-            <option value="all">All stores</option>
-            <option value="ST-001">ST-001</option>
-          </select>
           <button
             type="button"
             className="sales-history-period-button"
@@ -170,7 +313,14 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
           >
             {periodButtonLabel(period)}
             <svg width="8" height="5" viewBox="0 0 10 6" aria-hidden="true">
-              <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M1 1l4 4 4-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </button>
           <select
@@ -181,12 +331,13 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
             <option>All methods</option>
             <option>Cash</option>
             <option>Card</option>
+            <option>Cash + Card</option>
           </select>
         </div>
 
         <section className="sales-history-stats">
           <div className="so-stat-card">
-            <p className="so-stat-label">Sales today</p>
+            <p className="so-stat-label">Sales in period</p>
             <p className="so-stat-value">{formatRand(totalSales)}</p>
           </div>
           <div className="so-stat-card">
@@ -201,7 +352,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
 
         <section className="sales-history-card">
           <div className="sales-history-card-header">
-            <h2>My transactions</h2>
+            <h2>{isStaff ? "My transactions" : "Transactions"}</h2>
             <button type="button" className="sales-history-export" onClick={handleExport}>
               Export
             </button>
@@ -214,19 +365,21 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
                   <th>Date</th>
                   <th>Time</th>
                   <th>Sale ID</th>
-                  <th>Staff ID</th>
-                  <th>Store ID</th>
+                  <th>Cashier</th>
                   <th>Payment</th>
+                  <th>Items</th>
                   <th>Total</th>
                 </tr>
               </thead>
               <tbody>
                 {transactions.length === 0 ? (
                   <tr>
-                    <td colSpan="7" className="sales-history-empty">No matching transactions.</td>
+                    <td colSpan="7" className="sales-history-empty">
+                      No matching transactions.
+                    </td>
                   </tr>
                 ) : (
-                  transactions.slice(0, 6).map((sale) => (
+                  transactions.slice(0, 50).map((sale) => (
                     <tr key={sale.id}>
                       <td>{sale.date}</td>
                       <td>{sale.time}</td>
@@ -236,12 +389,12 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
                           className="sales-history-sale-link"
                           onClick={() => openReceipt(sale)}
                         >
-                          {sale.id}
+                          #{sale.id}
                         </button>
                       </td>
-                      <td>{sale.staffId}</td>
-                      <td>{sale.storeId}</td>
+                      <td>{sale.cashier}</td>
                       <td>{sale.payment}</td>
+                      <td className="sales-history-items-cell">{sale.itemsText}</td>
                       <td>{formatRand(sale.total)}</td>
                     </tr>
                   ))
@@ -252,7 +405,8 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
 
           {transactions.length > 0 && (
             <p className="sales-history-footer">
-              Showing the latest 6 of {transactions.length} transactions today. Select a Sale ID to see its receipt.
+              Showing {Math.min(transactions.length, 50)} of {transactions.length} transactions.
+              Select a Sale ID to see its receipt.
             </p>
           )}
         </section>
@@ -262,17 +416,23 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
         <SaleReceiptPopup
           sale={selectedSale}
           onClose={() => setSelectedSale(null)}
+          onNewSale={() => {
+            setSelectedSale(null);
+            navigate(isStaff ? "/staff/sell" : "/store-owner/sell");
+          }}
           onUpdateSale={() => {
             const saleId = selectedSale.saleId;
             setSelectedSale(null);
-            navigate(`/store-owner/sales-history/${encodeURIComponent(saleId)}/update`);
+            navigate(
+              `${isStaff ? "/staff" : "/store-owner"}/sales-history/${encodeURIComponent(saleId)}/update`
+            );
           }}
         />
       )}
       {showPeriodPopup && (
         <Staff_PeriodPopup
           value={period}
-          today={MOCK_TODAY}
+          today={todayISO()}
           onApply={setPeriod}
           onClose={() => setShowPeriodPopup(false)}
         />
