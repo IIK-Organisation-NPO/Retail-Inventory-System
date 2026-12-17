@@ -6,6 +6,7 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_PeriodPopup from "../../components/Store Owner/StoreOwner_PeriodPopup";
 import StoreOwner_ExportReportPopup from "../../components/Store Owner/StoreOwner_ExportReportPopup";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Store Owner/Reports.css";
 import exportToExcel from "../../utils/exportToExcel";
 
@@ -100,14 +101,18 @@ const Reports = () => {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [period, setPeriod] = useState({ value: "7", label: "Last 7 days" });
 
-  const [loading, setLoading] = useState(true);
+  const [reportsLoaded, setReportsLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [salesReport, setSalesReport] = useState(EMPTY_SALES_REPORT);
   const [inventoryReport, setInventoryReport] = useState(EMPTY_INVENTORY_REPORT);
   const [procurementReport, setProcurementReport] = useState(EMPTY_PROCUREMENT_REPORT);
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
+
+  const loading = storeLoading || (Boolean(token) && Boolean(storeId) && !reportsLoaded);
 
   // Changes only when the period really changes, so the data is fetched again then
   const periodQuery = buildPeriodQuery(period);
@@ -119,19 +124,11 @@ const Reports = () => {
     setSearchParams(nextSearchParams, { replace: true });
   };
 
-  // --- 1. FETCH REAL DATA FROM BACKEND ---
+  // --- 1. FETCH REAL DATA FROM BACKEND (only once the store is verified) ---
   useEffect(() => {
+    if (!token || !storeId) return undefined;
+
     let cancelled = false;
-
-    if (!token || !storeId) {
-      Promise.resolve().then(() => {
-        if (!cancelled) setLoading(false);
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
     const headers = { Authorization: `Bearer ${token}` };
 
     const getReport = async (name, label) => {
@@ -185,7 +182,7 @@ const Reports = () => {
       } else {
         setLoadError("");
       }
-      setLoading(false);
+      setReportsLoaded(true);
     };
 
     fetchReports();
@@ -359,7 +356,18 @@ const Reports = () => {
     });
   };
 
+  // --- 4. STATES BEFORE THE PAGE CAN SHOW DATA ---
   if (loading) return <div style={{ padding: "50px" }}>Loading reports...</div>;
+
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (blockedMessage) return <div style={{ padding: "50px" }}>{blockedMessage}</div>;
 
   return (
     <div className="app-layout">

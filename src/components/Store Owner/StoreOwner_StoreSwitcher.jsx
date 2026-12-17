@@ -1,6 +1,12 @@
 // src/components/Store Owner/StoreOwner_StoreSwitcher.jsx
 import { useState, useEffect } from "react";
 import useDropdown from "../../hooks/useDropdown";
+import {
+  fetchMyStores,
+  pickActiveStoreId,
+  readActiveStoreId,
+  saveActiveStoreId,
+} from "../../data/activeStore";
 import "../../Style/Store Owner/StoreOwner_HeaderMenus.css";
 
 const API = "http://localhost:5000/api";
@@ -47,9 +53,7 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
   const { ref, isOpen, toggle, close } = useDropdown();
 
   const [stores, setStores] = useState([]);
-  const [selectedId, setSelectedId] = useState(
-    () => localStorage.getItem("activeStoreId") || ""
-  );
+  const [selectedId, setSelectedId] = useState(() => readActiveStoreId());
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
   const [fetchError, setFetchError] = useState("");
 
@@ -60,20 +64,12 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
 
     let cancelled = false;
 
-    const fetchStores = async () => {
+    const loadStores = async () => {
       try {
-        const response = await fetch(`${API}/stores/my-stores`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await response.json().catch(() => null);
+        const rows = await fetchMyStores(token);
         if (cancelled) return;
 
-        if (!response.ok || !Array.isArray(data)) {
-          setFetchError("Could not load your stores.");
-          return;
-        }
-
-        const formattedStores = data.map((s) => ({
+        const formattedStores = rows.map((s) => ({
           id: String(s.StoreID),
           name: s.StoreName,
           hasLogo: !!s.LogoFileName,
@@ -81,15 +77,12 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
         }));
 
         setStores(formattedStores);
+        setFetchError("");
 
-        setSelectedId((currentId) => {
-          const stillValid = formattedStores.some((s) => s.id === currentId);
-          if (stillValid) return currentId;
-
-          const fallbackId = formattedStores[0]?.id || "";
-          if (fallbackId) localStorage.setItem("activeStoreId", fallbackId);
-          return fallbackId;
-        });
+        // Same rule as the dashboard: keep the saved store only if the user really has it.
+        const resolvedId = pickActiveStoreId(rows, readActiveStoreId());
+        saveActiveStoreId(resolvedId);
+        setSelectedId(resolvedId);
       } catch (err) {
         if (!cancelled) {
           console.error("Failed to load stores", err);
@@ -100,7 +93,7 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
       }
     };
 
-    fetchStores();
+    loadStores();
 
     return () => {
       cancelled = true;
@@ -111,7 +104,7 @@ const StoreOwner_StoreSwitcher = ({ onChange, readOnly = false }) => {
 
   const handleSelect = (store) => {
     setSelectedId(store.id);
-    localStorage.setItem("activeStoreId", store.id);
+    saveActiveStoreId(store.id);
     close();
     onChange?.(store);
     window.location.reload();

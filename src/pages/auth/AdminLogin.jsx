@@ -9,6 +9,17 @@ import PasswordInput from "../../components/common/PasswordInput";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
 import Logo from "../../assets/images/IIK logo.png"; 
 
+// Everything saved about a signed-in person, from any role
+const SESSION_KEYS = [
+  "token",
+  "role",
+  "userName",
+  "userSurname",
+  "userEmail",
+  "companyName",
+  "activeStoreId",
+];
+
 const AdminLogin = () => {
   const navigate = useNavigate();
   
@@ -99,6 +110,9 @@ const AdminLogin = () => {
 
         throw new Error(data.message || "Login failed");
       }
+
+      // Start from a clean slate so nothing from a previous account carries over
+      SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
 
       localStorage.setItem("token", data.token);
       localStorage.setItem("role", data.role);

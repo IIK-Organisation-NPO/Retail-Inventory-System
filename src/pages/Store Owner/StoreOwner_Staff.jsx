@@ -1,5 +1,5 @@
 // src/pages/Store Owner/StoreOwner_Staff.jsx
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Staff.css";
 import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
@@ -7,6 +7,7 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_AddStaff_popup";
 import StoreOwner_ConfirmModal from "../../components/Store Owner/StoreOwner_ConfirmModal";
+import useActiveStore from "../../hooks/useActiveStore";
 
 const API = "http://localhost:5000/api";
 const TOAST_MS = 3000;
@@ -21,51 +22,58 @@ const formatMobile = (digits) => {
 const fullName = (s) => `${s.name} ${s.surname}`;
 
 const StoreOwner_Staff = () => {
+  const token = localStorage.getItem("token");
+
+  // The first store ID is checked against the signed-in user's real stores.
+  // The owner's real stores also feed the Add staff popup.
+  const {
+    storeId: verifiedStoreId,
+    stores: myStores,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+
+  // This page has a store switcher with an onChange, so the owner can change store
+  // without a reload. The switcher's choice wins once it has been used.
+  const [selectedStoreId, setSelectedStoreId] = useState(null);
+  const storeId = selectedStoreId || verifiedStoreId;
+
+  const stores = useMemo(() => myStores.map(({ id, name }) => ({ id, name })), [myStores]);
+
   // --- State ---
   const [staff, setStaff] = useState([]);
-  const [stores, setStores] = useState([]); // the owner's real stores, for the Add staff popup
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // The store the staff list on screen belongs to. Loading is true until it matches storeId.
+  const [loadedFor, setLoadedFor] = useState(null);
 
-  const [storeId, setStoreId] = useState(() => localStorage.getItem("activeStoreId") || 1);
   const [popup, setPopup] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [toast, setToast] = useState("");
 
-  const token = localStorage.getItem("token");
+  const dataLoading = Boolean(token) && Boolean(storeId) && loadedFor !== storeId;
 
-  // --- 0. FETCH THE OWNER'S REAL STORES ---
-  useEffect(() => {
-    if (!token) return undefined;
-    let cancelled = false;
-
-    const fetchStores = async () => {
-      try {
-        const response = await fetch(`${API}/stores/my-stores`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await response.json();
-        if (!response.ok || cancelled) return;
-
-        // Map to the { id, name } format the popup expects
-        setStores(data.map((s) => ({ id: String(s.StoreID), name: s.StoreName })));
-      } catch (err) {
-        console.error("Failed to load stores", err);
-      }
-    };
-
-    fetchStores();
-    return () => {
-      cancelled = true;
-    };
-  }, [token]);
+  const formatStaff = useCallback(
+    (data) =>
+      data.map((s) => ({
+        id: s.id,
+        name: s.name,
+        surname: s.surname,
+        email: s.email,
+        mobile: s.mobile,
+        role: s.role,
+        status: s.IsActive ? "Active" : "Disabled",
+        storeId: storeId,
+      })),
+    [storeId]
+  );
 
   // --- 1. FETCH STAFF FROM BACKEND ---
   // Kept as a callback because other handlers (after add/edit/disable) call it.
   // The effect below uses its OWN inlined copy so no setState is reachable
   // synchronously from the effect body — that is what the warning is about.
   const fetchStaff = useCallback(async () => {
-    if (!token) return;
+    if (!token || !storeId) return;
 
     try {
       const response = await fetch(`${API}/staff?storeId=${storeId}`, {
@@ -75,31 +83,18 @@ const StoreOwner_Staff = () => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Failed to load staff");
 
-      const formatted = data.map((s) => ({
-        id: s.id,
-        name: s.name,
-        surname: s.surname,
-        email: s.email,
-        mobile: s.mobile,
-        role: s.role,
-        status: s.IsActive ? "Active" : "Disabled",
-        storeId: storeId,
-      }));
-
-      setStaff(formatted);
+      setStaff(formatStaff(data));
       setError("");
     } catch (err) {
       setError(err.message);
-    } finally {
-      setLoading(false);
     }
-  }, [storeId, token]);
+  }, [storeId, token, formatStaff]);
 
-  // Loads on mount / when the store changes. Everything that calls setState
-  // lives inside this effect's own async function (after the first `await`),
-  // so React's "setState in effect body" check is satisfied.
+  // Loads once the store is verified, and again when the store changes.
+  // Everything that calls setState lives inside this effect's own async function
+  // (after the first `await`), so React's "setState in effect body" check is satisfied.
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token || !storeId) return undefined;
     let cancelled = false;
 
     const loadStaff = async () => {
@@ -112,23 +107,15 @@ const StoreOwner_Staff = () => {
         if (cancelled) return;
         if (!response.ok) throw new Error(data.message || "Failed to load staff");
 
-        const formatted = data.map((s) => ({
-          id: s.id,
-          name: s.name,
-          surname: s.surname,
-          email: s.email,
-          mobile: s.mobile,
-          role: s.role,
-          status: s.IsActive ? "Active" : "Disabled",
-          storeId: storeId,
-        }));
-
-        setStaff(formatted);
+        setStaff(formatStaff(data));
         setError("");
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) {
+          setStaff([]);
+          setError(err.message);
+        }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadedFor(storeId);
       }
     };
 
@@ -137,7 +124,7 @@ const StoreOwner_Staff = () => {
     return () => {
       cancelled = true;
     };
-  }, [storeId, token]);
+  }, [storeId, token, formatStaff]);
 
   // Hide the success message after a few seconds
   useEffect(() => {
@@ -155,8 +142,11 @@ const StoreOwner_Staff = () => {
   // --- 2. HANDLE ADD / EDIT STAFF ---
   // Errors are re-thrown (with the field name) so the popup can show them under the right field
   const handleSave = async (member) => {
+    const targetStoreId = member.storeId || storeId; // the store chosen in the popup, or the current one
+    if (!targetStoreId) throw new Error("No store is selected. Please refresh the page.");
+
     const payload = {
-      storeId: member.storeId || storeId, // the store chosen in the popup, or the current one
+      storeId: targetStoreId,
       name: member.name,
       surname: member.surname,
       email: member.email,
@@ -194,7 +184,7 @@ const StoreOwner_Staff = () => {
 
   // --- 3. HANDLE DISABLE / ENABLE ---
   const handleConfirm = async () => {
-    if (!confirm) return;
+    if (!confirm || !storeId) return;
     const { member, action } = confirm;
     const isActive = action === "enable";
 
@@ -220,7 +210,18 @@ const StoreOwner_Staff = () => {
     }
   };
 
-  if (loading && staff.length === 0) return <div style={{ padding: "50px" }}>Loading staff...</div>;
+  // --- 4. STATES BEFORE THE PAGE CAN SHOW DATA ---
+  if (storeLoading || dataLoading) return <div style={{ padding: "50px" }}>Loading staff...</div>;
+
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (blockedMessage) return <div style={{ padding: "50px" }}>{blockedMessage}</div>;
 
   return (
     <div className="so-layout">
@@ -235,7 +236,10 @@ const StoreOwner_Staff = () => {
           <h1 className="so-page-title">Staff</h1>
 
           <div className="so-header-actions">
-            <StoreOwner_StoreSwitcher key={storeId} onChange={(store) => setStoreId(store.id)} />
+            <StoreOwner_StoreSwitcher
+              key={storeId}
+              onChange={(store) => setSelectedStoreId(String(store.id))}
+            />
             <button
               type="button"
               className="so-btn so-btn-primary"

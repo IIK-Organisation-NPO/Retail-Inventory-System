@@ -6,6 +6,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_RecordSale_popup from "../../components/Store Owner/StoreOwner_RecordSale_popup";
+import useActiveStore from "../../hooks/useActiveStore";
 import exportToExcel from "../../utils/exportToExcel";
 import formatRand from "../../utils/formatRand";
 
@@ -71,10 +72,17 @@ const loadSalesData = async (storeId, token) => {
 };
 
 const StoreOwner_Sales = () => {
+  const token = localStorage.getItem("token");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
+
   // --- Real Data State ---
   const [products, setProducts] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [error, setError] = useState("");
+  // The store the data on screen belongs to. Loading is true until it matches storeId.
+  const [loadedFor, setLoadedFor] = useState(null);
 
   // --- Filters & UI State ---
   const [date, setDate] = useState("");
@@ -84,14 +92,12 @@ const StoreOwner_Sales = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [showRecordSale, setShowRecordSale] = useState(false);
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
-  const [loading, setLoading] = useState(Boolean(token));
+  const dataLoading = Boolean(token) && Boolean(storeId) && loadedFor !== storeId;
 
-  // --- 1. LOAD DATA WHEN THE PAGE OPENS ---
+  // --- 1. LOAD DATA ONCE THE STORE IS VERIFIED ---
   // State is only set inside the .then callbacks.
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token || !storeId) return undefined;
     let cancelled = false;
 
     loadSalesData(storeId, token)
@@ -109,7 +115,7 @@ const StoreOwner_Sales = () => {
         setDate((current) => current || todayISO());
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadedFor(storeId);
       });
 
     return () => {
@@ -119,6 +125,7 @@ const StoreOwner_Sales = () => {
 
   // Reload after a sale (called from the save handler, not from an effect)
   const refreshData = useCallback(async () => {
+    if (!storeId) return;
     try {
       const { products: productList, sales } = await loadSalesData(storeId, token);
       setProducts(productList);
@@ -204,6 +211,8 @@ const StoreOwner_Sales = () => {
   // Throws if the server rejects the sale, so the popup stays open and shows the message.
   // The popup closes itself when this finishes without an error.
   const handleCompleteSale = async (sale) => {
+    if (!storeId) throw new Error("No store is selected. Please refresh the page.");
+
     const response = await fetch(`${API}/sales`, {
       method: "POST",
       headers: {
@@ -236,7 +245,18 @@ const StoreOwner_Sales = () => {
     await refreshData(); // show the new sale and the updated stock
   };
 
-  if (loading) return <div style={{ padding: "50px" }}>Loading sales data...</div>;
+  // --- 8. STATES BEFORE THE PAGE CAN SHOW DATA ---
+  if (storeLoading || dataLoading) return <div style={{ padding: "50px" }}>Loading sales data...</div>;
+
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (blockedMessage) return <div style={{ padding: "50px" }}>{blockedMessage}</div>;
 
   return (
     <div className="so-layout">

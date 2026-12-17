@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import SidebarActions from "../common/SidebarActions";
+import useActiveStore from "../../hooks/useActiveStore";
 import {
   getUnreadStoreOwnerNotificationCount,
   STORE_OWNER_NOTIFICATIONS_CHANGED,
@@ -18,8 +19,7 @@ const REFRESH_MS = 15000;
 //   window.dispatchEvent(new Event("sidebar-refresh"));
 const REFRESH_EVENT = "sidebar-refresh";
 
-// CHANGED: keys this role must clear on sign-out (from HEAD).
-// `SidebarActions` handles the common ones; these are the Store-Owner-only extras.
+// Keys this role must clear on sign-out, on top of the common session keys.
 const LOGOUT_EXTRA_KEYS = ["userSurname", "activeStoreId"];
 
 // Navigation items for the Store Owner area.
@@ -52,16 +52,20 @@ const badgeLabel = (badgeKey, count) =>
 const StoreOwnerSidebar = () => {
   const [counts, setCounts] = useState({ unreadNotifications: 0, lowStock: 0 });
 
-  // Load the real counts from the backend
+  // The store ID is checked against the user's real stores before any request is sent
+  const { storeId } = useActiveStore();
+
+  // Load the real counts from the backend once a verified store is known
   useEffect(() => {
+    if (!storeId) return undefined;
+
     let cancelled = false;
 
     const loadCounts = async () => {
       const token = localStorage.getItem("token");
       if (!token) return;
 
-      const storeId = localStorage.getItem("activeStoreId");
-      const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : "";
+      const query = `?storeId=${encodeURIComponent(storeId)}`;
 
       try {
         const res = await fetch(`${API_BASE}/owner/sidebar-counts${query}`, {
@@ -98,22 +102,10 @@ const StoreOwnerSidebar = () => {
       window.removeEventListener("focus", loadCounts);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [storeId]);
 
-  // CHANGED: `location` no longer needs to be a dependency — the sidebar is
-  // not remounted on route change (it's a persistent layout), so the effect
-  // above runs once. Store changes should dispatch REFRESH_EVENT, which the
-  // listener already handles. If you *want* a reload on every navigation,
-  // re-add `useLocation` and `[location.pathname]` — but be aware that's a
-  // request on every click.
-
-  // CHANGED: `getUnreadStoreOwnerNotificationCount` and
-  // `STORE_OWNER_NOTIFICATIONS_CHANGED` come from origin/kgotso but were
-  // unused. Wire them up here (instead of the polling effect above) if you
-  // want instant updates when notifications change elsewhere in the app:
+  // Update the notification badge straight away when notifications change elsewhere in the app
   useEffect(() => {
-    // If the app dispatches a notification-changed event, bump the count
-    // immediately instead of waiting for the next poll.
     const onNotificationsChanged = async () => {
       try {
         const next = await getUnreadStoreOwnerNotificationCount();
@@ -121,7 +113,7 @@ const StoreOwnerSidebar = () => {
           setCounts((current) => ({ ...current, unreadNotifications: next }));
         }
       } catch {
-        // ignore — the next poll will fix it
+        // ignore, the next poll will fix it
       }
     };
     window.addEventListener(STORE_OWNER_NOTIFICATIONS_CHANGED, onNotificationsChanged);

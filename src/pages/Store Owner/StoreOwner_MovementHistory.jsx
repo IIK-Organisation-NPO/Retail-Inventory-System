@@ -7,6 +7,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import StoreOwner_PeriodPopup from "../../components/Store Owner/StoreOwner_PeriodPopup";
+import useActiveStore from "../../hooks/useActiveStore";
 import exportToExcel from "../../utils/exportToExcel";
 
 const PAGE_SIZE = 8;
@@ -108,9 +109,15 @@ const exportMovements = (rows) =>
   });
 
 const StoreOwner_MovementHistory = () => {
+  const token = localStorage.getItem("token");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
+
   const [movements, setMovements] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // The store the data on screen belongs to. Loading is true until it matches storeId.
+  const [loadedFor, setLoadedFor] = useState(null);
 
   const location = useLocation();
   const [dateRange, setDateRange] = useState("7");
@@ -122,12 +129,12 @@ const StoreOwner_MovementHistory = () => {
   const [page, setPage] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
+  const dataLoading = Boolean(token) && Boolean(storeId) && loadedFor !== storeId;
 
-  // --- 1. FETCH DATA FROM BACKEND ---
+  // --- 1. FETCH DATA ONCE THE STORE IS VERIFIED ---
   // State is only set inside the .then callbacks.
   useEffect(() => {
+    if (!token || !storeId) return undefined;
     let cancelled = false;
 
     loadMovements(storeId, token)
@@ -140,7 +147,7 @@ const StoreOwner_MovementHistory = () => {
         if (!cancelled) setError(err.message);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadedFor(storeId);
       });
 
     return () => {
@@ -216,7 +223,16 @@ const StoreOwner_MovementHistory = () => {
     }
   };
 
-  if (loading) {
+  // --- 4. STATES BEFORE THE PAGE CAN SHOW DATA ---
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (storeLoading || dataLoading || blockedMessage) {
     return (
       <div className="so-layout">
         <StoreOwnerSidebar />
@@ -224,7 +240,7 @@ const StoreOwner_MovementHistory = () => {
           className="so-main"
           style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh" }}
         >
-          <p>Loading movement history...</p>
+          <p>{storeLoading || dataLoading ? "Loading movement history..." : blockedMessage}</p>
         </main>
       </div>
     );

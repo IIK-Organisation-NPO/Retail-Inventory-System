@@ -22,6 +22,10 @@ const getSavedName = () => {
   return `${first} ${last}`.trim();
 };
 
+// Everything saved about the signed-in person. The active store is included so
+// the next person who signs in never inherits this person's store ID.
+const SESSION_KEYS = ["token", "role", "userName", "userSurname", "activeStoreId"];
+
 const StoreOwner_UserMenu = ({
   name, // optional: if a page passes a name it is used, otherwise the saved login name is shown
   role = "Store Owner",
@@ -40,14 +44,9 @@ const StoreOwner_UserMenu = ({
     navigate(path);
   };
 
-  // Ask first; the user signs out only after confirming in the popup
+  // Ask first; nothing is cleared until the user confirms in the popup
   const askToSignOut = () => {
     close();
-    // Clear the saved login so the next person who signs in never sees this person's details
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("userSurname");
     setConfirmingSignOut(true);
   };
 
@@ -55,7 +54,8 @@ const StoreOwner_UserMenu = ({
 
   const handleSignOut = () => {
     setConfirmingSignOut(false);
-    // TODO: end the session with the API and clear any saved login token
+    // TODO: end the session with the API if you add a logout endpoint
+    SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     navigate("/login/store-owner-staff", { replace: true });
   };
 

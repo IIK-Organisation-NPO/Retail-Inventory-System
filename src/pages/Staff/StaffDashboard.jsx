@@ -13,6 +13,7 @@ import {
 } from "../../components/Store Owner/StoreOwner_StockIn_popup";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import useOnlineStatus from "../../utils/useOnlineStatus";
+import useActiveStore from "../../hooks/useActiveStore";
 
 // Styles
 import "../../Style/Staff/StaffDashboard.css";
@@ -23,6 +24,14 @@ const StaffDashboard = () => {
   const [selectedSale, setSelectedSale] = useState(null);
   const [storeName, setStoreName] = useState("");
 
+  // The active store is checked against the stores this staff member is assigned to
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+
   // State
   const [products, setProducts] = useState([]);
   const [recentSales, setRecentSales] = useState([]);
@@ -32,7 +41,6 @@ const StaffDashboard = () => {
   const [openPopup, setOpenPopup] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0); // bump this to re-fetch
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Staff Member";
 
@@ -41,7 +49,7 @@ const StaffDashboard = () => {
 
   // Store name for the receipt
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || !storeId) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -62,8 +70,9 @@ const StaffDashboard = () => {
   }, [hasToken, storeId, token]);
 
   // --- 1. FETCH DATA ON LOAD (and on refreshKey change) ---
+  // Waits for a verified store ID. State is only set after the data arrives.
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || storeLoading || !storeId) return undefined;
 
     let cancelled = false;
 
@@ -149,7 +158,7 @@ const StaffDashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [hasToken, storeId, token, refreshKey]);
+  }, [hasToken, storeLoading, storeId, token, refreshKey]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
 
@@ -181,7 +190,7 @@ const StaffDashboard = () => {
   const handleRecordSale = async (sale) => {
     try {
       const payload = {
-        storeId: storeId,
+        storeId: Number(storeId),
         paymentMethod: sale.payment,
         items: sale.items.map((item) => ({
           productId: item.productId,
@@ -212,7 +221,14 @@ const StaffDashboard = () => {
   // --- 3. HANDLE STOCK MOVEMENTS ---
   const handleSaveMovement = async (productId, quantityChange, type, details, newQuantity) => {
     try {
-      const payload = { storeId, productId, type, quantityChange, details, newQuantity };
+      const payload = {
+        storeId: Number(storeId),
+        productId,
+        type,
+        quantityChange,
+        details,
+        newQuantity,
+      };
 
       const response = await fetch("http://localhost:5000/api/inventory/movement", {
         method: "POST",
@@ -233,12 +249,34 @@ const StaffDashboard = () => {
     }
   };
 
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
   // Redirect declaratively — no setState in effect, no cascading render
   if (!hasToken) {
     return <Navigate to="/login/store-owner-staff" replace />;
   }
 
-  if (loading) return <div style={{ padding: "50px" }}>Loading Dashboard...</div>;
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading Dashboard...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="app-layout">
+        <Staff_Sidebar alertCount={0} />
+        <main className="main-content">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You are not assigned to an approved store yet. Ask the store owner to add you."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="app-layout">

@@ -15,7 +15,7 @@ const NAV_ITEMS = [
 // Keys this role must clear on sign-out. Staff sessions also hold an
 // `activeStoreId`, which must NOT survive logout (otherwise the next
 // session on this device inherits the previous store).
-const LOGOUT_KEYS = ["token", "role", "userName", "activeStoreId"];
+const LOGOUT_KEYS = ["token", "role", "userName", "userSurname", "activeStoreId"];
 
 const Staff_Sidebar = ({ alertCount = 0 }) => {
   return (

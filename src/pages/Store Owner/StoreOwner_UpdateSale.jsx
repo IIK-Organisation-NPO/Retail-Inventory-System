@@ -5,6 +5,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
+import useActiveStore from "../../hooks/useActiveStore";
 import formatRand from "../../utils/formatRand";
 import "../../Style/Staff/StaffSell.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
@@ -23,10 +24,12 @@ const StoreOwner_UpdateSale = () => {
   const navigate = useNavigate();
   const { saleId } = useParams();
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Store Owner";
   const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
 
   const [sale, setSale] = useState(null);
   const [cart, setCart] = useState([]);
@@ -41,6 +44,7 @@ const StoreOwner_UpdateSale = () => {
   const [loading, setLoading] = useState(true);
 
   const fetchData = useCallback(async () => {
+    if (!storeId) return;
     try {
       const headers = { Authorization: `Bearer ${token}` };
       const [historyRes, productsRes] = await Promise.all([
@@ -100,8 +104,9 @@ const StoreOwner_UpdateSale = () => {
     }
   }, [storeId, token, saleId]);
 
+  // Loads once the store is verified
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || !storeId) return undefined;
     let cancelled = false;
     (async () => {
       await fetchData();
@@ -110,7 +115,7 @@ const StoreOwner_UpdateSale = () => {
     return () => {
       cancelled = true;
     };
-  }, [hasToken, fetchData]);
+  }, [hasToken, storeId, fetchData]);
 
   const total =
     Math.round(
@@ -176,6 +181,10 @@ const StoreOwner_UpdateSale = () => {
     event.preventDefault();
     setError("");
 
+    if (!storeId) {
+      setError("No store is selected. Please refresh the page.");
+      return;
+    }
     if (!cart.length) {
       setError("Add at least one product to the sale.");
       return;
@@ -248,7 +257,17 @@ const StoreOwner_UpdateSale = () => {
     if (confirmed) navigate("/store-owner/sales-history");
   };
 
+  // --- STATES BEFORE THE PAGE CAN SHOW DATA ---
   if (!hasToken) return <Navigate to="/login/store-owner-staff" replace />;
+  if (storeLoading) return <div style={{ padding: 50 }}>Loading sale...</div>;
+
+  const blockedMessage = storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (blockedMessage) return <div style={{ padding: 50 }}>{blockedMessage}</div>;
   if (loading) return <div style={{ padding: 50 }}>Loading sale...</div>;
 
   return (

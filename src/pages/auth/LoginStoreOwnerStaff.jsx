@@ -86,17 +86,21 @@ const LoginStoreOwnerStaff = () => {
         throw new Error(data.message || "Login failed");
       }
 
+      // Start from a clean slate so nothing from a previous account carries over
+      // (especially the saved store ID, which belongs to the previous account).
+      ["token", "role", "userName", "userSurname", "activeStoreId"].forEach((key) =>
+        localStorage.removeItem(key)
+      );
+
       // Save token, role and the signed-in person's name (shown in the header menu)
       localStorage.setItem("token", data.token);
       localStorage.setItem("role", data.role);
       localStorage.setItem("userName", data.user.name);
       localStorage.setItem("userSurname", data.user.surname || "");
 
-      alert(`Welcome back, ${data.user.name}!`);
-      
       // Route based on whether they are an Owner or Staff
       if (data.role === "STAFF") {
-        navigate("/staff/dashboard"); // Make sure this route exists for staff
+        navigate("/staff/dashboard");
       } else {
         navigate("/store-owner/dashboard");
       }

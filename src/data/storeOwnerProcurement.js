@@ -17,15 +17,25 @@ const call = async (path = "", options = {}) => {
   return body;
 };
 
-export const getActiveStoreId = () => localStorage.getItem("activeStoreId") || "1";
+// No fallback to "1". Returns null when no store has been picked yet.
+// Pages should pass the verified ID from useActiveStore instead of relying on this.
+export const getActiveStoreId = () => localStorage.getItem("activeStoreId") || null;
+
+// Stops a request from being sent for the wrong store (or no store at all)
+const requireStoreId = (storeId) => {
+  if (storeId === null || storeId === undefined || storeId === "") {
+    throw new Error("No store is selected. Please refresh the page and try again.");
+  }
+  return storeId;
+};
 
 // Only the products that exist in the given store
 export const fetchProcurementProducts = async (storeId = getActiveStoreId()) =>
-  (await call(`/products?storeId=${encodeURIComponent(storeId)}`)).products;
+  (await call(`/products?storeId=${encodeURIComponent(requireStoreId(storeId))}`)).products;
 
 // Returns { requests, quotes } for the store
-export const fetchProcurement = (storeId) =>
-  call(`?storeId=${encodeURIComponent(storeId)}`);
+export const fetchProcurement = async (storeId = getActiveStoreId()) =>
+  call(`?storeId=${encodeURIComponent(requireStoreId(storeId))}`);
 
 // The backend takes ONE product per request: { productId, quantity, storeId }.
 // The request popup can contain several rows (request.rawItems), so each row is
@@ -38,6 +48,8 @@ export const fetchProcurement = (storeId) =>
 // so the popup can remove saved rows and show each reason under its own row.
 // Any other error (network, login expired, store not active) stops straight away.
 export const saveStoreOwnerProcurementRequest = async (request, storeId = getActiveStoreId()) => {
+  requireStoreId(storeId);
+
   const lines =
     Array.isArray(request.rawItems) && request.rawItems.length > 0
       ? request.rawItems
@@ -102,5 +114,5 @@ export const saveStoreOwnerProcurementRequest = async (request, storeId = getAct
 export const acceptProcurementQuote = ({ storeId, requestId, quoteId, fulfillmentMethod, confirmed }) =>
   call(`/quotes/${quoteId}/accept`, {
     method: "POST",
-    body: JSON.stringify({ storeId, requestId, fulfillmentMethod, confirmed }),
+    body: JSON.stringify({ storeId: requireStoreId(storeId), requestId, fulfillmentMethod, confirmed }),
   });

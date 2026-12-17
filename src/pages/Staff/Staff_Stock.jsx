@@ -1,5 +1,6 @@
 // src/pages/Staff/Staff_Stock.jsx
 import { useCallback, useState, useEffect } from "react";
+import { Navigate } from "react-router-dom";
 import "../../Style/Staff/Staff_Layout.css";
 import "../../Style/Staff/Staff_Stock.css";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
@@ -9,6 +10,7 @@ import {
   Staff_StockOutPopup,
   Staff_StockAdjustmentPopup,
 } from "../../components/Staff/Staff_StockPopups";
+import useActiveStore from "../../hooks/useActiveStore";
 
 // "Mseleku Tuckshop" -> "MT"
 const getInitials = (name) => {
@@ -41,6 +43,14 @@ const formatShortDate = (isoString) => {
 const labelOf = (name, unit) => (unit ? `${name} · ${unit}` : name);
 
 const Staff_Stock = () => {
+  // The active store is checked against the stores this staff member is assigned to
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+
   // Data State
   const [stockItems, setStockItems] = useState([]);
   const [summary, setSummary] = useState({
@@ -56,13 +66,14 @@ const Staff_Stock = () => {
   // UI State
   const [openPopup, setOpenPopup] = useState(null);
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
   const userName = localStorage.getItem("userName") || "Staff Member";
 
   // --- 1. FETCH REAL DATA ---
-  // The setState calls happen inside async callbacks, not synchronously.
+  // The setState calls happen after awaits, not synchronously.
   const fetchData = useCallback(async (isCancelled) => {
+    if (!storeId) return;
     try {
       const headers = { "Authorization": `Bearer ${token}` };
 
@@ -113,13 +124,14 @@ const Staff_Stock = () => {
         outOfStock: outCount,
         lastStockCount: formatShortDate(new Date()),
       });
+      setError("");
 
       // Fetch Store Name
       const storeRes = await fetch(`http://localhost:5000/api/stores/my-stores`, { headers });
       const storeData = await storeRes.json();
       if (isCancelled?.()) return;
       if (storeRes.ok && storeData.length > 0) {
-        const currentStore = storeData.find(s => s.StoreID === Number(storeId));
+        const currentStore = storeData.find((s) => String(s.StoreID) === String(storeId));
         if (currentStore) setStoreName(currentStore.StoreName);
       }
 
@@ -131,18 +143,11 @@ const Staff_Stock = () => {
     }
   }, [storeId, token]);
 
-  // --- 2. LOAD ON MOUNT / STORE CHANGE ---
-  // The effect body only kicks off the async call. All setState happens
-  // inside `fetchData` (async), so nothing is synchronously dispatched
-  // from the effect body — which satisfies react-hooks/set-state-in-effect.
+  // --- 2. LOAD ONCE A VERIFIED STORE IS KNOWN ---
+  // The effect body only starts the async call. All setState happens inside
+  // `fetchData`, after awaits, so nothing is set synchronously in the effect.
   useEffect(() => {
-    if (!token) {
-      let cancelled = false;
-      Promise.resolve().then(() => {
-        if (!cancelled) setLoading(false);
-      });
-      return () => { cancelled = true; };
-    }
+    if (!hasToken || storeLoading || !storeId) return undefined;
 
     let cancelled = false;
     const isCancelled = () => cancelled;
@@ -154,14 +159,15 @@ const Staff_Stock = () => {
     return () => {
       cancelled = true;
     };
-  }, [token, fetchData]);
+  }, [hasToken, storeLoading, storeId, fetchData]);
 
   const closePopup = useCallback(() => setOpenPopup(null), []);
 
   // --- 3. SAVE MOVEMENT TO BACKEND ---
   const handleSaveMovement = async (productId, quantityChange, type, details) => {
+    if (!storeId) return;
     try {
-      const payload = { storeId, productId, type, quantityChange, details };
+      const payload = { storeId: Number(storeId), productId, type, quantityChange, details };
       // For an adjustment the server expects the new total
       if (type === "Adjustment") {
         const item = stockItems.find((i) => i.id === productId);
@@ -189,7 +195,33 @@ const Staff_Stock = () => {
     }
   };
 
-  if (loading) return <div style={{ padding: '50px' }}>Loading stock...</div>;
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (pageLoading) return <div style={{ padding: '50px' }}>Loading stock...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="st-layout">
+        <Staff_Sidebar alertCount={0} />
+        <main className="st-main">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You are not assigned to an approved store yet. Ask the store owner to add you."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="st-layout">

@@ -1,15 +1,20 @@
 // src/pages/Staff/StaffMyAccount.jsx
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
+import useActiveStore from "../../hooks/useActiveStore";
+import { clearSession } from "../../data/session";
 import "../../Style/Staff/StaffMyAccount.css";
 
 const StaffMyAccount = () => {
   const confirm = useConfirmation();
   const navigate = useNavigate();
+
+  // The active store is checked against the stores this staff member is assigned to
+  const { storeId, loading: storeLoading } = useActiveStore();
 
   // Data State
   const [profile, setProfile] = useState({ name: "", surname: "", mobile: "", role: "Cashier" });
@@ -25,23 +30,25 @@ const StaffMyAccount = () => {
     announcements: true,
   });
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
 
-  // --- 1. FETCH PROFILE AND STORE DETAILS ON LOAD ---
+  // --- 1. FETCH PROFILE AND STORE DETAILS ---
+  // Waits for the store check to finish so the store name is the right one.
+  // The profile itself does not depend on a store, so it loads either way.
   useEffect(() => {
-    const fetchData = async () => {
-      if (!token) {
-        navigate("/login/store-owner-staff");
-        return;
-      }
+    if (!hasToken || storeLoading) return undefined;
 
+    let cancelled = false;
+
+    (async () => {
       try {
         const headers = { "Authorization": `Bearer ${token}` };
 
         // Fetch Staff Profile
         const res = await fetch("http://localhost:5000/api/staff/profile", { headers });
         const data = await res.json();
+        if (cancelled) return;
 
         if (res.ok) {
           setProfile({
@@ -55,20 +62,22 @@ const StaffMyAccount = () => {
         // Fetch Store Name (to display in the UI)
         const storeRes = await fetch("http://localhost:5000/api/stores/my-stores", { headers });
         const storeData = await storeRes.json();
-        if (storeRes.ok && storeData.length > 0) {
-          const currentStore = storeData.find(s => s.StoreID === Number(storeId));
+        if (cancelled) return;
+        if (storeRes.ok && storeData.length > 0 && storeId) {
+          const currentStore = storeData.find((s) => String(s.StoreID) === String(storeId));
           if (currentStore) setStoreName(currentStore.StoreName);
         }
-
-      } catch{
-        setError("Failed to load profile details.");
+      } catch {
+        if (!cancelled) setError("Failed to load profile details.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
-    };
+    })();
 
-    fetchData();
-  }, [storeId, token, navigate]);
+    return () => {
+      cancelled = true;
+    };
+  }, [hasToken, storeLoading, storeId, token]);
 
   const updateProfile = (field) => (event) => {
     setProfile((current) => ({ ...current, [field]: event.target.value }));
@@ -125,15 +134,17 @@ const StaffMyAccount = () => {
   };
 
   // --- 3. HANDLE SIGN OUT ---
+  // Clears the whole saved session (token, name, surname, active store).
   const handleSignOut = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userName");
-    localStorage.removeItem("activeStoreId");
+    clearSession();
     navigate("/login/store-owner-staff", { replace: true });
   };
 
-  if (loading) return <div style={{ padding: '50px' }}>Loading account...</div>;
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (storeLoading || loading) return <div style={{ padding: '50px' }}>Loading account...</div>;
 
   return (
     <div className="app-layout staff-account-layout">
@@ -167,7 +178,7 @@ const StaffMyAccount = () => {
           <section className="staff-account-card staff-profile-card">
             <div className="staff-profile-heading">
               <div className="staff-account-avatar">
-                {`${profile.name[0] ?? ""}${profile.surname[0] ?? ""}`.toUpperCase()}
+                {`${profile.name?.[0] ?? ""}${profile.surname?.[0] ?? ""}`.toUpperCase()}
               </div>
               <div className="staff-profile-name">
                 <h2>{`${profile.name} ${profile.surname}`.trim()}</h2>
@@ -213,7 +224,7 @@ const StaffMyAccount = () => {
               </div>
               <div className="staff-account-detail-row">
                 <span>Store</span>
-                <strong>{storeName}</strong>
+                <strong>{storeId ? storeName : "No approved store assigned"}</strong>
               </div>
               <div className="staff-account-save-row">
                 <span>{saved ? "Your details have been saved." : "Update your name or mobile number."}</span>

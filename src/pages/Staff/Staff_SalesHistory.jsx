@@ -1,6 +1,6 @@
 // src/pages/Staff/Staff_SalesHistory.jsx
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import Staff_Sidebar from "../../components/Staff/Staff_Sidebar";
@@ -8,6 +8,7 @@ import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
 import useOnlineStatus from "../../utils/useOnlineStatus";
+import useActiveStore from "../../hooks/useActiveStore";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
@@ -50,7 +51,16 @@ const Staff_SalesHistory = () => {
   const online = useOnlineStatus();
   const today = todayISO();
   const token = localStorage.getItem("token");
-  const [storeId, setStoreId] = useState(() => localStorage.getItem("activeStoreId") || 1);
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+
+  // The active store is checked against the stores this staff member is assigned to
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+
   const [storeName, setStoreName] = useState("");
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -64,8 +74,11 @@ const Staff_SalesHistory = () => {
   const [methodFilter, setMethodFilter] = useState("All methods");
   const [selectedSale, setSelectedSale] = useState(null);
 
-  // Load the real sales from the database, and refresh every 30 seconds
+  // Load the real sales from the database, and refresh every 30 seconds.
+  // Waits for a verified store ID; state is only set after the data arrives.
   useEffect(() => {
+    if (!hasToken || storeLoading || !storeId) return undefined;
+
     let cancelled = false;
 
     const load = async () => {
@@ -93,10 +106,11 @@ const Staff_SalesHistory = () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [storeId, token, online]);
+  }, [hasToken, storeLoading, storeId, token, online]);
 
   // Store name for the receipt
   useEffect(() => {
+    if (!hasToken || !storeId) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -114,12 +128,7 @@ const Staff_SalesHistory = () => {
     return () => {
       cancelled = true;
     };
-  }, [storeId, token]);
-
-  const changeStore = (store) => {
-    const id = Number(store?.StoreID ?? store?.id);
-    setStoreId(Number.isInteger(id) && id > 0 ? id : localStorage.getItem("activeStoreId") || 1);
-  };
+  }, [hasToken, storeId, token]);
 
   const transactions = useMemo(
     () =>
@@ -180,6 +189,32 @@ const Staff_SalesHistory = () => {
     });
   };
 
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (!hasToken) {
+    return <Navigate to="/login/store-owner-staff" replace />;
+  }
+
+  if (!pageLoading && !storeId) {
+    return (
+      <div className="so-layout">
+        <Staff_Sidebar alertCount={0} />
+        <main className="so-main sales-history-page">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You are not assigned to an approved store yet. Ask the store owner to add you."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="so-layout">
       <Staff_Sidebar alertCount={3} />
@@ -189,7 +224,7 @@ const Staff_SalesHistory = () => {
           <h1 className="so-page-title">My sales history</h1>
           <div className="so-header-actions">
             <span className="sales-history-sync">{online ? "Live" : "Offline"}</span>
-            <StoreOwner_StoreSwitcher onChange={changeStore} />
+            <StoreOwner_StoreSwitcher />
             <StoreOwner_UserMenu
               name={userName}
               role="Cashier"
@@ -272,7 +307,7 @@ const Staff_SalesHistory = () => {
                 {transactions.length === 0 ? (
                   <tr>
                     <td colSpan="5" className="sales-history-empty">
-                      {loading ? "Loading..." : "No matching transactions."}
+                      {pageLoading ? "Loading..." : "No matching transactions."}
                     </td>
                   </tr>
                 ) : (

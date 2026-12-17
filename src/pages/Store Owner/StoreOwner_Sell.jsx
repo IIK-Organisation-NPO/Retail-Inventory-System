@@ -9,6 +9,7 @@ import { useConfirmation } from "../../components/common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import { saveSaleOffline, makeID } from "../../services/offlineDB";
 import useOnlineStatus from "../../utils/useOnlineStatus";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Staff/StaffSell.css";
 
 // How many matches the search shows at once
@@ -23,8 +24,13 @@ const StoreOwner_Sell = () => {
   const navigate = useNavigate();
   const searchInputRef = useRef(null);
 
-  // The active store always comes from the store switcher (saved in localStorage)
-  const storeId = localStorage.getItem("activeStoreId") || 1;
+  // The active store is checked against the user's real stores before anything loads
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Store Owner";
   const hasToken = Boolean(token && token !== "undefined" && token !== "null");
@@ -49,6 +55,7 @@ const StoreOwner_Sell = () => {
 
   // --- 1. LOAD REAL PRODUCTS FROM DB ---
   const fetchProducts = useCallback(async () => {
+    if (!storeId) return;
     try {
       const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch(
@@ -83,8 +90,10 @@ const StoreOwner_Sell = () => {
     }
   }, [storeId, token]);
 
+  // Waits for a verified store ID. State is only set after the data arrives.
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || storeLoading || !storeId) return undefined;
+
     let cancelled = false;
     (async () => {
       await fetchProducts();
@@ -93,18 +102,18 @@ const StoreOwner_Sell = () => {
     return () => {
       cancelled = true;
     };
-  }, [hasToken, fetchProducts]);
+  }, [hasToken, storeLoading, storeId, fetchProducts]);
 
   // Reload stock once the server is reachable again
   useEffect(() => {
-    if (!online) return;
+    if (!online || !storeId) return undefined;
     const timer = setTimeout(fetchProducts, 5000); // give queued sales time to sync
     return () => clearTimeout(timer);
-  }, [online, fetchProducts]);
+  }, [online, storeId, fetchProducts]);
 
   // Load the active store's name (shown on the receipt)
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || !storeId) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -130,7 +139,7 @@ const StoreOwner_Sell = () => {
 
   // Auto-hide the "added to sale" notice
   useEffect(() => {
-    if (!notice) return;
+    if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(""), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
@@ -237,6 +246,10 @@ const StoreOwner_Sell = () => {
   const handleCompleteSale = async (event) => {
     event.preventDefault();
 
+    if (!storeId) {
+      setError("No store selected. Reload the page and try again.");
+      return;
+    }
     if (!cart.length) {
       setError("Add at least one product to the sale.");
       return;
@@ -400,11 +413,33 @@ const StoreOwner_Sell = () => {
     setNotice("");
   };
 
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
   if (!hasToken) {
     return <Navigate to="/login/store-owner-staff" replace />;
   }
 
-  if (loading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="staff-sell-layout">
+        <StoreOwnerSidebar />
+        <main className="staff-sell-main">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You don't have a store yet. Register a store to start selling."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   const pendingRemovalProduct = products.find((product) => product.id === pendingRemovalId);
 

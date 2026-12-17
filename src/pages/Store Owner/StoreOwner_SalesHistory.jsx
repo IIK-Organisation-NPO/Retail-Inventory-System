@@ -9,6 +9,7 @@ import Staff_PeriodPopup from "../../components/Staff/Staff_PeriodPopup";
 import SaleReceiptPopup from "../../components/SaleReceiptPopup";
 import formatRand from "../../utils/formatRand";
 import { getPresetRange, periodButtonLabel } from "../../utils/salesPeriod";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Store Owner/StoreOwnerInventory.css";
 import "../../Style/Store Owner/StoreOwner_Sales.css";
 import "../../Style/Staff/Staff_Sidebar.css";
@@ -23,7 +24,13 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   const navigate = useNavigate();
   const isStaff = variant === "staff";
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
+  // The active store is checked against the user's real stores before anything loads
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
   const token = localStorage.getItem("token");
   const userName =
     localStorage.getItem("userName") || (isStaff ? "Staff Member" : "Store Owner");
@@ -50,12 +57,13 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
   // so the browser always re-fetches the current image. No timestamp needed,
   // which keeps this value pure and stable across renders.
   const storeLogoUrl = useMemo(
-    () => `http://localhost:5000/api/stores/${storeId}/logo`,
+    () => (storeId ? `http://localhost:5000/api/stores/${storeId}/logo` : ""),
     [storeId]
   );
 
   // --- 1. LOAD REAL SALES FROM DB ---
   const fetchSales = useCallback(async () => {
+    if (!storeId) return;
     try {
       const res = await fetch(
         `http://localhost:5000/api/sales/history?storeId=${storeId}`,
@@ -120,6 +128,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
 
   // --- 2. LOAD REAL STORE NAME (from the dashboard endpoint) ---
   const fetchStoreInfo = useCallback(async () => {
+    if (!storeId) return;
     try {
       const res = await fetch(
         `http://localhost:5000/api/owner/dashboard?storeId=${storeId}`,
@@ -139,8 +148,10 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
     }
   }, [storeId, token]);
 
+  // Waits for a verified store ID. State is only set after the data arrives.
   useEffect(() => {
-    if (!hasToken) return undefined;
+    if (!hasToken || storeLoading || !storeId) return undefined;
+
     let cancelled = false;
 
     (async () => {
@@ -151,7 +162,7 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
     return () => {
       cancelled = true;
     };
-  }, [hasToken, fetchSales, fetchStoreInfo]);
+  }, [hasToken, storeLoading, storeId, fetchSales, fetchStoreInfo]);
 
   // --- 3. FILTERS ---
   const transactions = useMemo(() => {
@@ -215,11 +226,35 @@ const StoreOwner_SalesHistory = ({ variant = "owner" }) => {
     });
   };
 
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
   if (!hasToken) {
     return <Navigate to="/login/store-owner-staff" replace />;
   }
 
-  if (loading) return <div style={{ padding: "50px" }}>Loading sales...</div>;
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading sales...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="so-layout">
+        {isStaff ? <Staff_Sidebar alertCount={3} /> : <StoreOwnerSidebar />}
+        <main className="so-main sales-history-page">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? isStaff
+                ? "You are not assigned to an approved store yet."
+                : "You don't have a store yet. Register a store to see sales."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="so-layout">

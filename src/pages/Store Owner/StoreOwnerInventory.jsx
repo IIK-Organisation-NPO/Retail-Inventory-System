@@ -10,6 +10,7 @@ import {
   StockOutPopup,
   StockAdjustmentPopup,
 } from "../../components/Store Owner/StoreOwner_StockIn_popup";
+import useActiveStore from "../../hooks/useActiveStore";
 
 // Work out the stock status of a product from its quantity
 const getStatus = (onHand, reorderLevel) => {
@@ -93,6 +94,15 @@ const StoreOwnerInventory = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
+  // The active store is checked against the user's real stores before anything loads
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
+  const token = localStorage.getItem("token");
+
   // Data State
   const [stockItems, setStockItems] = useState([]);
   const [summary, setSummary] = useState({
@@ -111,9 +121,6 @@ const StoreOwnerInventory = () => {
     location.state?.openPopup === "in" ? "in" : null
   ));
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
-  const token = localStorage.getItem("token");
-
   // Puts freshly loaded data on the screen
   const applyInventory = useCallback(({ items, summary: newSummary }) => {
     setStockItems(items);
@@ -122,8 +129,10 @@ const StoreOwnerInventory = () => {
   }, []);
 
   // --- 1. LOAD ON PAGE OPEN (and when the store changes) ---
-  // State is only set inside the .then callbacks.
+  // Waits for a verified store ID. State is only set inside the .then callbacks.
   useEffect(() => {
+    if (storeLoading || !storeId) return undefined;
+
     let cancelled = false;
 
     loadInventory(storeId, token)
@@ -140,7 +149,7 @@ const StoreOwnerInventory = () => {
     return () => {
       cancelled = true;
     };
-  }, [storeId, token, applyInventory]);
+  }, [storeLoading, storeId, token, applyInventory]);
 
   // --- 1b. LOAD APPROVED SUPPLIERS FOR THE STOCK IN POPUP ---
   useEffect(() => {
@@ -163,6 +172,7 @@ const StoreOwnerInventory = () => {
 
   // Reload after a stock movement (runs from a button click, not from an effect)
   const refreshInventory = useCallback(async () => {
+    if (!storeId) return;
     try {
       applyInventory(await loadInventory(storeId, token));
     } catch (err) {
@@ -183,6 +193,8 @@ const StoreOwnerInventory = () => {
   // Throws on failure so the popup can stay open and show the message.
   // The popup closes itself when this finishes without an error.
   const handleSaveMovement = async (movement) => {
+    if (!storeId) throw new Error("No store selected. Reload the page and try again.");
+
     const response = await fetch("http://localhost:5000/api/inventory/movement", {
       method: "POST",
       headers: {
@@ -201,7 +213,29 @@ const StoreOwnerInventory = () => {
     await refreshInventory(); // refresh table and summary cards from the database
   };
 
-  if (loading) return <div style={{ padding: "50px" }}>Loading inventory...</div>;
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading inventory...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="so-layout">
+        <StoreOwnerSidebar />
+        <main className="so-main">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You don't have a store yet. Register a store to manage inventory."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="so-layout">

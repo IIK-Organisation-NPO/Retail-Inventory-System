@@ -4,6 +4,7 @@ import StoreOwnerSidebar from "../../components/Store Owner/StoreOwnerSidebar";
 import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_StoreSwitcher";
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import { useConfirmation, useConfirmedClose } from "../../components/common/ConfirmationContext";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Store Owner/Products.css";
 
 const API = "http://localhost:5000/api/products";
@@ -190,12 +191,20 @@ const Products = () => {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const [storeId] = useState(localStorage.getItem("activeStoreId") || 1);
+  // The active store is checked against the user's real stores before anything loads
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
   const token = localStorage.getItem("token");
   const [loading, setLoading] = useState(Boolean(token));
 
+  // Waits for a verified store ID. State is only set inside the .then callbacks.
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token || storeLoading || !storeId) return undefined;
+
     let cancelled = false;
 
     Promise.all([
@@ -218,9 +227,10 @@ const Products = () => {
     return () => {
       cancelled = true;
     };
-  }, [storeId, token]);
+  }, [storeLoading, storeId, token]);
 
   const refreshProducts = useCallback(async () => {
+    if (!storeId) return;
     try {
       setProducts(await loadProducts(storeId, token));
       setError("");
@@ -290,6 +300,11 @@ const Products = () => {
   const handleSaveProduct = async (event) => {
     event.preventDefault();
     if (submitting) return;
+
+    if (!storeId) {
+      setFormError("No store selected. Reload the page and try again.");
+      return;
+    }
 
     const found = validateForm(form, Boolean(editingProduct), categoryOptions, editingProduct?.onHand);
     setValidationErrors(found);
@@ -374,12 +389,34 @@ const Products = () => {
     return matchesSearch && matchesCategory;
   });
 
-  if (loading) {
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
+  if (pageLoading) {
     return (
       <div className="app-layout">
         <StoreOwnerSidebar />
         <main className="main-content" style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh" }}>
           <p>Loading products...</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (!storeId) {
+    return (
+      <div className="app-layout">
+        <StoreOwnerSidebar />
+        <main className="main-content">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You don't have a store yet. Register a store to manage products."
+              : storeError || "Could not load your store."}
+          </div>
         </main>
       </div>
     );

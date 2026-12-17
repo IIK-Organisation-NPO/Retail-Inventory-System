@@ -10,6 +10,7 @@ import { useConfirmation } from "../../components/common/ConfirmationContext";
 import formatRand from "../../utils/formatRand";
 import { saveSaleOffline, makeID } from "../../services/offlineDB";
 import useOnlineStatus from "../../utils/useOnlineStatus";
+import useActiveStore from "../../hooks/useActiveStore";
 import "../../Style/Staff/StaffSell.css";
 
 // How many matches the search shows at once
@@ -22,6 +23,14 @@ const labelOf = (product) =>
 const StaffSell = () => {
   // CHANGED: adopt the confirmation hook from origin/kgotso.
   const confirm = useConfirmation();
+
+  // The active store is checked against the stores this staff member is assigned to
+  const {
+    storeId,
+    loading: storeLoading,
+    hasNoStores,
+    error: storeError,
+  } = useActiveStore();
 
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
@@ -41,7 +50,6 @@ const StaffSell = () => {
   const online = useOnlineStatus();
   const [storeName, setStoreName] = useState("");
 
-  const storeId = localStorage.getItem("activeStoreId") || 1;
   const token = localStorage.getItem("token");
   const userName = localStorage.getItem("userName") || "Staff Member";
 
@@ -49,6 +57,7 @@ const StaffSell = () => {
 
   // --- 1. FETCH REAL PRODUCTS FROM DB ---
   const fetchProducts = useCallback(async () => {
+    if (!storeId) return;
     try {
       const headers = { Authorization: `Bearer ${token}` };
 
@@ -84,9 +93,9 @@ const StaffSell = () => {
     }
   }, [storeId, token]);
 
-  // Initial load — no setState on the synchronous path of the effect
+  // Initial load. Waits for a verified store ID; state is only set after the data arrives.
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || storeLoading || !storeId) return undefined;
     let cancelled = false;
     (async () => {
       await fetchProducts();
@@ -95,11 +104,11 @@ const StaffSell = () => {
     return () => {
       cancelled = true;
     };
-  }, [hasToken, fetchProducts]);
+  }, [hasToken, storeLoading, storeId, fetchProducts]);
 
   // Load the active store's name (shown on the receipt)
   useEffect(() => {
-    if (!hasToken) return;
+    if (!hasToken || !storeId) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -125,14 +134,14 @@ const StaffSell = () => {
 
   // Reload stock once the server is reachable again
   useEffect(() => {
-    if (!online) return;
+    if (!online || !storeId) return undefined;
     const timer = setTimeout(fetchProducts, 5000); // give queued sales time to sync
     return () => clearTimeout(timer);
-  }, [online, fetchProducts]);
+  }, [online, storeId, fetchProducts]);
 
   // Clear the notice message after 3 seconds
   useEffect(() => {
-    if (!notice) return;
+    if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(""), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
@@ -223,6 +232,10 @@ const StaffSell = () => {
   const handleCompleteSale = async (event) => {
     event.preventDefault();
 
+    if (!storeId) {
+      setError("No store selected. Reload the page and try again.");
+      return;
+    }
     if (!cart.length) {
       setError("Add at least one product to the sale.");
       return;
@@ -379,11 +392,33 @@ const StaffSell = () => {
     setNotice("");
   };
 
+  // Worked out while rendering, so no state has to be set inside an effect.
+  // With no verified store there is nothing to load, so the page is not "loading".
+  const pageLoading = storeLoading || (Boolean(storeId) && loading);
+
   if (!hasToken) {
     return <Navigate to="/login/store-owner-staff" replace />;
   }
 
-  if (loading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
+  if (pageLoading) return <div style={{ padding: "50px" }}>Loading POS...</div>;
+
+  if (!storeId) {
+    return (
+      <div className="staff-sell-layout">
+        <Staff_Sidebar alertCount={0} />
+        <main className="staff-sell-main">
+          <div
+            role="status"
+            style={{ backgroundColor: "#eff6ff", color: "#1e3a8a", padding: "10px", borderRadius: "5px" }}
+          >
+            {hasNoStores
+              ? "You are not assigned to an approved store yet. Ask the store owner to add you."
+              : storeError || "Could not load your store."}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="staff-sell-layout">

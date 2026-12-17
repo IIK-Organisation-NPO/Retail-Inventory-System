@@ -4,10 +4,10 @@ import StoreOwner_StoreSwitcher from "../../components/Store Owner/StoreOwner_St
 import StoreOwner_UserMenu from "../../components/Store Owner/StoreOwner_UserMenu";
 import { useConfirmation } from "../../components/common/ConfirmationContext";
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
+import useActiveStore from "../../hooks/useActiveStore";
 import {
   acceptProcurementQuote,
   fetchProcurement,
-  getActiveStoreId,
   saveStoreOwnerProcurementRequest,
 } from "../../data/storeOwnerProcurement";
 import "../../Style/Store Owner/StoreOwnerProcument.css";
@@ -113,11 +113,15 @@ const ProcurementModal = ({ children, labelledBy, onClose, className = "" }) => 
 
 const StoreOwnerProcument = () => {
   const confirm = useConfirmation();
-  const storeId = getActiveStoreId();
+  const token = localStorage.getItem("token");
+
+  // The store ID is checked against the signed-in user's real stores
+  const { storeId, loading: storeLoading, hasNoStores, error: storeError } = useActiveStore();
 
   const [requests, setRequests] = useState([]);
   const [quotes, setQuotes] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // The store the data on screen belongs to. Loading is true until it matches storeId.
+  const [loadedFor, setLoadedFor] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [demandPage, setDemandPage] = useState(1);
   const [requestPage, setRequestPage] = useState(1);
@@ -134,8 +138,12 @@ const StoreOwnerProcument = () => {
   // Declined quotes are hidden for this visit only (the database has nowhere to save a decline yet)
   const [declinedIds, setDeclinedIds] = useState([]);
 
-  // First load: state is only set inside the callbacks, never directly in the effect body
+  const loading = Boolean(token) && Boolean(storeId) && loadedFor !== storeId;
+
+  // First load, once the store is verified: state is only set inside the callbacks,
+  // never directly in the effect body
   useEffect(() => {
+    if (!token || !storeId) return undefined;
     let cancelled = false;
     fetchProcurement(storeId)
       .then((body) => {
@@ -145,12 +153,13 @@ const StoreOwnerProcument = () => {
         setLoadError("");
       })
       .catch((err) => { if (!cancelled) setLoadError(err.message); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .finally(() => { if (!cancelled) setLoadedFor(storeId); });
     return () => { cancelled = true; };
-  }, [storeId]);
+  }, [storeId, token]);
 
   // Used after saving a request or confirming an order, and by the Refresh button
   const reload = async () => {
+    if (!storeId) return;
     setLoadError("");
     try {
       const body = await fetchProcurement(storeId);
@@ -302,6 +311,30 @@ const StoreOwnerProcument = () => {
   const detailQuotes = requestDetails
     ? activeQuotes.filter((quote) => quote.requestId === requestDetails.id && quote.status === "New")
     : [];
+
+  // --- STATES BEFORE THE PAGE CAN SHOW DATA ---
+  const blockedMessage = !token
+    ? "Please sign in again."
+    : storeError
+    ? storeError
+    : hasNoStores || !storeId
+    ? "You don't have a store yet."
+    : "";
+
+  if (storeLoading || blockedMessage) {
+    return (
+      <div className="so-layout procurement-layout">
+        <StoreOwnerSidebar />
+        <main className="so-main procurement-main">
+          {storeLoading ? (
+            <p role="status">Loading procurement…</p>
+          ) : (
+            <p role="alert">{blockedMessage}</p>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="so-layout procurement-layout">
@@ -526,6 +559,7 @@ const StoreOwnerProcument = () => {
 
       {requestModalOpen && (
         <StoreOwnerProcurementRequestPopup
+          storeId={storeId}
           onClose={() => setRequestModalOpen(false)}
           onSave={submitRequest}
         />

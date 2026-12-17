@@ -9,6 +9,12 @@ import StoreOwner_AddStaff_popup from "../../components/Store Owner/StoreOwner_A
 import StoreOwnerProcurementRequestPopup from "../../components/Store Owner/StoreOwnerProcurementRequestPopup";
 import { readStoreLogo } from "../../data/stores";
 import { saveStoreOwnerProcurementRequest } from "../../data/storeOwnerProcurement";
+import {
+  fetchMyStores,
+  pickActiveStoreId,
+  readActiveStoreId,
+  saveActiveStoreId,
+} from "../../data/activeStore";
 import "../../Style/Store Owner/StoreOwner_Dashboard.css";
 
 const API = "http://localhost:5000/api";
@@ -36,13 +42,20 @@ const API = "http://localhost:5000/api";
 // Delivered, Can't supply, Closed (the same words as the Procurement page).
 // ---------------------------------------------------------------------------
 const DASHBOARD_PATH = "/owner/dashboard";
+const RETRY_DELAY_MS = 800;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const apiGet = async (path, token) => {
   const response = await fetch(`${API}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "Request failed");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(data.message || "Request failed");
+    err.status = response.status;
+    throw err;
+  }
   return data;
 };
 
@@ -72,11 +85,12 @@ const statusSlug = (status) =>
 const Dashboard = () => {
   const navigate = useNavigate();
   const token = localStorage.getItem("token");
-  const storeId = localStorage.getItem("activeStoreId") || 1;
 
   // All hooks live at the top, before any early return.
+  const [storeId, setStoreId] = useState(null); // resolved from the user's real stores
   const [dashboard, setDashboard] = useState(null);
   const [stores, setStores] = useState([]);
+  const [hasNoStores, setHasNoStores] = useState(false);
 
   const [loading, setLoading] = useState(Boolean(token));
   const [fetchError, setFetchError] = useState("");
@@ -85,17 +99,54 @@ const Dashboard = () => {
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [showProcurementRequest, setShowProcurementRequest] = useState(false);
 
-  // --- 1. LOAD DASHBOARD NUMBERS ---
-  const loadDashboard = useCallback(
+  // --- 1. WORK OUT THE STORE, THEN LOAD THE DASHBOARD ---
+  // Step 1: get the stores this user really has.
+  // Step 2: keep the saved store ID only if it is one of them, otherwise use the first.
+  // Step 3: ask for the dashboard. "Store not found" can no longer come from a stale ID.
+  const loadAll = useCallback(
     async (isCancelled) => {
+      const fetchDashboard = async (id) => {
+        const path = `${DASHBOARD_PATH}?storeId=${id}`;
+        try {
+          return await apiGet(path, token);
+        } catch (err) {
+          // The ID was just checked against the user's stores, so a 404 or a 5xx here
+          // (or a dropped connection while the server restarts) is a hiccup. Retry once.
+          const retryable = err.status === 404 || err.status >= 500 || err instanceof TypeError;
+          if (!retryable) throw err;
+          await wait(RETRY_DELAY_MS);
+          return apiGet(path, token);
+        }
+      };
+
       try {
-        const payload = await apiGet(`${DASHBOARD_PATH}?storeId=${storeId}`, token);
+        const storeRows = await fetchMyStores(token);
+        if (isCancelled?.()) return;
+
+        setStores(storeRows.map((s) => ({ id: String(s.StoreID), name: s.StoreName })));
+
+        const resolvedId = pickActiveStoreId(storeRows, readActiveStoreId());
+
+        if (!resolvedId) {
+          saveActiveStoreId("");
+          setStoreId(null);
+          setDashboard(null);
+          setHasNoStores(true);
+          setFetchError("");
+          return;
+        }
+
+        // Fix a stale saved ID so every other page and the switcher agree.
+        saveActiveStoreId(resolvedId);
+        setStoreId(resolvedId);
+        setHasNoStores(false);
+
+        const payload = await fetchDashboard(resolvedId);
         if (isCancelled?.()) return;
 
         // Unwrap the { message, profile, dashboardData } envelope so the rest
         // of the component can keep reading `data.stats`, `data.salesData`, etc.
-        const data = payload.dashboardData || payload;
-        setDashboard(data);
+        setDashboard(payload.dashboardData || payload);
         setUpdatedAt(
           new Date().toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })
         );
@@ -103,13 +154,17 @@ const Dashboard = () => {
       } catch (err) {
         if (isCancelled?.()) return;
         console.error("Dashboard error:", err);
-        setFetchError(err.message || "Failed to load the dashboard.");
+        setFetchError(
+          err.status === 404
+            ? "We couldn't load this store's dashboard right now. Please try again."
+            : err.message || "Failed to load the dashboard."
+        );
       }
     },
-    [storeId, token]
+    [token]
   );
 
-  // --- 2. LOAD DASHBOARD + STORES ON MOUNT / STORE CHANGE ---
+  // --- 2. LOAD ON MOUNT ---
   useEffect(() => {
     if (!token) return undefined;
 
@@ -117,25 +172,20 @@ const Dashboard = () => {
     const isCancelled = () => cancelled;
 
     (async () => {
-      await Promise.all([
-        loadDashboard(isCancelled),
-        (async () => {
-          try {
-            const data = await apiGet("/stores/my-stores", token);
-            if (cancelled) return;
-            setStores(data.map((s) => ({ id: String(s.StoreID), name: s.StoreName })));
-          } catch (err) {
-            console.error("Failed to load stores", err);
-          }
-        })(),
-      ]);
+      await loadAll(isCancelled);
       if (!cancelled) setLoading(false);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [token, loadDashboard]);
+  }, [token, loadAll]);
+
+  const handleRetry = async () => {
+    setLoading(true);
+    await loadAll();
+    setLoading(false);
+  };
 
   // --- 3. ADD STAFF ---
   const handleAddStaff = async (member) => {
@@ -167,7 +217,7 @@ const Dashboard = () => {
     }
 
     setShowAddStaff(false);
-    await loadDashboard();
+    await loadAll();
   };
 
   // --- 4. SAVE PROCUREMENT REQUEST ---
@@ -175,7 +225,7 @@ const Dashboard = () => {
   // and the network table stay current.
   const handleSaveProcurementRequest = async (request) => {
     await saveStoreOwnerProcurementRequest(request, String(storeId));
-    await loadDashboard();
+    await loadAll();
     return true;
   };
 
@@ -218,7 +268,7 @@ const Dashboard = () => {
   });
 
   const storeName = data.storeName || "";
-  const storeLogo = readStoreLogo(String(storeId));
+  const storeLogo = storeId ? readStoreLogo(String(storeId)) : null;
   const storeInitials = getInitials(storeName);
 
   // Only compare mobile when present.
@@ -279,12 +329,28 @@ const Dashboard = () => {
               type="button"
               className="btn-secondary"
               onClick={() => setShowProcurementRequest(true)}
+              disabled={!storeId}
             >
               Request stock
             </button>
             <StoreOwner_UserMenu />
           </div>
         </header>
+
+        {hasNoStores && (
+          <div
+            style={{
+              color: "#1e3a8a",
+              backgroundColor: "#eff6ff",
+              padding: "10px",
+              borderRadius: "5px",
+              marginBottom: "15px",
+            }}
+            role="status"
+          >
+            You don't have a store yet. Register a store to start using the dashboard.
+          </div>
+        )}
 
         {fetchError && (
           <div
@@ -294,10 +360,17 @@ const Dashboard = () => {
               padding: "10px",
               borderRadius: "5px",
               marginBottom: "15px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
             }}
             role="alert"
           >
-            {fetchError}
+            <span>{fetchError}</span>
+            <button type="button" className="btn-outline" onClick={handleRetry}>
+              Retry
+            </button>
           </div>
         )}
 
@@ -472,6 +545,7 @@ const Dashboard = () => {
                 type="button"
                 className="btn-outline"
                 onClick={() => setShowAddStaff(true)}
+                disabled={!storeId}
               >
                 Add staff
               </button>
@@ -521,6 +595,7 @@ const Dashboard = () => {
               type="button"
               className="btn-outline"
               onClick={() => setShowProcurementRequest(true)}
+              disabled={!storeId}
             >
               New Request
             </button>
@@ -572,7 +647,7 @@ const Dashboard = () => {
         </div>
       </main>
 
-      {showAddStaff && (
+      {showAddStaff && storeId && (
         <StoreOwner_AddStaff_popup
           stores={stores}
           defaultStoreId={String(storeId)}
@@ -581,7 +656,7 @@ const Dashboard = () => {
           onClose={() => setShowAddStaff(false)}
         />
       )}
-      {showProcurementRequest && (
+      {showProcurementRequest && storeId && (
         <StoreOwnerProcurementRequestPopup
           onClose={() => setShowProcurementRequest(false)}
           onSave={handleSaveProcurementRequest}

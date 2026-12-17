@@ -7,6 +7,17 @@ import PasswordInput from "../../components/common/PasswordInput";
 import BackgroundImage from "../../assets/images/IIK Background.jpeg";
 import Logo from "../../assets/images/IIK logo.png"; 
 
+// Everything saved about a signed-in person, from any role
+const SESSION_KEYS = [
+  "token",
+  "role",
+  "userName",
+  "userSurname",
+  "userEmail",
+  "companyName",
+  "activeStoreId",
+];
+
 const LoginSupplier = () => {
   const navigate = useNavigate();
   
@@ -107,7 +118,10 @@ const LoginSupplier = () => {
         throw new Error(data.message || "Login failed");
       }
 
-            // Success! Save the token, role and identity to local storage
+      // Start from a clean slate so nothing from a previous account carries over
+      SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
+
+      // Success! Save the token, role and identity to local storage
       localStorage.setItem("token", data.token);
       localStorage.setItem("role", data.role);
       localStorage.setItem("userName", data.user.name);
@@ -115,8 +129,6 @@ const LoginSupplier = () => {
       localStorage.setItem("userEmail", data.user.email || "");
       localStorage.setItem("companyName", data.user.companyName || "");
 
-      alert(`Welcome back, ${data.user.name}!`);
-      
       // Redirect to the Supplier Dashboard
       navigate("/supplier/dashboard"); 
       
